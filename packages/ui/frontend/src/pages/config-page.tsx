@@ -187,8 +187,9 @@ function ConfigFormView() {
       publicAccess: launcherConfig.public,
       allowedCIDRsText: (launcherConfig.allowed_cidrs ?? []).join("\n"),
       sessionTimeoutMinutes: String(
-        launcherConfig.session_timeout_minutes ?? 0,
+        launcherConfig.session_timeout_minutes ?? 1440,
       ),
+      sessionNoExpiry: launcherConfig.session_no_expiry === true,
       currentDashboardPassword: "",
       dashboardPassword: "",
       dashboardPasswordConfirm: "",
@@ -209,7 +210,8 @@ function ConfigFormView() {
     launcherForm.publicAccess !== launcherBaseline.publicAccess ||
     launcherForm.allowedCIDRsText !== launcherBaseline.allowedCIDRsText ||
     launcherForm.sessionTimeoutMinutes !==
-      launcherBaseline.sessionTimeoutMinutes
+      launcherBaseline.sessionTimeoutMinutes ||
+    launcherForm.sessionNoExpiry !== launcherBaseline.sessionNoExpiry
   const launcherPasswordDirty =
     launcherForm.currentDashboardPassword.trim() !== "" ||
     launcherForm.dashboardPassword.trim() !== "" ||
@@ -663,13 +665,14 @@ function ConfigFormView() {
         const sessionTimeoutMinutes = parseIntField(
           launcherForm.sessionTimeoutMinutes,
           "Dashboard session timeout",
-          { min: 0, max: 31 * 24 * 60 },
+          { min: 1, max: 31 * 24 * 60 },
         )
         const savedLauncherConfig = await updateLauncherConfig({
           port,
           public: launcherForm.publicAccess,
           allowed_cidrs: allowedCIDRs,
           session_timeout_minutes: sessionTimeoutMinutes,
+          session_no_expiry: launcherForm.sessionNoExpiry,
         })
         const parsedLauncher: LauncherForm = {
           port: String(savedLauncherConfig.port),
@@ -678,8 +681,9 @@ function ConfigFormView() {
             "\n",
           ),
           sessionTimeoutMinutes: String(
-            savedLauncherConfig.session_timeout_minutes ?? 0,
+            savedLauncherConfig.session_timeout_minutes ?? 1440,
           ),
+          sessionNoExpiry: savedLauncherConfig.session_no_expiry === true,
           currentDashboardPassword: "",
           dashboardPassword: "",
           dashboardPasswordConfirm: "",

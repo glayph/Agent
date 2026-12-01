@@ -224,6 +224,10 @@ const AgentResourceSchema = z
     system_index_cache_ttl_ms: z.number().int().min(0).max(300000).optional(),
     tool_warmup_enabled: z.boolean().optional(),
     quality_retry_limit: z.number().int().min(0).max(5).optional(),
+    max_tool_iterations: z.number().int().min(1).max(1000).optional(),
+    max_wall_time_ms: z.number().int().min(0).max(86400000).optional(),
+    inactivity_timeout_ms: z.number().int().min(0).max(86400000).optional(),
+    background_task_inactivity_timeout_ms: z.number().int().min(0).max(86400000).optional(),
   })
   .passthrough();
 
@@ -326,7 +330,8 @@ const AgentMemorySchema = z
  * lane never rejects the whole agent config. Shape (all optional):
  *
  *   enabled: boolean            # false → single attempt, no fallback chain
- *   max_attempts: deprecated  # retained for compatibility; explicit fallbacks are never truncated
+ *   max_attempts: number        # finite routed models including primary (default 4, max 8)
+ *   allow_cloud_fallback: bool  # explicit opt-in for local prompt egress to cloud fallback models
  *   lanes:   { <lane>: "provider/model" | { primary, fallbacks: [..] } }
  *   roles:   { <specialistId>: "<lane>" | { primary, fallbacks: [..] } }
  *   credential_profiles: { <providerId>: [SECRET_NAME, ..] }   # names only
@@ -351,6 +356,8 @@ const AgentBlockSchema = z
     timezone: z.string().optional(),
     verify_actions: z.boolean().optional(),
     pre_action_double_check: z.boolean().optional(),
+    verification_scope: z.enum(["all", "risky"]).optional(),
+    pre_action_updates: z.boolean().optional(),
     browser: z
       .object({
         clear_state_every_n_navigations: z.number().int().min(1).optional(),
@@ -412,6 +419,18 @@ const AgentBlockSchema = z
         }
       })
       .optional(),
+  })
+  .passthrough();
+
+const FileExecutionSchema = z
+  .object({
+    /** Enable file_run and skill_run only after an explicit owner opt-in. */
+    execution_enabled: z.boolean().optional(),
+    /** These are separate grants; disabling approval prompts never implies these permissions. */
+    allow_inherit_environment: z.boolean().optional(),
+    allow_sensitive_paths: z.boolean().optional(),
+    allow_hidden_paths: z.boolean().optional(),
+    allow_workspace_root_mutation: z.boolean().optional(),
   })
   .passthrough();
 

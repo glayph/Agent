@@ -49,7 +49,12 @@ export type { SkillToolsOptions } from "./skill-tools.js";
 export { redactSecrets, stableStringify } from "./util.js";
 export type * from "./types.js";
 export { assessProgress } from "./budget.js";
-export { neverStopRetryOptions, NEVER_STOP_RETRY_DELAY_MS, calculateTransientRetryDelayMs } from "./retry-policy.js";
+export {
+  boundedRetryOptions, neverStopRetryOptions, NEVER_STOP_RETRY_DELAY_MS, calculateTransientRetryDelayMs,
+  resolveRetryCeilings, isTimeoutFailure, DEFAULT_MAX_RETRIES_PER_TURN, DEFAULT_MAX_RETRIES_PER_RUN,
+  TRANSIENT_RETRY_CEILING_DELAY_MS, DETERMINISTIC_TIMEOUT_STRATEGY_AFTER, DETERMINISTIC_TIMEOUT_GIVE_UP_AFTER,
+  DETERMINISTIC_TIMEOUT_WIDEN_FACTOR,
+} from "./retry-policy.js";
 export type { ProgressAssessment, ProgressOptions } from "./budget.js";
 export {
   InvalidTaskTransitionError,
@@ -84,3 +89,6 @@ export type {
 } from "../tasks/task-worker.js";
 
 export { TokenBudgetManager, charsPerToken } from "./token-budget-manager.js";
+
+export { RunPhaseTracker, DEFAULT_PHASE_BUDGETS } from "./run-phase.js";
+export type { RunPhaseName, RunPhaseSnapshot, RunPhaseBudgets } from "./run-phase.js";

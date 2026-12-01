@@ -687,6 +687,37 @@ describe("AgentEngine", () => {
     expect(llm.requests).toHaveLength(3);
   });
 
+  it("skips the extra model checks for read-only tools when the verification scope is risky", async () => {
+    const execute = jest.fn(async () => ({ content: "The target file exists." }));
+    const { engine, llm } = setup([
+      { calls: [{ name: "inspect_workspace" }] },
+      { text: "I checked the workspace." },
+    ], [tool({ name: "inspect_workspace", risk: "read", execute })], { preActionDoubleCheck: false, verificationScope: "risky", verifyActions: true });
+
+    const result = await engine.run({ history: user("Inspect the workspace."), plan: false });
+
+    expect(result.status).toBe("completed");
+    expect(execute).toHaveBeenCalledTimes(1);
+    // Only the two main model calls: no intent check before and no result check after.
+    expect(llm.requests).toHaveLength(2);
+    expect(result.toolCalls[0].preActionVerification).toBeUndefined();
+  });
+
+  it("still checks a state-changing tool when the verification scope is risky", async () => {
+    const execute = jest.fn(async () => ({ ok: true }));
+    const { engine, llm } = setup([
+      { calls: [{ name: "write_notes" }] },
+      { text: JSON.stringify({ decision: "proceed", reason: "Matches the request." }) },
+      { text: "Done." },
+    ], [tool({ name: "write_notes", risk: "config_write", execute })], { preActionDoubleCheck: false, verificationScope: "risky" });
+
+    const result = await engine.run({ history: user("Write the notes."), plan: false });
+
+    expect(result.status).toBe("completed");
+    expect(result.toolCalls[0].preActionVerification).toMatchObject({ status: "passed" });
+    expect(llm.requests).toHaveLength(3);
+  });
+
   it("does not mark an action done when independent verification needs more evidence", async () => {
     const llm = scriptedLLM([
       { calls: [{ name: "start_job" }] },

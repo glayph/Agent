@@ -84,6 +84,8 @@ export interface ChatComposerProps {
   onModeClick?: () => void
   onRemoveAttachment: (index: number) => void
   onSend: () => void
+  allowCloudFallbackForRun?: boolean
+  onAllowCloudFallbackForRunChange?: (value: boolean) => void
   isWorking?: boolean
   isEditing?: boolean
   onCancelEdit?: () => void
@@ -152,6 +154,8 @@ export function ChatComposer({
   onModeClick,
   onRemoveAttachment,
   onSend,
+  allowCloudFallbackForRun = false,
+  onAllowCloudFallbackForRunChange,
   isWorking = false,
   isEditing = false,
   onCancelEdit,
@@ -311,6 +315,20 @@ export function ChatComposer({
           data-chat-composer-controls="true"
           className="flex min-h-12 items-center gap-1 px-2 pt-1 pb-2"
         >
+          <label
+            className="text-muted-foreground flex max-w-[15rem] items-center gap-1.5 px-1 text-[11px] leading-tight"
+            title={t("chat.cloudFallbackConsentHelp", { defaultValue: "When enabled, this message and its conversation context may be sent to a configured remote provider if the local model fails. The owner must also enable cloud fallback in settings." })}
+          >
+            <input
+              type="checkbox"
+              className="size-3.5 accent-primary"
+              checked={allowCloudFallbackForRun}
+              disabled={isWorking}
+              onChange={(event) => onAllowCloudFallbackForRunChange?.(event.target.checked)}
+              aria-label={t("chat.cloudFallbackConsent", { defaultValue: "Allow cloud fallback for this message" })}
+            />
+            <span>{t("chat.cloudFallbackConsent", { defaultValue: "Allow cloud fallback" })}</span>
+          </label>
           <ComposerActionsMenu
             attachEnabled={canUseChatActions}
             onAddImages={onAddImages}

@@ -1,6 +1,7 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { spawn, type ChildProcess } from "node:child_process";
+import { safeProviderFetch } from "../../../safe-fetch.js";
 
 export interface LocalLlamaModelConfig {
   runtime: "llama.cpp";
@@ -373,9 +374,9 @@ async function waitForReady(
     if (stillStarting && !stillStarting())
       throw new Error("llama-server exited before it was ready");
     try {
-      const response = await fetch(`${baseUrl}/models`, {
+      const response = await safeProviderFetch(`${baseUrl}/models`, {
         signal: AbortSignal.timeout(1200),
-      });
+      }, { allowPrivateNetwork: true, timeoutMs: 1200 });
       if (response.ok) return;
       lastError = `runtime returned HTTP ${response.status}`;
     } catch (error) {
@@ -389,9 +390,9 @@ async function waitForReady(
 /** "ready" when the server answers OK, "loading" when it answers but is not ready yet, "down" when nothing answers. */
 async function probeServer(baseUrl: string): Promise<"ready" | "loading" | "down"> {
   try {
-    const response = await fetch(`${baseUrl}/models`, {
+    const response = await safeProviderFetch(`${baseUrl}/models`, {
       signal: AbortSignal.timeout(1200),
-    });
+    }, { allowPrivateNetwork: true, timeoutMs: 1200 });
     return response.ok ? "ready" : "loading";
   } catch {
     return "down";
@@ -401,9 +402,9 @@ async function probeServer(baseUrl: string): Promise<"ready" | "loading" | "down
 /** The GGUF path a llama-server reports for itself (GET /props), or undefined when it does not say. */
 async function servedModelPath(baseUrl: string): Promise<string | undefined> {
   try {
-    const response = await fetch(new URL("/props", baseUrl), {
+    const response = await safeProviderFetch(new URL("/props", baseUrl), {
       signal: AbortSignal.timeout(1200),
-    });
+    }, { allowPrivateNetwork: true, timeoutMs: 1200 });
     if (!response.ok) return undefined;
     const body = (await response.json()) as { model_path?: unknown };
     return typeof body.model_path === "string" && body.model_path.trim()
@@ -780,7 +781,11 @@ async function ensureLocalRuntimeImpl(
 export function ensureLocalRuntime(model: string): Promise<{ baseUrl: string; model: string }> {
   const key = model.toLowerCase();
   if (lastEnsure && lastEnsure.key === key) return lastEnsure.run;
-  const run = ensureTail.catch(() => undefined).then(() => ensureLocalRuntimeImpl(model));
+  const run = ensureTail.catch(() => undefined).then(() => ensureLocalRuntimeImpl(model)).then(async (result) => {
+    // Learn the real n_ctx once the server answers, so compaction is sized for the window that actually exists.
+    await refreshLocalServerContext(result.baseUrl);
+    return result;
+  });
   ensureTail = run.catch(() => undefined);
   const entry = { key, run };
   lastEnsure = entry;
@@ -818,6 +823,53 @@ export function getLocalRuntimeHealth(model?: string): LocalRuntimeHealth {
     model_path: config.model_path,
     last_error: managedError || undefined,
   };
+}
+
+/** Context window llama-server actually reports (per slot), by base URL. Filled from `/props` once the server is ready. */
+const serverContextTokens = new Map<string, { perSlot: number; slots?: number }>();
+
+/** Reads `/props` from a running llama-server and caches the real per-slot context window. Never throws. */
+export async function refreshLocalServerContext(baseUrl: string): Promise<number | undefined> {
+  try {
+    const root = baseUrl.replace(/\/+$/, "").replace(/\/v1$/, "");
+    const response = await safeProviderFetch(`${root}/props`, { signal: AbortSignal.timeout(2_000) }, { allowPrivateNetwork: true, timeoutMs: 2_000 });
+    if (!response.ok) return undefined;
+    const props = (await response.json()) as {
+      default_generation_settings?: { n_ctx?: unknown };
+      total_slots?: unknown;
+    };
+    const perSlot = Number(props.default_generation_settings?.n_ctx);
+    if (!Number.isFinite(perSlot) || perSlot <= 0) return undefined;
+    const slots = Number(props.total_slots);
+    serverContextTokens.set(baseUrl.replace(/\/$/, ""), {
+      perSlot: Math.floor(perSlot),
+      ...(Number.isFinite(slots) && slots > 0 ? { slots: Math.floor(slots) } : {}),
+    });
+    return Math.floor(perSlot);
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * Real context window (tokens) available to ONE request on the local model, or undefined for a non-local model.
+ * Order: the value llama-server reported on `/props`; otherwise the configured `context_size` divided by an
+ * explicitly configured `parallel` slot count (llama-server splits context across slots).
+ */
+export function getLocalModelContextTokens(model: string): number | undefined {
+  if (!isLocalModel(model)) return undefined;
+  const entry = localEntry(model);
+  const reported = serverContextTokens.get(localBaseUrl(entry));
+  if (reported) return reported.perSlot;
+  const config = localConfig(entry);
+  const total = config.context_size ?? DEFAULT_CONTEXT_SIZE;
+  const parallel = config.parallel && config.parallel > 1 ? config.parallel : 1;
+  return Math.max(1, Math.floor(total / parallel));
+}
+
+/** Test helper. */
+export function resetLocalServerContext(): void {
+  serverContextTokens.clear();
 }
 
 export function isLocalModel(model: string): boolean {

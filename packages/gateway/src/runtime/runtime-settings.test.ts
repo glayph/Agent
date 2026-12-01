@@ -1,4 +1,4 @@
-import { DEFAULT_CHAT_INACTIVITY_TIMEOUT_MS, DEFAULT_CHAT_QUEUE_WAIT_MS, DEFAULT_UNKNOWN_MODEL_CONTEXT_ESTIMATE_TOKENS, DEFAULT_MAX_TOOL_ITERATIONS, DEFAULT_MAX_WALL_TIME_MS, DEFAULT_TOOL_TIMEOUT_MS, resolveBackgroundTaskInactivityTimeoutMs, resolveChatInactivityTimeoutMs, resolveChatQueueWaitMs, resolveContextWindowTokens, resolveMaxToolIterations, resolveMaxWallTimeMs, resolveToolFeedbackMaxArgsLength, resolveToolTimeoutMs } from "./runtime-settings.js";
+import { DEFAULT_BACKGROUND_TASK_INACTIVITY_TIMEOUT_MS, DEFAULT_CHAT_INACTIVITY_TIMEOUT_MS, DEFAULT_CHAT_QUEUE_WAIT_MS, DEFAULT_UNKNOWN_MODEL_CONTEXT_ESTIMATE_TOKENS, DEFAULT_MAX_TOOL_ITERATIONS, DEFAULT_MAX_WALL_TIME_MS, DEFAULT_TOOL_TIMEOUT_MS, resolveBackgroundTaskInactivityTimeoutMs, resolveChatInactivityTimeoutMs, resolveChatQueueWaitMs, resolveContextWindowTokens, resolveMaxToolIterations, resolveMaxWallTimeMs, resolveToolFeedbackMaxArgsLength, resolveToolTimeoutMs } from "./runtime-settings.js";
 
 describe("runtime settings defaults", () => {
   it("preserves zero as unlimited tool feedback argument preview length", () => {
@@ -11,9 +11,11 @@ describe("runtime settings defaults", () => {
     expect(resolveToolFeedbackMaxArgsLength(" ")).toBe(300)
   })
 
-  it("ignores legacy iteration caps in config and environment", () => {
-    expect(resolveMaxToolIterations({ max_tool_iterations: 7 }, {})).toBe(Number.POSITIVE_INFINITY);
-    expect(resolveMaxToolIterations({}, { MIKI_AGENT_MAX_TURNS: "9" })).toBe(Number.POSITIVE_INFINITY);
+  it("uses a bounded tool-call limit from config or the environment", () => {
+    expect(resolveMaxToolIterations({ max_tool_iterations: 7 }, {})).toBe(7);
+    expect(resolveMaxToolIterations({}, { MIKI_AGENT_MAX_TOOL_ITERATIONS: "9" })).toBe(9);
+    expect(resolveMaxToolIterations({ max_tool_iterations: 0 }, {})).toBe(DEFAULT_MAX_TOOL_ITERATIONS);
+    expect(resolveMaxToolIterations({ max_tool_iterations: 9000 }, {})).toBe(1000);
     expect(resolveMaxToolIterations({}, {})).toBe(DEFAULT_MAX_TOOL_ITERATIONS);
   });
 
@@ -38,31 +40,35 @@ describe("runtime settings defaults", () => {
     expect(resolveContextWindowTokens({ context_window: 0, max_completion_tokens: 16384 }, "some-unknown-model")).toBe(128_000);
   });
 
-  it("disables default wall-time limits and ignores legacy environment overrides", () => {
-    expect(resolveMaxWallTimeMs({ max_wall_time_ms: 1500 }, {})).toBe(0);
+  it("uses finite wall-time defaults and honors explicit config/environment overrides", () => {
+    expect(resolveMaxWallTimeMs({ max_wall_time_ms: 1500 }, {})).toBe(1500);
     expect(resolveMaxWallTimeMs({ max_wall_time_ms: 0 }, {})).toBe(0);
-    expect(resolveMaxWallTimeMs({}, { MIKI_AGENT_MAX_WALL_TIME_MS: "2500" })).toBe(0);
+    expect(resolveMaxWallTimeMs({}, { MIKI_AGENT_MAX_WALL_TIME_MS: "2500" })).toBe(2500);
     expect(resolveMaxWallTimeMs({}, {})).toBe(DEFAULT_MAX_WALL_TIME_MS);
     expect(resolveMaxWallTimeMs({ max_wall_time_ms: -1 }, {})).toBe(DEFAULT_MAX_WALL_TIME_MS);
+    expect(resolveMaxWallTimeMs({ max_wall_time_ms: 999999999 }, {})).toBe(24 * 60 * 60 * 1000);
   });
-  it("keeps foreground and background task lifetimes unlimited, ignoring legacy inactivity settings", () => {
-    expect(resolveBackgroundTaskInactivityTimeoutMs({ background_task_inactivity_timeout_ms: 60_000, inactivity_timeout_ms: 90_000 }, {})).toBe(0);
-    expect(resolveBackgroundTaskInactivityTimeoutMs({ inactivity_timeout_ms: 90_000 }, { MIKI_BACKGROUND_TASK_INACTIVITY_TIMEOUT_MS: "120000" })).toBe(0);
-    expect(resolveBackgroundTaskInactivityTimeoutMs({}, {})).toBe(0);
-    expect(resolveChatInactivityTimeoutMs({ inactivity_timeout_ms: 60_000 }, {})).toBe(0);
-    expect(resolveChatInactivityTimeoutMs({}, { MIKI_CHAT_INACTIVITY_TIMEOUT_MS: "90_000" })).toBe(0);
+  it("honors foreground and background inactivity settings", () => {
+    expect(resolveBackgroundTaskInactivityTimeoutMs({ background_task_inactivity_timeout_ms: 60_000 }, {})).toBe(60_000);
+    expect(resolveBackgroundTaskInactivityTimeoutMs({}, { MIKI_BACKGROUND_TASK_INACTIVITY_TIMEOUT_MS: "120000" })).toBe(120_000);
+    expect(resolveBackgroundTaskInactivityTimeoutMs({}, {})).toBe(DEFAULT_BACKGROUND_TASK_INACTIVITY_TIMEOUT_MS);
+    expect(resolveChatInactivityTimeoutMs({ inactivity_timeout_ms: 60_000 }, {})).toBe(60_000);
+    expect(resolveChatInactivityTimeoutMs({}, { MIKI_CHAT_INACTIVITY_TIMEOUT_MS: "90_000" })).toBe(90_000);
     expect(resolveChatInactivityTimeoutMs({}, {})).toBe(DEFAULT_CHAT_INACTIVITY_TIMEOUT_MS);
+    expect(resolveChatInactivityTimeoutMs({ inactivity_timeout_ms: 0 }, {})).toBe(0);
   });
 
 });
 
 
 describe("runtime execution limits", () => {
-  it("uses tool-specific timeouts and has no generic timeout fallback", () => {
-    expect(resolveToolTimeoutMs({ tool_timeout_ms: 2500 }, {})).toBe(0)
-    expect(resolveToolTimeoutMs({}, { MIKI_AGENT_TOOL_TIMEOUT_MS: "3500" })).toBe(0)
+  it("has a 5 minute generic tool deadline that config can change or opt out of, and the environment cannot", () => {
+    expect(DEFAULT_TOOL_TIMEOUT_MS).toBe(300_000)
     expect(resolveToolTimeoutMs({}, {})).toBe(DEFAULT_TOOL_TIMEOUT_MS)
+    expect(resolveToolTimeoutMs({ tool_timeout_ms: 45_000 }, {})).toBe(45_000)
     expect(resolveToolTimeoutMs({ tool_timeout_ms: 0 }, {})).toBe(0)
+    expect(resolveToolTimeoutMs({ tool_timeout_ms: -5 }, {})).toBe(DEFAULT_TOOL_TIMEOUT_MS)
+    expect(resolveToolTimeoutMs({}, { MIKI_AGENT_TOOL_TIMEOUT_MS: "3500" })).toBe(DEFAULT_TOOL_TIMEOUT_MS)
   })
 
   it("waits indefinitely for a serialized conversation lane and ignores legacy wait caps", () => {
@@ -72,10 +78,8 @@ describe("runtime execution limits", () => {
     expect(resolveChatQueueWaitMs({}, 1000, { MIKI_CHAT_QUEUE_WAIT_MS: "9000" })).toBe(0)
   })
 
-  it("never enables a task inactivity deadline through current or legacy settings", () => {
-    expect(resolveChatInactivityTimeoutMs({ inactivity_timeout_ms: 60_000 }, {})).toBe(0)
-    expect(resolveChatInactivityTimeoutMs({}, { MIKI_CHAT_INACTIVITY_TIMEOUT_MS: "90_000" })).toBe(0)
-    expect(resolveChatInactivityTimeoutMs({}, {})).toBe(0)
+  it("uses an explicit zero to disable only the foreground inactivity watchdog", () => {
     expect(resolveChatInactivityTimeoutMs({ inactivity_timeout_ms: 0 }, {})).toBe(0)
+    expect(resolveChatInactivityTimeoutMs({}, { MIKI_CHAT_INACTIVITY_TIMEOUT_MS: "0" })).toBe(0)
   })
 })

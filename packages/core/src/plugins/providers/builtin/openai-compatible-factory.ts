@@ -113,6 +113,7 @@ export function createOpenAICompatibleProvider(
         messages: request.messages as never,
         extra: request.extra,
         timeoutMs: request.timeoutMs,
+        timeoutScale: request.timeoutScale,
         signal: request.signal,
       });
     },

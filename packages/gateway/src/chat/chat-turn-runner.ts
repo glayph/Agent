@@ -14,7 +14,7 @@ import type { WebSocket } from "ws"
 import type { createWsEventMapper } from "../agent/agent-runtime.js"
 import type { planAdaptiveOutput } from "@miki/core"
 import type { EngineRunCheckpoint, ModelFailureKind, SteerInput } from "@miki/core/engine"
-import { neverStopRetryOptions, sanitizeAddedSteps } from "@miki/core/engine"
+import { boundedRetryOptions, sanitizeAddedSteps } from "@miki/core/engine"
 import type { getLifecycleBus } from "@miki/core/hooks"
 import type { FileMemoryService, retrieveRelevantTurns } from "@miki/memory/file-memory"
 import { ProviderRequestError } from "../providers/provider-error.js"
@@ -85,7 +85,7 @@ const normalizeChatError = (error: unknown, category?: string, failureKind?: str
   if (failureKind === "network" || category === "provider_network") return "miki_error_provider_network"
   if (failureKind === "model_not_found") return "miki_error_model_not_found"
   if (failureKind === "invalid_request") return "miki_error_provider_bad_request"
-  if (failureKind === "provider_unavailable" || failureKind === "transient") return "miki_error_provider_unavailable"
+  if (failureKind === "provider_unavailable" || failureKind === "transient" || failureKind === "model_unavailable") return "miki_error_provider_unavailable"
   if (category === "local_model_unavailable") return "miki_error_local_model_unavailable"
   if (category === "upstream_provider_error") return "miki_error_provider_unavailable"
   return "miki_error_provider_failure"
@@ -116,6 +116,8 @@ export interface UserTurnTrigger {
   carryoverNote?: string
   requestedModel?: string
   requestedModelIndex?: number
+  /** Per-message explicit consent to cloud fallback; absent/false always denies egress. */
+  allowCloudFallbackForRun?: boolean
   thinkingMode?: string
 }
 
@@ -1452,8 +1454,10 @@ export function createChatTurnRunner(deps: ChatTurnRunnerDeps): ChatTurnRunner {
           history,
           model: requested,
           ...(requestedModelIndex !== undefined ? { modelIndex: requestedModelIndex } : {}),
+          allowCloudFallbackForRun: trigger.allowCloudFallbackForRun === true,
           allowTools: turnPolicy.allowTools,
-          preActionUpdates: true,
+          // One extra model call per tool step; the owner can switch it off for a local model.
+          preActionUpdates: ((getAppConfig() as LooseConfig)?.agent as Record<string, unknown> | undefined)?.pre_action_updates !== false,
           toolAllowlist: turnPolicy.toolAllowlist,
           ...(thinkingLevel ? { thinkingLevel } : {}),
           source: "webchat" as const,
@@ -1466,7 +1470,7 @@ export function createChatTurnRunner(deps: ChatTurnRunnerDeps): ChatTurnRunner {
           // Keep the run recoverable indefinitely. The supervisor/checkpoint layer preserves
           // unfinished work so a later model turn can inspect state and continue it; no finite
           // retry budget is imposed on user-facing work.
-          retryTransient: neverStopRetryOptions(),
+          retryTransient: boundedRetryOptions(),
           ...(persistedUserMessageId ? {
             onCheckpoint: (checkpoint: EngineRunCheckpoint) => {
               latestCheckpoint = checkpoint

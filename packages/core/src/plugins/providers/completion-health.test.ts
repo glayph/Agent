@@ -27,6 +27,7 @@ function input(
     provider,
     model: "gemini/gemini-3.5-flash-lite",
     apiKey: "test-key",
+    fetchImpl: global.fetch,
     ...overrides,
   };
 }
@@ -152,6 +153,7 @@ describe("provider completion health", () => {
       provider: geminiProvider,
       model: "gemini/gemini-3.6-flash",
       apiKey: "test-gemini-key",
+      fetchImpl: global.fetch,
     });
 
     expect(result.status).toBe("ready");
@@ -171,6 +173,7 @@ describe("provider completion health", () => {
       provider: geminiProvider,
       model: "gemini/gemini-3.6-flash",
       apiKey: "test-gemini-key",
+      fetchImpl: global.fetch,
     });
 
     expect(result.status).toBe("invalid");

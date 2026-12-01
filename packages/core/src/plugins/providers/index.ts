@@ -1,9 +1,12 @@
+export * from "./safe-fetch.js";
 export * from "./contracts.js";
 export * from "./llm-client.js";
 export {
   configureLocalModels,
   ensureLocalRuntime,
   getLocalRuntimeHealth,
+  getLocalModelContextTokens,
+  refreshLocalServerContext,
   stopLocalRuntime,
   synchronizeLocalRuntimeForModel,
 } from "./builtin/llama.cpp/runtime/local-runtime.js";
@@ -11,6 +14,7 @@ export type { LocalRuntimeTransition, LocalRuntimeHealth } from "./builtin/llama
 export * from "./errors.js";
 export * from "./catalog.js";
 export * from "./openai-compatible-adapter.js";
+export * from "./provider-timeouts.js";
 export * from "./completion-health.js";
 export * from "./tool-health.js";
 export * from "./registry.js";

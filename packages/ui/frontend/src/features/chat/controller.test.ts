@@ -359,6 +359,7 @@ describe("chat controller WebSocket dependency injection", () => {
       content: "  Hello from the test  ",
       requestedModel: "google/gemini-3.5-flash-lite",
       requestedModelIndex: 42,
+      allowCloudFallbackForRun: true,
     })
 
     expect(sent).toBe(true)
@@ -374,6 +375,7 @@ describe("chat controller WebSocket dependency injection", () => {
         media: [],
         requested_model: "google/gemini-3.5-flash-lite",
         requested_model_index: 42,
+        allow_cloud_fallback_for_run: true,
       },
     })
     expect(

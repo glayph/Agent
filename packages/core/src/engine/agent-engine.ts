@@ -29,7 +29,12 @@ import { verifyPreActionOnce, verifyPreActionTwice, type PreActionVerification, 
 import { calculateTransientRetryDelayMs } from "./retry-policy.js";
 import { assessProgress } from "./budget.js";
 import { compactRunContext, pruneToolResults, splitUnits } from "./context-manager.js";
+import {
+  DETERMINISTIC_TIMEOUT_GIVE_UP_AFTER, DETERMINISTIC_TIMEOUT_STRATEGY_AFTER, DETERMINISTIC_TIMEOUT_WIDEN_FACTOR,
+  isTimeoutFailure, resolveRetryCeilings,
+} from "./retry-policy.js";
 import { TokenBudgetManager, charsPerToken } from "./token-budget-manager.js";
+import { resolveToolSchemaDescriptionLimit } from "./tool-schema-budget.js";
 import { globalMetricsCollector, type MetricsCollector } from "../observability/metrics-collector.js";
 import {
   describeParameters,
@@ -62,29 +67,33 @@ const TOOL_DISCOVERY_SCHEMA: EngineToolSchema = {
   },
 };
 
-function compactSchemaValue(value: unknown, depth = 0): unknown {
+function compactSchemaValue(value: unknown, descriptionLimit: number, depth = 0): unknown {
   if (depth > 12 || value === null || typeof value !== "object") return value;
-  if (Array.isArray(value)) return value.map((item) => compactSchemaValue(item, depth + 1));
+  if (Array.isArray(value)) return value.map((item) => compactSchemaValue(item, descriptionLimit, depth + 1));
   const result: Record<string, unknown> = {};
   for (const [key, child] of Object.entries(value as Record<string, unknown>)) {
     if (["examples", "example", "deprecated", "title"].includes(key)) continue;
     if (key === "description" && typeof child === "string") {
-      result[key] = child.length > 140 ? `${child.slice(0, 137)}...` : child;
+      result[key] = child.length > descriptionLimit
+        ? `${child.slice(0, Math.max(0, descriptionLimit - 3))}...`
+        : child;
     } else {
-      result[key] = compactSchemaValue(child, depth + 1);
+      result[key] = compactSchemaValue(child, descriptionLimit, depth + 1);
     }
   }
   return result;
 }
 
-function compactToolSchema(schema: EngineToolSchema): EngineToolSchema {
+function compactToolSchema(schema: EngineToolSchema, descriptionLimit: number): EngineToolSchema {
   const description = schema.function.description;
   return {
     type: "function",
     function: {
       name: schema.function.name,
-      description: description.length > 420 ? `${description.slice(0, 417)}...` : description,
-      parameters: compactSchemaValue(schema.function.parameters) as Record<string, unknown>,
+      description: description.length > descriptionLimit
+        ? `${description.slice(0, Math.max(0, descriptionLimit - 3))}...`
+        : description,
+      parameters: compactSchemaValue(schema.function.parameters, descriptionLimit) as Record<string, unknown>,
     },
   };
 }
@@ -308,6 +317,12 @@ export interface AgentEngineOptions {
   verifyActions?: boolean | (() => boolean);
   /** Enable a second independent intent check; when configured, one baseline check always runs. */
   preActionDoubleCheck?: boolean | (() => boolean);
+  /**
+   * Which tool steps get the extra LLM checks (intent check before, result check after).
+   * "all" checks every tool; "risky" skips read-only tools. Each check is a full model call, which a
+   * local model pays for in time and tokens. Default "all".
+   */
+  verificationScope?: "all" | "risky" | (() => "all" | "risky");
   /** Metrics sink for terminal run latency and outcome counters. */
   metrics?: Pick<MetricsCollector, "recordLatency" | "incrementCounter">;
   /**
@@ -339,7 +354,7 @@ export interface AgentEngineOptions {
   /** Models tried in order when the current model's request fails. */
   fallbackModels?: string[] | (() => string[]);
   /** Provider credential/model routes tried after eligible provider failures. */
-  fallbackRoutes?: (primaryModel?: string) => Array<{ model: string; modelIndex?: number; credentialProfile?: string }>;
+  fallbackRoutes?: (primaryModel?: string, run?: Pick<RunRequest, "allowCloudFallbackForRun">) => Array<{ model: string; modelIndex?: number; credentialProfile?: string }>;
   /**
    * Legacy compatibility extension for hosts that deliberately configure finite
    * execution caps. The default engine configuration is unbounded; loop and
@@ -483,6 +498,35 @@ function trimMessageContent(message: EngineMessage, tokenBudget: number): Engine
   return { ...message, content: `${message.content.slice(0, head)}${marker}${message.content.slice(-tail)}` };
 }
 
+const RUN_LEDGER_MARKER = "[MIKI RUN LEDGER]";
+
+/** Priority of a system message when the budget is short: identity first, then the run ledger, then the rest. */
+function systemWeight(message: EngineMessage, index: number): number {
+  if (typeof message.content === "string" && message.content.includes(RUN_LEDGER_MARKER)) return 3;
+  return index === 0 ? 4 : 1;
+}
+
+/** Split a token budget across system messages by weight; unused share flows to the messages that need more. */
+export function trimSystemMessages(system: EngineMessage[], tokenBudget: number): EngineMessage[] {
+  if (system.length === 0) return system;
+  const needs = system.map((message) => (typeof message.content === "string" ? Math.ceil(message.content.length / charsPerToken(message.content)) : 0));
+  const weights = system.map((message, index) => systemWeight(message, index));
+  const allowed = system.map(() => 0);
+  let remaining = Math.max(16, tokenBudget);
+  let open = system.map((_, index) => index);
+  while (open.length > 0) {
+    const totalWeight = open.reduce((sum, index) => sum + weights[index], 0);
+    const satisfied = open.filter((index) => needs[index] <= (remaining * weights[index]) / totalWeight);
+    if (satisfied.length === 0) {
+      for (const index of open) allowed[index] = Math.max(16, Math.floor((remaining * weights[index]) / totalWeight));
+      break;
+    }
+    for (const index of satisfied) { allowed[index] = needs[index]; remaining -= needs[index]; }
+    open = open.filter((index) => !satisfied.includes(index));
+  }
+  return system.map((message, index) => trimMessageContent(message, allowed[index]));
+}
+
 /** Keep the newest complete assistant/tool units under the configured input budget. */
 export function fitContextWindow(
   messages: EngineMessage[],
@@ -491,14 +535,14 @@ export function fitContextWindow(
 ): EngineMessage[] {
   if (estimateContext(messages, toolSchemas) <= contextWindowTokens && contextWindowTokens > 1024) return messages;
 
-  // System instructions and the live run ledger are always retained. When
-  // several system messages exist, trim each proportionally instead of silently
-  // dropping middle instructions or context supplied by the host.
+  // System instructions and the live run ledger are always retained. When several system messages
+  // exist they share the budget by priority, so the agent's identity (the first system message) and
+  // the run ledger ("what I was doing") are cut last and only the host-supplied context (memory,
+  // skills) shrinks first. Messages that need less than their share give the rest back.
   const system = messages.filter((message) => message.role === "system");
   const schemaTokens = contextEstimator.estimateMessagesTokens([], toolSchemas);
   const systemBudget = Math.max(64, Math.floor(Math.max(128, contextWindowTokens - schemaTokens) * 0.35));
-  const perSystemBudget = Math.max(16, Math.floor(systemBudget / Math.max(1, system.length)));
-  const base = system.map((message) => trimMessageContent(message, perSystemBudget));
+  const base = trimSystemMessages(system, systemBudget);
   const conversation = messages.filter((message) => message.role !== "system");
   const units = splitUnits(conversation);
   const kept: EngineMessage[][] = [];
@@ -868,7 +912,7 @@ export class AgentEngine {
       const configuredFallbacks = typeof this.options.fallbackModels === "function"
         ? this.options.fallbackModels()
         : (this.options.fallbackModels ?? []);
-      const configuredRoutes: Array<{ model: string; modelIndex?: number; credentialProfile?: string }> = this.options.fallbackRoutes?.(primaryModel)
+      const configuredRoutes: Array<{ model: string; modelIndex?: number; credentialProfile?: string }> = this.options.fallbackRoutes?.(primaryModel, request)
         ?? configuredFallbacks.map((name) => ({ model: name }));
       const nextClients: EngineLLMClient[] = [];
       const routeKeys = new Set<string>();
@@ -988,7 +1032,12 @@ export class AgentEngine {
     // schema to fit in every prompt. When the complete registry is too large, expose core
     // tools plus a built-in discovery function; the model can reveal more schemas on demand.
     const configuredSchemas = toolsEnabled ? tools.schemas() : [];
-    const compactSchemas = configuredSchemas.map(compactToolSchema);
+    // Schema descriptions should grow with the actual context window. The old
+    // fixed 420/140 character caps silently discarded useful semantics even on
+    // 100k+ local models. Keep bounded metadata for low-context models while
+    // allowing substantially more detail as the available window grows.
+    const schemaDescriptionLimit = resolveToolSchemaDescriptionLimit(contextWindowTokens);
+    const compactSchemas = configuredSchemas.map((schema) => compactToolSchema(schema, schemaDescriptionLimit));
     const schemaBudget = contextWindowTokens
       ? Math.max(96, Math.floor(contextWindowTokens * 0.4))
       : Number.POSITIVE_INFINITY;
@@ -1239,13 +1288,18 @@ export class AgentEngine {
             base: typeof this.options.systemPrompt === "function" ? this.options.systemPrompt() : this.options.systemPrompt,
             plan: state.plan,
             toolNames: runToolsEnabled ? schemas.map((schema) => schema.function.name) : [],
-            extraContext,
           }),
         }
+      : undefined;
+    // Recalled memory and the skills catalog are their own system message, so that when the context window
+    // is short they are trimmed first and the identity above is kept (see fitContextWindow).
+    const contextMessage = configuredSystemPrompt && extraContext?.trim()
+      ? { role: "system" as const, content: extraContext.trim() }
       : undefined;
     const restoredMessages = request.resume?.messages?.length ? request.resume.messages : undefined;
     state.messages = [
       ...(systemMessage ? [systemMessage] : []),
+      ...(contextMessage ? [contextMessage] : []),
       ...(configuredSystemPrompt && !restoredMessages ? promptHistory.filter((message) => message.role === "system") : []),
       ...(restoredMessages ?? promptHistory.filter((message) => message.role !== "system")),
     ];
@@ -1369,6 +1423,8 @@ export class AgentEngine {
     const keepRecentToolResults = Math.max(0, Math.floor(compactionConfig?.keepRecentToolResults ?? 4));
     // A failover lasts for one turn only: the next turn starts on the primary route again.
     const primaryLlm = llm;
+    // A single recovery budget spans same-model retries and provider/model/credential failover across every turn.
+    let runRecoveryAttempts = 0;
 
     turnLoop: for (let turn = turns + 1; ; turn += 1) {
       if (maxTotalTokens !== undefined && usage.totalTokens >= maxTotalTokens) {
@@ -1546,6 +1602,9 @@ export class AgentEngine {
       let response;
       let promptMessages: EngineMessage[] = visibleMessages;
       let transientRetries = 0;
+      // Consecutive timeouts of this turn's prompt. A repeated timeout is deterministic, so blind retries are futile.
+      let timeoutStreak = 0;
+      let timeoutScale = 1;
       for (;;) {
         let activeCallForAttempt: ActiveModelCall | undefined;
         try {
@@ -1571,6 +1630,7 @@ export class AgentEngine {
           let firstTokenMs: number | undefined;
           const requestPromptChars = promptMessages.reduce((total, message) => total + String(message.content ?? "").length, 0);
           const streamingRequested = Boolean(request.onEvent);
+          emit({ type: "model.call_started", runId, turn, at: new Date(providerRequestStartedAt).toISOString(), streaming: streamingRequested, promptChars: requestPromptChars });
           this.options.logger?.("llm.request.started", {
             runId,
             turn,
@@ -1585,6 +1645,7 @@ export class AgentEngine {
               ...(schemas.length ? { tools: schemas, toolChoice: "auto" as const } : {}),
               ...(request.thinkingLevel ? { thinkingLevel: request.thinkingLevel } : {}),
               ...(perCompletionTokenCap ? { maxCompletionTokens: perCompletionTokenCap } : {}),
+              ...(timeoutScale > 1 ? { timeoutScale } : {}),
               // Deliberately omit a per-request timeout: wait for the provider to
               // complete or for the owning run to be explicitly cancelled. Retry
               // delays apply only after a request has actually failed.
@@ -1642,6 +1703,7 @@ export class AgentEngine {
             emit({ type: "model.resumed", runId, turn, retries: transientRetries });
             transientRetries = 0;
           }
+          timeoutStreak = 0;
           break;
         } catch (error) {
           if (signal.aborted) return finish("cancelled", "", "Run cancelled.");
@@ -1671,6 +1733,14 @@ export class AgentEngine {
           const invalidRequestFailure = failureKind === "invalid_request";
           if (!authenticationFailure && !entitlementFailure && !transientFailure && !modelUnavailableFailure && !invalidRequestFailure) {
             return finish("failed", "", redactSecrets(errorMessage(error)), failureKind);
+          }
+          const retryOptions = typeof request.retryTransient === "object" ? request.retryTransient : {};
+          const ceilings = resolveRetryCeilings(retryOptions);
+          if (runRecoveryAttempts >= ceilings.perRun) {
+            const reason = `Unified model recovery budget exhausted (${ceilings.perRun} recovery attempts) after ${runRecoveryAttempts} retries/fallbacks: ${errorMessage(error)}`;
+            emit({ type: "model.retry_exhausted", runId, turn, retries: runRecoveryAttempts, reason });
+            this.options.logger?.("llm.recovery_budget_exhausted", { attempts: runRecoveryAttempts, ceiling: ceilings.perRun, model: llm.model, error: redactSecrets(errorMessage(error)).slice(0, 320) });
+            return finish("failed", "", redactSecrets(reason), failureKind);
           }
           // A 401/403 may rotate only explicitly configured alternate credentials
           // for the same provider model. Entitlement failures get the same first
@@ -1705,25 +1775,38 @@ export class AgentEngine {
             }
             if (!request.retryTransient) return finish("failed", "", errorMessage(error), failureKind);
             // No other model to switch to: wait and retry the same call, so the run resumes at this step.
-            const retryOptions = typeof request.retryTransient === "object" ? request.retryTransient : {};
-            // Unspecified retries continue indefinitely for classified transient provider
-            // failures. Explicit caller ceilings are respected; cancellation always wins.
-            const requestedMaxRetries = retryOptions.maxRetries;
-            const maxRetries = requestedMaxRetries === undefined
-              ? Number.POSITIVE_INFINITY
-              : Number.isFinite(Number(requestedMaxRetries))
-                ? Math.max(0, Math.floor(Number(requestedMaxRetries)))
-                : Number.POSITIVE_INFINITY;
-            const requestedContinuationDelay = Number(retryOptions.continueRetryingEveryMs);
-            const continuationDelayMs = Number.isFinite(requestedContinuationDelay) && requestedContinuationDelay > 0
-              ? Math.floor(requestedContinuationDelay)
-              : undefined;
-            if (transientRetries >= maxRetries && continuationDelayMs === undefined) {
-              const reason = `Transient model retry budget exhausted after ${transientRetries} retries: ${errorMessage(error)}`;
+            // Same-route retries and route fallbacks consume the common per-run recovery budget.
+            // A timeout of the same prompt repeats identically. After the second one change strategy
+            // (shrink the context, widen the provider timeout); if that still fails, give up clearly.
+            if (isTimeoutFailure(error)) {
+              timeoutStreak += 1;
+              if (timeoutStreak >= DETERMINISTIC_TIMEOUT_GIVE_UP_AFTER) {
+                const reason = `Model timed out ${timeoutStreak} times in a row even after shrinking the context and widening the timeout: ${errorMessage(error)}`;
+                emit({ type: "model.retry_exhausted", runId, turn, retries: transientRetries, reason });
+                this.options.logger?.("llm.deterministic_timeout_giveup", { retries: transientRetries, timeoutStreak, error: redactSecrets(errorMessage(error)).slice(0, 320) });
+                return finish("failed", "", redactSecrets(reason), "model_unavailable");
+              }
+              if (timeoutStreak >= DETERMINISTIC_TIMEOUT_STRATEGY_AFTER) {
+                timeoutScale = DETERMINISTIC_TIMEOUT_WIDEN_FACTOR;
+                const before = estimateContext(visibleMessages, schemas);
+                const shrunk = await compactRunContext({ messages: state.messages, llm, signal, keepRecentUnits: Math.max(1, Math.floor(keepRecentUnits / 2)) }).catch(() => undefined);
+                if (signal.aborted) return finish("cancelled", "", "Run cancelled.");
+                if (shrunk) state.messages = shrunk.messages;
+                visibleMessages = pruneToolResults(state.messages, { keepRecentToolResults: Math.min(keepRecentToolResults, 1), minCharsToPrune: 200 });
+                const after = estimateContext(visibleMessages, schemas);
+                this.options.logger?.("llm.deterministic_timeout_strategy", { timeoutStreak, timeoutScale, tokensBefore: before, tokensAfter: after, compacted: Boolean(shrunk) });
+                if (shrunk) await persistCheckpoint(turn);
+              }
+            } else {
+              timeoutStreak = 0;
+            }
+            if (transientRetries >= ceilings.perTurn) {
+              const reason = `Transient model retry budget exhausted (turn ceiling of ${ceilings.perTurn}) after ${transientRetries} retries this turn and ${runRecoveryAttempts} total recoveries this run: ${errorMessage(error)}`;
               emit({ type: "model.retry_exhausted", runId, turn, retries: transientRetries, reason });
-              this.options.logger?.("llm.transient_retry_exhausted", { retries: transientRetries, error: redactSecrets(errorMessage(error)).slice(0, 320) });
+              this.options.logger?.("llm.transient_retry_exhausted", { retries: transientRetries, runRecoveries: runRecoveryAttempts, error: redactSecrets(errorMessage(error)).slice(0, 320) });
               return finish("failed", "", redactSecrets(reason), failureKind);
             }
+            runRecoveryAttempts += 1;
             transientRetries += 1;
             const calculatedDelayMs = calculateTransientRetryDelayMs(transientRetries, retryOptions);
             const requestedProviderDelay = Number(error && typeof error === "object"
@@ -1740,6 +1823,7 @@ export class AgentEngine {
             if (signal.aborted) return finish("cancelled", "", "Run cancelled.");
             continue;
           }
+          runRecoveryAttempts += 1;
           fallbackFailureTrace.push(`${llm.model}: ${redactSecrets(errorMessage(error)).slice(0, 320)}`);
           emit({
             type: "model.fallback",
@@ -2343,7 +2427,9 @@ export class AgentEngine {
     const preActionDoubleCheckSetting = typeof this.options.preActionDoubleCheck === "function"
       ? this.options.preActionDoubleCheck()
       : this.options.preActionDoubleCheck;
-    if (preActionDoubleCheckSetting !== undefined && tool.name !== TOOL_DISCOVERY_NAME) {
+    const verificationScope = typeof this.options.verificationScope === "function" ? this.options.verificationScope() : this.options.verificationScope;
+    const skipReadOnlyChecks = verificationScope === "risky" && tool.risk === "read";
+    if (preActionDoubleCheckSetting !== undefined && tool.name !== TOOL_DISCOVERY_NAME && !skipReadOnlyChecks) {
       const runSecondCheck = preActionDoubleCheckSetting === true;
       const recentContext = state.messages.filter((message) => message.role !== "system").slice(-10).map((message) => {
         const content = typeof message.content === "string" ? message.content : "";
@@ -2433,6 +2519,7 @@ export class AgentEngine {
       this.runningTools.set(state.runId, runningSet);
     }
     runningSet.set(call.id, runningEntry);
+    state.emit({ type: "tool.started", runId: state.runId, turn, callId: call.id, tool: tool.name, at: new Date().toISOString() });
     let effectiveTimeoutMs = tool.timeoutMsForInput?.(args) ?? tool.timeoutMs ?? state.toolTimeoutMs;
     let timer: ReturnType<typeof setTimeout> | undefined;
     const armTimeout = (): void => {
@@ -2508,7 +2595,7 @@ export class AgentEngine {
       let toolResultForModel = serialized;
       const configuredActionVerification = typeof this.options.verifyActions === "function" ? this.options.verifyActions() : this.options.verifyActions === true;
       const verifyActions = request.verifyActions ?? configuredActionVerification;
-      const verifyThisAction = verifyActions && tool.name !== TOOL_DISCOVERY_NAME && !(this.options.turboMode === true && tool.risk === "read");
+      const verifyThisAction = verifyActions && tool.name !== TOOL_DISCOVERY_NAME && !(this.options.turboMode === true && tool.risk === "read") && !skipReadOnlyChecks;
       if (verifyThisAction) {
         state.emit({ type: "run.phase", runId: state.runId, turn, phase: "verification", status: "started", detail: `Verifying ${tool.name}` });
         const verifierClient = this.resolveLLM(state.model ?? request.model, request.modelIndex);

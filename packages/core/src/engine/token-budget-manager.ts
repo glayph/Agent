@@ -108,8 +108,10 @@ export class TokenBudgetManager {
         speedRank: 2,
         qualityRank: 2,
         bestFor: ["code_generation", "complex_reasoning", "debugging"],
-        contextWindowTokens: 128_000,
-        maxOutputTokens: 8_192,
+        // Conservative fallback only. Gateway runtime settings prefer llama-server /props
+        // (or the configured context_size divided by parallel slots) for local providers.
+        contextWindowTokens: 16_384,
+        maxOutputTokens: 4_096,
       },
     ],
   ]);
@@ -163,8 +165,10 @@ export class TokenBudgetManager {
     if (normalized.includes("gemini-")) {
       return { contextWindowTokens: 1_000_000, maxOutputTokens: 8_192 };
     }
-    if (normalized.includes("llama") || normalized.includes("local-model")) {
-      return { contextWindowTokens: 128_000, maxOutputTokens: 8_192 };
+    if (normalized.includes("llama") || normalized.includes("local-model") || normalized.startsWith("local/")) {
+      // Do not pretend every local model is 128k. The Gateway supplies the actual
+      // llama-server per-slot value from /props when the runtime is available.
+      return { contextWindowTokens: 16_384, maxOutputTokens: 4_096 };
     }
 
     return { contextWindowTokens: 128_000, maxOutputTokens: 4_096 };

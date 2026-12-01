@@ -854,8 +854,8 @@ describe("contextProvider", () => {
     const result = await engine.run({ runId: "run-ctx", sessionId: "chat-9", history: user("what is my codename?") });
     expect(result.status).toBe("completed");
     expect(seen).toEqual([{ runId: "run-ctx", sessionId: "chat-9", goal: "what is my codename?", toolsEnabled: true }]);
-    const system = llm.requests[0].messages.find((message) => message.role === "system");
-    expect(String(system?.content)).toContain("RECALLED: the project codename is Falcon");
+    const system = llm.requests[0].messages.filter((message) => message.role === "system").map((message) => String(message.content)).join("\n");
+    expect(system).toContain("RECALLED: the project codename is Falcon");
   });
 });
 
@@ -876,8 +876,8 @@ describe("run pipeline improvements", () => {
     const result = await engine.run({ history: user("hello"), allowTools: false });
     expect(result.status).toBe("completed");
     expect(seen).toEqual([false]);
-    const system = llm.requests[0].messages.find((message) => message.role === "system");
-    expect(String(system?.content)).toContain("RECALLED: owner prefers Bengali");
+    const system = llm.requests[0].messages.filter((message) => message.role === "system").map((message) => String(message.content)).join("\n");
+    expect(system).toContain("RECALLED: owner prefers Bengali");
   });
 
   it("retries once in the same run when the first model reply is empty", async () => {
@@ -1037,6 +1037,36 @@ describe("steering keeps every follow-up as its own message", () => {
     expect(String(followUps[0].content)).not.toContain("file B");
     expect(String(followUps[1].content)).toContain("message_id=m2");
     expect(String(followUps[1].content)).toContain("file B");
+  });
+});
+
+describe("identity survives a short context window", () => {
+  it("keeps the identity message whole and trims recalled context and skills first", () => {
+    const identity = "IDENTITY: I am a Computer Operator. " + "rule. ".repeat(400);
+    const messages: EngineMessage[] = [
+      { role: "system", content: identity },
+      { role: "system", content: "RECALLED MEMORY " + "m".repeat(40_000) },
+      { role: "user", content: "hello" },
+    ];
+    const fitted = fitContextWindow(messages, 4_096, []);
+    const systems = fitted.filter((message) => message.role === "system").map((message) => String(message.content));
+    expect(systems[0]).toBe(identity);
+    expect(systems[1].length).toBeLessThan(40_000);
+    expect(systems[1]).toContain("[context trimmed]");
+  });
+
+  it("keeps the run ledger ahead of recalled context", () => {
+    const ledger = "[MIKI RUN LEDGER]\n" + "step done. ".repeat(200);
+    const messages: EngineMessage[] = [
+      { role: "system", content: "I am the operator." },
+      { role: "system", content: "RECALLED " + "m".repeat(30_000) },
+      { role: "system", content: ledger },
+      { role: "user", content: "continue" },
+    ];
+    const fitted = fitContextWindow(messages, 4_096, []);
+    const systems = fitted.filter((message) => message.role === "system").map((message) => String(message.content));
+    expect(systems).toContain(ledger);
+    expect(systems.find((text) => text.startsWith("RECALLED"))!.length).toBeLessThan(30_000);
   });
 });
 

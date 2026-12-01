@@ -102,6 +102,10 @@
       "import": "./dist/plugins/providers/index.js",
       "types": "./dist/plugins/providers/index.d.ts"
     },
+    "./plugins/providers/safe-fetch": {
+      "import": "./dist/plugins/providers/safe-fetch.js",
+      "types": "./dist/plugins/providers/safe-fetch.d.ts"
+    },
     "./plugins/providers/sdk": {
       "import": "./dist/plugins/providers/sdk/index.js",
       "types": "./dist/plugins/providers/sdk/index.d.ts"

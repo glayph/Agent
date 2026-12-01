@@ -138,6 +138,44 @@ describe("skill tools", () => {
     expect(result.search_warnings.join(" ")).toMatch(/unregistered Skill name/i);
   });
 
+  it("skill_read pages through long Unicode instructions without splitting characters", async () => {
+    const header = SKILL_MD("long-skill", "Paged instructions");
+    const longInstructions = `${header}${"x".repeat(19_999 - header.length)}🙂${"y".repeat(45_000)}`;
+    await store.importBuffer(
+      makeZip([{ name: "long/SKILL.md", data: longInstructions }]),
+      "long.zip",
+      { origin: "manual" },
+    );
+    const first = await call("skill_read", { name: "long-skill", limit: 20_000 });
+    expect(first).toMatchObject({ truncated: true, offset: 0, next_offset: 19_999, total_chars: longInstructions.length });
+    const second = await call("skill_read", { name: "long-skill", offset: first.next_offset, limit: 20_000 });
+    expect(second).toMatchObject({ truncated: true, offset: 19_999, next_offset: 39_999 });
+    const third = await call("skill_read", { name: "long-skill", offset: second.next_offset, limit: 20_000 });
+    expect(third).toMatchObject({ truncated: true });
+    const pages = [first.instructions, second.instructions, third.instructions];
+    let offset = third.next_offset;
+    while (offset !== null) {
+      const page = await call("skill_read", { name: "long-skill", offset, limit: 20_000 });
+      pages.push(page.instructions);
+      offset = page.next_offset;
+      if (!page.truncated) break;
+    }
+    expect(pages.join("")).toBe(longInstructions);
+  });
+
+  it("skill_read pages supporting UTF-8 files on character boundaries", async () => {
+    const skillPath = path.join(root, "user", "demo-skill", "notes", "unicode.txt");
+    fs.writeFileSync(skillPath, "alpha🙂beta", "utf8");
+    const first = await call("skill_read", { name: "demo-skill", file: "notes/unicode.txt", limit_bytes: 6 });
+    expect(first).toMatchObject({ content: "alpha", truncated: true, offset_bytes: 0, next_offset_bytes: 5 });
+    const second = await call("skill_read", { name: "demo-skill", file: "notes/unicode.txt", limit_bytes: 4, offset_bytes: first.next_offset_bytes });
+    expect(second.content).toBe("🙂");
+    const third = await call("skill_read", { name: "demo-skill", file: "notes/unicode.txt", limit_bytes: 6, offset_bytes: second.next_offset_bytes });
+    expect(third.content).toBe("beta");
+    expect(third.truncated).toBe(false);
+    expect(String(first.content) + String(second.content) + String(third.content)).toBe("alpha🙂beta");
+  });
+
   it("skill_read returns instructions, scripts and supporting files", async () => {
     const out = await call("skill_read", { name: "demo-skill" });
     expect(out).toMatchObject({

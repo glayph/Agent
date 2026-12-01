@@ -141,6 +141,71 @@ describe("createFetchLLMClient streaming", () => {
     expect(body).toMatchObject({ stream: true, stream_options: { include_usage: true } });
   });
 
+  it("keeps the first-token budget while SSE heartbeat comments arrive during local prefill", async () => {
+    const previousIdle = process.env.MIKI_LOCAL_LLM_IDLE_TIMEOUT_MS;
+    process.env.MIKI_LOCAL_LLM_IDLE_TIMEOUT_MS = "1000";
+    const encoder = new TextEncoder();
+    const response = {
+      ok: true,
+      status: 200,
+      headers: new Headers({ "content-type": "text/event-stream" }),
+      body: new ReadableStream<Uint8Array>({
+        start(controller) {
+          controller.enqueue(encoder.encode(": keepalive\n\n"));
+          setTimeout(() => controller.enqueue(encoder.encode(`data: ${JSON.stringify({ choices: [{ index: 0, delta: { content: "hello" } }] })}\n\n`)), 1_500);
+          setTimeout(() => { controller.enqueue(encoder.encode("data: [DONE]\n\n")); controller.close(); }, 1_600);
+        },
+      }),
+    } as unknown as Response;
+    const fetchImpl = jest.fn(async () => response);
+    try {
+      const client = createFetchLLMClient({ baseUrl: "http://127.0.0.1:8000/v1", model: "m", fetchImpl: fetchImpl as never });
+      const seen: string[] = [];
+      const result = await client.complete([{ role: "user", content: "slow prefill" }], { onTextDelta: (delta) => seen.push(delta) });
+      expect(result.choices?.[0].message?.content).toBe("hello");
+      expect(seen).toEqual(["hello"]);
+    } finally {
+      if (previousIdle === undefined) delete process.env.MIKI_LOCAL_LLM_IDLE_TIMEOUT_MS;
+      else process.env.MIKI_LOCAL_LLM_IDLE_TIMEOUT_MS = previousIdle;
+    }
+  }, 15_000);
+
+  it("does not allow repeated SSE heartbeat comments to reset the first-token hard deadline", async () => {
+    const previousFirst = process.env.MIKI_LOCAL_LLM_FIRST_TOKEN_TIMEOUT_MS;
+    const previousIdle = process.env.MIKI_LOCAL_LLM_IDLE_TIMEOUT_MS;
+    process.env.MIKI_LOCAL_LLM_FIRST_TOKEN_TIMEOUT_MS = "1000";
+    process.env.MIKI_LOCAL_LLM_IDLE_TIMEOUT_MS = "5000";
+    const encoder = new TextEncoder();
+    const response = {
+      ok: true,
+      status: 200,
+      headers: new Headers({ "content-type": "text/event-stream" }),
+      body: new ReadableStream<Uint8Array>({
+        start(controller) {
+          let count = 0;
+          const timer = setInterval(() => {
+            count += 1;
+            controller.enqueue(encoder.encode(": keepalive\n\n"));
+            if (count >= 5) {
+              clearInterval(timer);
+              controller.enqueue(encoder.encode(`data: ${JSON.stringify({ choices: [{ index: 0, delta: { content: "too late" } }] })}\n\n`));
+              controller.close();
+            }
+          }, 300);
+        },
+      }),
+    } as unknown as Response;
+    try {
+      const client = createFetchLLMClient({ baseUrl: "http://127.0.0.1:8000/v1", model: "m", fetchImpl: jest.fn(async () => response) as never });
+      await expect(client.complete([{ role: "user", content: "slow prefill" }], { onTextDelta: () => undefined })).rejects.toThrow(/first-token timeout/i);
+    } finally {
+      if (previousFirst === undefined) delete process.env.MIKI_LOCAL_LLM_FIRST_TOKEN_TIMEOUT_MS;
+      else process.env.MIKI_LOCAL_LLM_FIRST_TOKEN_TIMEOUT_MS = previousFirst;
+      if (previousIdle === undefined) delete process.env.MIKI_LOCAL_LLM_IDLE_TIMEOUT_MS;
+      else process.env.MIKI_LOCAL_LLM_IDLE_TIMEOUT_MS = previousIdle;
+    }
+  }, 15_000);
+
   it("assembles streamed tool calls", async () => {
     const chunk = (delta: unknown) => JSON.stringify({ choices: [{ index: 0, delta }] });
     const fetchImpl = jest.fn(async () => sseResponse([

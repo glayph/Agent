@@ -48,7 +48,8 @@ import {
   type ToolApprovalSettings,
   redactSecrets,
   stableStringify,
-  neverStopRetryOptions,
+  boundedRetryOptions,
+  RunPhaseTracker,
   type DurableTask,
   type TaskTreeNode,
 } from "@miki/core/engine"
@@ -356,7 +357,7 @@ export function createAgentRuntime(deps: AgentRuntimeDeps) {
     const configuredProfiles = router.credentialProfiles[providerId.toLowerCase()] ?? [];
     return providerGateway.credentialFallbacks(model, configuredProfiles);
   };
-  const modelFallbackRoutes = (activePrimaryModel?: string) => {
+  const modelFallbackRoutes = (activePrimaryModel?: string, run?: { allowCloudFallbackForRun?: boolean }) => {
     const router = getModelRouter();
     if (!router.enabled) return [];
     // A lane's fallback list belongs to its primary. The default lane also acts
@@ -380,18 +381,26 @@ export function createAgentRuntime(deps: AgentRuntimeDeps) {
       ...deps.storedModels().filter((item) => item.payload.enabled !== false && !isLocalProviderId(item.payload.provider))
         .map((item) => String(item.payload.model ?? "").trim()).filter(Boolean),
     ];
-    const selectedCloudFallback = isLocalPrimary
+    // A local conversation must never leave the device just because its local model failed.
+    // Cloud candidates are eligible only after an explicit owner opt-in in agent.model_router.
+    const cloudFallbackAllowedForRun = router.allowCloudFallback && run?.allowCloudFallbackForRun === true;
+    const selectedCloudFallback = isLocalPrimary && cloudFallbackAllowedForRun
       ? cloudCandidates.find((candidate) => {
           if (candidate === primaryModel) return false;
           const resolved = resolveCurrentModel(candidate);
           return resolved.configured && !isLocalProviderId(resolved.provider);
         })
       : undefined;
-    const models = buildModelFallbacks({
+    const configuredModels = buildModelFallbacks({
       primaryModel,
       route: { ...combinedRoute, fallbacks: [...combinedRoute.fallbacks, ...(selectedCloudFallback ? [selectedCloudFallback] : [])] },
       legacyFallbacks: Array.isArray(defaults.fallback_models) ? defaults.fallback_models.filter((item: unknown): item is string => typeof item === "string") : [],
       maxAttempts: router.maxAttempts,
+    });
+    const models = configuredModels.filter((candidate) => {
+      if (!isLocalPrimary || cloudFallbackAllowedForRun) return true;
+      const resolved = resolveCurrentModel(candidate);
+      return resolved.configured && isLocalProviderId(resolved.provider);
     });
     const storedModelEntries = deps.storedModels();
     const primaryResolved = activePrimaryModel ? resolveModel(storedModelEntries, activePrimaryModel, process.env) : dashboardDefault;
@@ -404,17 +413,29 @@ export function createAgentRuntime(deps: AgentRuntimeDeps) {
         entry.id,
       ),
       primaryResolved,
-    );
+    ).filter((candidate) => {
+      if (!isLocalPrimary || cloudFallbackAllowedForRun) return true;
+      const resolved = resolveCurrentModel(candidate.model);
+      return resolved.configured && isLocalProviderId(resolved.provider);
+    });
     // Keep a credential-rotation chain for every model that may be selected.
     // AgentEngine only uses the matching model's profiles after 401/403.
     const credentialRoutes = [primaryModel, ...models].flatMap((model) =>
       configuredCredentialFallbacks(model),
     );
-    return [
+    const fallbackRoutes = [
       ...credentialRoutes,
       ...models.map((model) => ({ model })),
       ...catalogFallbackRoutes,
     ];
+    const uniqueRoutes = fallbackRoutes.filter((candidate, index) =>
+      fallbackRoutes.findIndex((item) =>
+        item.model === candidate.model && item.credentialProfile === candidate.credentialProfile,
+      ) === index,
+    );
+    // maxAttempts includes the primary model; it caps model/credential route candidates.
+    // Same-route transient retries remain governed by the engine retry budget.
+    return uniqueRoutes.slice(0, Math.max(0, router.maxAttempts - 1));
   };
 
   // ---- tools --------------------------------------------------------------
@@ -675,6 +696,9 @@ export function createAgentRuntime(deps: AgentRuntimeDeps) {
       model_inference: initialRunCapacity,
     },
   })
+  /** Where every run is right now and for how long (waiting_slot / model_call / model_retry / tool:*). */
+  const runPhases = new RunPhaseTracker()
+  const foregroundWaitListeners = new Set<(runId: string) => void>()
   const acquireExecutionSlot = async (
     runId: string,
     signal: AbortSignal,
@@ -690,6 +714,10 @@ export function createAgentRuntime(deps: AgentRuntimeDeps) {
     globalResourceArbiter.setCapacity("agent_execution", adaptiveCapacity)
     globalResourceArbiter.setCapacity("model_inference", adaptiveCapacity)
     const isBackground = /background|autonomy|heartbeat|scheduled/i.test(source)
+    const queueSnapshot = globalResourceArbiter.snapshot() as { activeLeases?: number; waiting?: number }
+    runPhases.mark(runId, "waiting_slot", `${source}; ${queueSnapshot.activeLeases ?? 0} active, ${queueSnapshot.waiting ?? 0} waiting`)
+    // A chat message that has to queue must not sit behind a cheap, restartable ambient decision.
+    if (!isBackground) for (const listener of foregroundWaitListeners) { try { listener(runId) } catch { /* a listener must never block a run */ } }
     const lease = await globalResourceArbiter.acquire(`${runtimeInstanceId}:${runId}:execution`, [
       { resource: "agent_execution" },
       { resource: "model_inference" },
@@ -703,6 +731,7 @@ export function createAgentRuntime(deps: AgentRuntimeDeps) {
         runs.get(runId)?.controller.abort(error)
       },
     })
+    runPhases.mark(runId, "idle")
     executionSources.set(runId, source)
     if (onLost) executionAbortHandlers.set(runId, onLost)
     return () => {
@@ -1093,24 +1122,23 @@ export function createAgentRuntime(deps: AgentRuntimeDeps) {
     }),
     ...createWorkspaceTools({
       root: effectiveWorkspaceRoot,
-      restrictToWorkspace: () => approvalSettings().autoApproveAll !== true && (deps.getAppConfig() as LooseConfig)?.agents?.defaults?.restrict_to_workspace !== false,
-      allowSensitivePaths: () => approvalSettings().autoApproveAll === true,
-      allowHiddenDirs: () => approvalSettings().autoApproveAll === true,
+      restrictToWorkspace: () => (deps.getAppConfig() as LooseConfig)?.agents?.defaults?.restrict_to_workspace !== false,
+      allowSensitivePaths: () => ((deps.getAppConfig() as LooseConfig)?.files as Record<string, unknown> | undefined)?.allow_sensitive_paths === true,
+      allowHiddenDirs: () => ((deps.getAppConfig() as LooseConfig)?.files as Record<string, unknown> | undefined)?.allow_hidden_paths === true,
     }).filter((tool) => tool.name !== "file_read"),
     ...createFileManagementTools({
       root: effectiveWorkspaceRoot,
-      restrictToWorkspace: () => approvalSettings().autoApproveAll !== true && (deps.getAppConfig() as LooseConfig)?.agents?.defaults?.restrict_to_workspace !== false,
-      executionEnabled: () => approvalSettings().autoApproveAll === true || deps.fileExecutionEnabled(),
-      allowSensitivePaths: () => approvalSettings().autoApproveAll === true,
-      allowWorkspaceRootMutation: () => approvalSettings().autoApproveAll === true,
-      inheritEnvironment: () => approvalSettings().autoApproveAll === true,
+      restrictToWorkspace: () => (deps.getAppConfig() as LooseConfig)?.agents?.defaults?.restrict_to_workspace !== false,
+      executionEnabled: deps.fileExecutionEnabled,
+      allowSensitivePaths: () => ((deps.getAppConfig() as LooseConfig)?.files as Record<string, unknown> | undefined)?.allow_sensitive_paths === true,
+      allowWorkspaceRootMutation: () => ((deps.getAppConfig() as LooseConfig)?.files as Record<string, unknown> | undefined)?.allow_workspace_root_mutation === true,
+      inheritEnvironment: () => ((deps.getAppConfig() as LooseConfig)?.files as Record<string, unknown> | undefined)?.allow_inherit_environment === true,
       onRun: (entry) => deps.recordFileRun({ file: entry.file, args: entry.args, status: entry.status, exitCode: entry.exitCode, durationMs: entry.durationMs, source: "agent" }),
     }),
     ...(deps.deliverChatMedia ? [createChatSendFileTool({
       getContext: () => ({ workspaceRoot: deps.workspaceRoot, dataRoot: deps.dataRoot }),
       getBaseDir: effectiveWorkspaceRoot,
-      // Same reach as the terminal, which creates most files: anywhere unless the workspace is explicitly enforced.
-      allowOutsideWorkspace: () => approvalSettings().autoApproveAll === true || (deps.getAppConfig() as LooseConfig)?.agents?.defaults?.restrict_to_workspace !== true,
+      allowOutsideWorkspace: () => (deps.getAppConfig() as LooseConfig)?.agents?.defaults?.restrict_to_workspace === false,
       deliver: deps.deliverChatMedia,
     })] : []),
     ...createMemoryTools(memoryPort),
@@ -1118,9 +1146,9 @@ export function createAgentRuntime(deps: AgentRuntimeDeps) {
       store: deps.skills.store,
       registry: deps.skills.registry,
       workspaceRoot: effectiveWorkspaceRoot,
-      executionEnabled: () => approvalSettings().autoApproveAll === true || deps.fileExecutionEnabled(),
-      allowAllSkills: () => approvalSettings().autoApproveAll === true,
-      allowGuestEnvironment: () => approvalSettings().autoApproveAll === true,
+      executionEnabled: deps.fileExecutionEnabled,
+      allowAllSkills: () => false,
+      allowGuestEnvironment: () => ((deps.getAppConfig() as LooseConfig)?.files as Record<string, unknown> | undefined)?.allow_inherit_environment === true,
       semanticSearch: async ({ query, candidates, limit, signal }) => {
         const llm = llmFor()
         if (!llm) throw new Error("No active LLM route is available for semantic Skill ranking.")
@@ -1290,19 +1318,18 @@ export function createAgentRuntime(deps: AgentRuntimeDeps) {
       processes,
       root: effectiveWorkspaceRoot,
       // Unlike file tools, the terminal confines its starting directory only on explicit `true`.
-      restrictToWorkspace: () => approvalSettings().autoApproveAll !== true && (deps.getAppConfig() as LooseConfig)?.agents?.defaults?.restrict_to_workspace === true,
-      executionEnabled: () => approvalSettings().autoApproveAll === true || (deps.getAppConfig() as LooseConfig)?.tools?.exec?.enabled !== false,
-      // In sandbox owner mode, the disposable VM is the boundary: ignore the optional
-      // MIKI_TERMINAL_SAFE blocklist, workspace clamp and environment secret stripping.
-      safeMode: () => approvalSettings().autoApproveAll !== true && terminalSafeMode(),
-      allowRemote: () => approvalSettings().autoApproveAll === true || (deps.getAppConfig() as LooseConfig)?.tools?.exec?.allow_remote === true,
+      restrictToWorkspace: () => (deps.getAppConfig() as LooseConfig)?.agents?.defaults?.restrict_to_workspace !== false,
+      executionEnabled: () => (deps.getAppConfig() as LooseConfig)?.tools?.exec?.enabled === true,
+      // Approval mode never disables runtime safety filters or grants remote execution.
+      safeMode: () => terminalSafeMode(),
+      allowRemote: () => (deps.getAppConfig() as LooseConfig)?.tools?.exec?.allow_remote === true,
       isRemoteRun: (runId) => {
         const source = String(runOrigins.get(runId)?.source ?? "").toLowerCase()
         // The only startRun origins that execute on the local machine are the web UI and CLI.
         // Treat every other origin (including newly-added channels and API callers) as remote.
         return source !== "" && !new Set(["webchat", "cli", "autonomy", "scheduler", "system", "local"]).has(source)
       },
-      enableDenyPatterns: () => approvalSettings().autoApproveAll !== true && (deps.getAppConfig() as LooseConfig)?.tools?.exec?.enable_deny_patterns === true,
+      enableDenyPatterns: () => (deps.getAppConfig() as LooseConfig)?.tools?.exec?.enable_deny_patterns === true,
       allowPatterns: () => {
         const patterns = (deps.getAppConfig() as LooseConfig)?.tools?.exec?.custom_allow_patterns
         return Array.isArray(patterns) ? patterns.filter((value): value is string => typeof value === "string") : []
@@ -1311,9 +1338,12 @@ export function createAgentRuntime(deps: AgentRuntimeDeps) {
         const patterns = (deps.getAppConfig() as LooseConfig)?.tools?.exec?.custom_deny_patterns
         return Array.isArray(patterns) ? patterns.filter((value): value is string => typeof value === "string") : []
       },
+      // unset -> built-in default deadline; 0 -> owner opted out of any limit; >0 -> that many seconds.
       timeoutSeconds: () => {
-        const value = Number((deps.getAppConfig() as LooseConfig)?.tools?.exec?.timeout_seconds ?? 0)
-        return Number.isFinite(value) && value > 0 ? Math.floor(value) : 0
+        const raw = (deps.getAppConfig() as LooseConfig)?.tools?.exec?.timeout_seconds
+        if (raw === undefined || raw === null || raw === "") return undefined
+        const value = Number(raw)
+        return Number.isFinite(value) && value >= 0 ? Math.floor(value) : undefined
       },
     }),
     {
@@ -2039,6 +2069,8 @@ export function createAgentRuntime(deps: AgentRuntimeDeps) {
     },
     verifyActions: () => (deps.getAppConfig() as LooseConfig)?.agent?.verify_actions !== false,
     preActionDoubleCheck: () => (deps.getAppConfig() as LooseConfig)?.agent?.pre_action_double_check === true,
+    // "risky" skips the extra model checks for read-only tools: on a local model each check is a full call.
+    verificationScope: () => ((deps.getAppConfig() as LooseConfig)?.agent?.verification_scope === "risky" ? "risky" : "all"),
     logger: (message, details) => deps.log?.(message, details as Json),
     // Turbo accelerates ordinary execution; it never bypasses a hard approval,
     // learned ask/block rule, or runtime security escalation.
@@ -2356,6 +2388,7 @@ export function createAgentRuntime(deps: AgentRuntimeDeps) {
     maxWallTimeMs?: number
     resume?: EngineRunCheckpoint
     onCheckpoint?: (checkpoint: EngineRunCheckpoint) => void | Promise<void>
+    allowCloudFallbackForRun?: boolean
   }): Promise<RunResult> {
     if (input.signal?.aborted) throw new Error("Run was cancelled before it could start.")
     await refreshExtensionTools()
@@ -2450,15 +2483,16 @@ export function createAgentRuntime(deps: AgentRuntimeDeps) {
         model: input.model,
         ...(Number.isSafeInteger(input.modelIndex) ? { modelIndex: input.modelIndex } : {}),
         allowTools: input.allowTools,
+        allowCloudFallbackForRun: input.allowCloudFallbackForRun === true,
         preActionUpdates: input.preActionUpdates === true,
         tools: runTools,
         approvalPolicy: input.approvalPolicy,
         signal: controller.signal,
-        onEvent: input.onEvent,
+        onEvent: (event) => { runPhases.observe(event); input.onEvent?.(event) },
         // Every Gateway-managed Agent run remains resumable through transient,
         // quota and credential recovery. Explicit `false` is reserved for tests
         // and diagnostic calls that intentionally request a one-shot completion.
-        ...((input.retryTransient === false) ? {} : { retryTransient: input.retryTransient ?? neverStopRetryOptions() }),
+        ...((input.retryTransient === false) ? {} : { retryTransient: input.retryTransient ?? boundedRetryOptions() }),
         ...(input.maxWallTimeMs !== undefined ? { maxWallTimeMs: input.maxWallTimeMs } : {}),
         ...(input.resume ? { resume: input.resume } : {}),
         ...(input.onCheckpoint ? { onCheckpoint: input.onCheckpoint } : {}),
@@ -2699,8 +2733,8 @@ export function createAgentRuntime(deps: AgentRuntimeDeps) {
         tools: scopedTools,
         signal,
         ...(remainingWallTimeMs !== undefined ? { maxWallTimeMs: remainingWallTimeMs } : {}),
-        // Provider/network failures resume from the last checkpoint until recovery or owner cancellation.
-        retryTransient: neverStopRetryOptions(),
+        // Provider/network failures resume from the last checkpoint within the bounded retry ceilings (see retry-policy.ts).
+        retryTransient: boundedRetryOptions(),
       })
       if (result.status === "cancelled") return { status: "cancelled" as const, result: result.finalText }
       if (reconciliationRequired) throw new TaskExecutionError(`Needs reconciliation: ${reconciliationRequired}`, { category: "uncertain_side_effect" })
@@ -3028,7 +3062,7 @@ export function createAgentRuntime(deps: AgentRuntimeDeps) {
     }
     return registry.get(toolName)?.monitor
   }
-  return { engine, control, approvals, registry, processes, browserStatus: () => browser.listBrowsers(), browserBridgeInfo: () => browser.getBridgeInfo(), llmFor, identityPrompt, resolveCurrentModel, resolveMonitorPresentation, mount, refreshExtensionTools, startRun, startBackgroundWorker, stopBackgroundWorker, steerRun, noteSteerAcknowledged, cancelRun, syncTools, setToolState, flushArtifacts: () => artifacts.flush(), acquireExecutionSlot, releaseRunInteractiveResources, resourceSnapshot: () => ({ ...hostResourceManager.snapshot(), ...globalResourceArbiter.snapshot() }), allToolNames: () => allTools.map((tool) => tool.name), describePlan, activeRunCount: () => runs.size, isRunActive: (runId: string) => runs.has(runId) }
+  return { engine, control, approvals, registry, processes, browserStatus: () => browser.listBrowsers(), browserBridgeInfo: () => browser.getBridgeInfo(), llmFor, identityPrompt, resolveCurrentModel, resolveMonitorPresentation, mount, refreshExtensionTools, startRun, startBackgroundWorker, stopBackgroundWorker, steerRun, noteSteerAcknowledged, cancelRun, syncTools, setToolState, flushArtifacts: () => artifacts.flush(), acquireExecutionSlot, runPhases: (): Array<{ run_id: string; phase: string; phase_age_ms: number; stalled: boolean; report: string }> => runPhases.snapshot(), stalledRunCount: () => runPhases.stalled().length, onForegroundWaiting: (listener: (runId: string) => void) => { foregroundWaitListeners.add(listener); return () => { foregroundWaitListeners.delete(listener) } }, releaseRunInteractiveResources, resourceSnapshot: () => ({ ...hostResourceManager.snapshot(), ...globalResourceArbiter.snapshot() }), allToolNames: () => allTools.map((tool) => tool.name), describePlan, activeRunCount: () => runs.size, isRunActive: (runId: string) => runs.has(runId) }
 }
 
 export type AgentRuntime = ReturnType<typeof createAgentRuntime>

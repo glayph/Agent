@@ -5,7 +5,11 @@ export const TRANSIENT_RETRY_MAX_DELAY_MS = 12_000;
 export interface TransientRetryDelayOptions {
   baseDelayMs?: number;
   maxDelayMs?: number;
+  /** Retry ceiling for one model turn. Always finite; 0 with a continuation cadence is the legacy "unbounded" encoding and resolves to the default ceiling. */
   maxRetries?: number;
+  /** Ceiling across the whole run (all turns). Always finite; defaults to {@link DEFAULT_MAX_RETRIES_PER_RUN}. */
+  maxRetriesPerRun?: number;
+  /** @deprecated Retries are always bounded; this no longer produces an unbounded retry loop. */
   continueRetryingEveryMs?: number;
   /** Disable jitter when a caller requires exact retry intervals. Defaults to enabled. */
   jitter?: boolean;
@@ -19,21 +23,101 @@ export interface TransientRetryDelayOptions {
   retryPermanentFailures?: boolean;
 }
 
-/** Fixed pause between model attempts for an always-on agent. */
+/** Default base pause between model attempts. */
 export const NEVER_STOP_RETRY_DELAY_MS = 3_000;
+/** Maximum retries for a single model turn before the run fails with an explicit reason. */
+export const DEFAULT_MAX_RETRIES_PER_TURN = 3;
+/** Maximum retries across all turns of one run. */
+export const DEFAULT_MAX_RETRIES_PER_RUN = 10;
+/** Upper bound for one transient backoff delay (exponential growth stops here). */
+export const TRANSIENT_RETRY_CEILING_DELAY_MS = 15_000;
+/** Consecutive identical timeouts allowed before the engine changes strategy (compact context, widen timeout). */
+export const DETERMINISTIC_TIMEOUT_STRATEGY_AFTER = 2;
+/** Consecutive timeouts after which the run is failed as `model_unavailable`. */
+export const DETERMINISTIC_TIMEOUT_GIVE_UP_AFTER = 3;
+/** Multiplier applied to provider timeouts once the strategy change has been triggered. */
+export const DETERMINISTIC_TIMEOUT_WIDEN_FACTOR = 2;
+
+function positiveIntFromEnv(name: string): number | undefined {
+  const value = Number(process.env[name]);
+  return Number.isFinite(value) && value > 0 ? Math.floor(value) : undefined;
+}
 
 /**
- * Retry options for runs that must never give up: unlimited attempts, one fixed delay (default 3 s,
- * `MIKI_MODEL_RETRY_DELAY_MS` or the `delayMs` argument overrides it), no jitter, and provider
- * quota/auth blocks are waited out instead of ending the run.
+ * Bounded, exponential retry options for model calls. Replaces the former unbounded
+ * "never stop" policy: every wait now has a ceiling (per turn and per run), backoff grows
+ * with jitter up to 15 s, and exhausting the ceiling fails the run with `model.retry_exhausted`.
+ * Overrides: `MIKI_MODEL_RETRY_DELAY_MS`, `MIKI_MODEL_RETRY_MAX_RETRIES`, `MIKI_MODEL_RETRY_RUN_CEILING`.
  */
-export function neverStopRetryOptions(delayMs?: number): Required<Pick<TransientRetryDelayOptions,
-  "baseDelayMs" | "maxDelayMs" | "maxRetries" | "continueRetryingEveryMs" | "jitter" | "retryPermanentFailures">> {
-  const fromEnv = Number(process.env.MIKI_MODEL_RETRY_DELAY_MS);
+export function boundedRetryOptions(delayMs?: number): Required<Pick<TransientRetryDelayOptions,
+  "baseDelayMs" | "maxDelayMs" | "maxRetries" | "maxRetriesPerRun" | "jitter" | "retryPermanentFailures">> {
+  const fromEnv = positiveIntFromEnv("MIKI_MODEL_RETRY_DELAY_MS");
   const requested = Number.isFinite(Number(delayMs)) && Number(delayMs) > 0 ? Number(delayMs)
-    : Number.isFinite(fromEnv) && fromEnv > 0 ? fromEnv : NEVER_STOP_RETRY_DELAY_MS;
-  const ms = Math.max(250, Math.floor(requested));
-  return { baseDelayMs: ms, maxDelayMs: ms, maxRetries: 0, continueRetryingEveryMs: ms, jitter: false, retryPermanentFailures: true };
+    : fromEnv ?? NEVER_STOP_RETRY_DELAY_MS;
+  const base = Math.max(250, Math.floor(requested));
+  const perTurn = positiveIntFromEnv("MIKI_MODEL_RETRY_MAX_RETRIES") ?? DEFAULT_MAX_RETRIES_PER_TURN;
+  const perRun = Math.max(perTurn, positiveIntFromEnv("MIKI_MODEL_RETRY_RUN_CEILING") ?? DEFAULT_MAX_RETRIES_PER_RUN);
+  return {
+    baseDelayMs: base,
+    maxDelayMs: Math.max(base, TRANSIENT_RETRY_CEILING_DELAY_MS),
+    maxRetries: perTurn,
+    maxRetriesPerRun: perRun,
+    jitter: true,
+    retryPermanentFailures: false,
+  };
+}
+
+/** @deprecated Retries are bounded now; kept as an alias for existing callers. Use {@link boundedRetryOptions}. */
+export const neverStopRetryOptions = boundedRetryOptions;
+
+export interface ResolvedRetryCeilings {
+  /** Finite retry ceiling for one turn. */
+  perTurn: number;
+  /** Finite retry ceiling across the whole run. */
+  perRun: number;
+}
+
+/**
+ * Single place that turns caller-provided retry options into finite ceilings. Missing values and the
+ * legacy "maxRetries 0 + continueRetryingEveryMs" unbounded encoding both resolve to the defaults, so
+ * no code path can retry forever.
+ */
+export function resolveRetryCeilings(options: TransientRetryDelayOptions = {}): ResolvedRetryCeilings {
+  const requested = Number(options.maxRetries);
+  const continuation = Number(options.continueRetryingEveryMs);
+  const legacyUnbounded = Number.isFinite(requested) && requested === 0 && Number.isFinite(continuation) && continuation > 0;
+  const perTurn = options.maxRetries === undefined || legacyUnbounded || !Number.isFinite(requested) || requested < 0
+    ? DEFAULT_MAX_RETRIES_PER_TURN
+    : Math.floor(requested);
+  const requestedRun = Number(options.maxRetriesPerRun);
+  const perRun = options.maxRetriesPerRun === undefined || !Number.isFinite(requestedRun) || requestedRun < 0
+    ? Math.max(perTurn, DEFAULT_MAX_RETRIES_PER_RUN)
+    : Math.floor(requestedRun);
+  return { perTurn, perRun };
+}
+
+const TIMEOUT_ERROR_CODES = new Set(["ETIMEDOUT", "UND_ERR_CONNECT_TIMEOUT", "UND_ERR_HEADERS_TIMEOUT", "UND_ERR_BODY_TIMEOUT", "TIMEOUTERROR", "LLMTIMEOUTERROR"]);
+
+/**
+ * True when the failure is a timeout. A timeout of a given prompt tends to repeat identically
+ * (deterministic), so the engine switches strategy after the second one instead of retrying blindly.
+ */
+export function isTimeoutFailure(error: unknown): boolean {
+  const pending: unknown[] = [error];
+  const seen = new Set<unknown>();
+  while (pending.length && seen.size < 8) {
+    const current = pending.shift();
+    if (!current || typeof current !== "object" || seen.has(current)) continue;
+    seen.add(current);
+    const value = current as { status?: unknown; code?: unknown; name?: unknown; message?: unknown; cause?: unknown };
+    if (value.status === 408) return true;
+    for (const candidate of [value.code, value.name]) {
+      if (typeof candidate === "string" && TIMEOUT_ERROR_CODES.has(candidate.toUpperCase())) return true;
+    }
+    if (typeof value.message === "string" && /\b(timed out|idle timeout|timeout after)\b/i.test(value.message)) return true;
+    if (value.cause) pending.push(value.cause);
+  }
+  return false;
 }
 
 /**

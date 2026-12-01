@@ -506,6 +506,11 @@ describe("runtime config schema", () => {
     expect(invalid.errors).toContainEqual(expect.objectContaining({ path: "agent.pre_action_double_check" }));
   });
 
+  it("accepts agent.verification_scope and agent.pre_action_updates", () => {
+    expect(validateRuntimeConfig({ agent: { verification_scope: "risky", pre_action_updates: false } }).valid).toBe(true);
+    expect(validateRuntimeConfig({ agent: { verification_scope: "sometimes" } }).valid).toBe(false);
+  });
+
   it("accepts agent.dynamic_budget and rejects out-of-range values", () => {
     expect(validateRuntimeConfig({ agent: { dynamic_budget: { enabled: true, extension_turns: 8, max_extensions: 3 } } }).valid).toBe(true);
     expect(validateRuntimeConfig({ agent: { dynamic_budget: { max_extensions: 50 } } }).valid).toBe(false);

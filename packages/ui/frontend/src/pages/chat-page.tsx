@@ -320,6 +320,7 @@ export function ChatPage() {
   >("idle")
   const [voiceElapsedMs, setVoiceElapsedMs] = useState(0)
   const [editingMessageId, setEditingMessageId] = useState<string | null>(null)
+  const [allowCloudFallbackForRun, setAllowCloudFallbackForRun] = useState(false)
   const [autonomyStatus, setAutonomyStatus] = useState<AutonomyStatus | null>(null)
   const isMobile = useIsMobile()
 
@@ -335,6 +336,11 @@ export function ChatPage() {
     editMessage,
     retryMessage,
   } = useMikiChat()
+  useEffect(() => {
+    // Consent is per-send and must not leak into another chat session.
+    setAllowCloudFallbackForRun(false)
+  }, [activeSessionId])
+
   const monitorState = useAtomValue(monitorAtom)
   const setChatInspector = useSetAtom(chatInspectorAtom)
   const assistantDetailVisibility = useAtomValue(assistantDetailVisibilityAtom)
@@ -504,6 +510,7 @@ export function ChatPage() {
             content: transcript,
             requestedModel: defaultModelId,
             requestedModelIndex: defaultModelIndex ? Number(defaultModelIndex) : undefined,
+            allowCloudFallbackForRun,
             voice: {
               source,
               provider: result.provider,
@@ -520,6 +527,7 @@ export function ChatPage() {
             content: "",
             requestedModel: defaultModelId,
             requestedModelIndex: defaultModelIndex ? Number(defaultModelIndex) : undefined,
+            allowCloudFallbackForRun,
             voice: {
               source,
               provider: "cloud",
@@ -539,6 +547,7 @@ export function ChatPage() {
         if (!sent) {
           throw new Error("The voice message could not be sent to Agent Miki.")
         }
+        setAllowCloudFallbackForRun(false)
       } catch (error) {
         notify.error(
           error instanceof Error
@@ -553,7 +562,7 @@ export function ChatPage() {
         setVoiceElapsedMs(0)
       }
     },
-    [defaultModelId, defaultModelIndex, sendMessage, t],
+    [allowCloudFallbackForRun, defaultModelId, defaultModelIndex, sendMessage, t],
   )
 
   const handleStopVoice = useCallback(() => {
@@ -901,10 +910,12 @@ export function ChatPage() {
         attachments,
         requestedModel: defaultModelId,
         requestedModelIndex: defaultModelIndex ? Number(defaultModelIndex) : undefined,
+        allowCloudFallbackForRun,
       })
     ) {
       setInput("")
       setAttachments([])
+      setAllowCloudFallbackForRun(false)
     }
   }
 
@@ -1250,6 +1261,8 @@ export function ChatPage() {
             onModeClick={handleModeClick}
             onRemoveAttachment={handleRemoveAttachment}
             onSend={handleSend}
+            allowCloudFallbackForRun={allowCloudFallbackForRun}
+            onAllowCloudFallbackForRunChange={setAllowCloudFallbackForRun}
             isWorking={isTyping}
             isEditing={isEditingMessage}
             onCancelEdit={handleCancelEdit}

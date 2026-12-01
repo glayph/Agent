@@ -1,16 +1,19 @@
 import { TokenBudgetManager } from "@miki/core/token-budget-manager";
+import { getLocalModelContextTokens } from "@miki/core/plugins/providers";
 
 const budgetManager = new TokenBudgetManager();
 
 /** Runtime defaults mirrored from the Settings form so an unset config value
  * has the same effective behavior as the UI's default state. */
 export const DEFAULT_UNKNOWN_MODEL_CONTEXT_ESTIMATE_TOKENS = 32768;
-export const DEFAULT_MAX_TOOL_ITERATIONS = Number.POSITIVE_INFINITY;
-export const DEFAULT_MAX_WALL_TIME_MS = 0;
-export const DEFAULT_TOOL_TIMEOUT_MS = 0;
+export const DEFAULT_MAX_TOOL_ITERATIONS = 100;
+export const DEFAULT_MAX_WALL_TIME_MS = 30 * 60 * 1000;
+/** Generic tool deadline when config does not set one. A tool with its own deadline/lease overrides it; `tool_timeout_ms: 0` opts out. */
+export const DEFAULT_TOOL_TIMEOUT_MS = 300_000;
 export const DEFAULT_CHAT_QUEUE_WAIT_MS = 0;
-/** Task lifetime/inactivity limits are disabled: runs continue until completion or explicit cancellation. */
-export const DEFAULT_CHAT_INACTIVITY_TIMEOUT_MS = 0;
+/** A stalled foreground run is stopped after 15 minutes when no healthy operation is active. */
+export const DEFAULT_CHAT_INACTIVITY_TIMEOUT_MS = 15 * 60 * 1000;
+export const DEFAULT_BACKGROUND_TASK_INACTIVITY_TIMEOUT_MS = 0;
 
 function positiveInteger(value: unknown): number | undefined {
   const numeric = Number(value);
@@ -25,21 +28,35 @@ export function resolveToolFeedbackMaxArgsLength(value: unknown, fallback = 300)
   return Number.isFinite(numeric) && numeric > 0 ? Math.floor(numeric) : fallback
 }
 
-export function resolveMaxToolIterations(_defaults: Record<string, unknown>, _env: NodeJS.ProcessEnv = process.env): number {
-  // Legacy iteration settings and environment variables must not reactivate an
-  // arbitrary stop condition. Resource controls remain enforced independently.
-  return Number.POSITIVE_INFINITY;
+export function resolveMaxToolIterations(defaults: Record<string, unknown>, env: NodeJS.ProcessEnv = process.env): number {
+  const configured = positiveInteger(env.MIKI_AGENT_MAX_TOOL_ITERATIONS) ?? positiveInteger(defaults.max_tool_iterations);
+  return Math.min(1_000, Math.max(1, configured ?? DEFAULT_MAX_TOOL_ITERATIONS));
 }
 
-export function resolveMaxWallTimeMs(_defaults: Record<string, unknown>, _env: NodeJS.ProcessEnv = process.env): number {
-  // Legacy config/environment values cannot reactivate a goal/run lifetime cap.
-  // Explicit per-tool/provider timeouts remain separate failure-detection policies.
+export function resolveMaxWallTimeMs(defaults: Record<string, unknown>, env: NodeJS.ProcessEnv = process.env): number {
+  const rawEnv = env.MIKI_AGENT_MAX_WALL_TIME_MS;
+  if (rawEnv !== undefined && rawEnv.trim() !== "") {
+    const parsed = Number(rawEnv);
+    if (Number.isFinite(parsed) && parsed >= 0) return Math.min(24 * 60 * 60 * 1000, Math.floor(parsed));
+  }
+  const rawConfig = defaults.max_wall_time_ms;
+  if (rawConfig !== undefined && rawConfig !== null && !(typeof rawConfig === "string" && !rawConfig.trim())) {
+    const parsed = Number(rawConfig);
+    if (Number.isFinite(parsed) && parsed >= 0) return Math.min(24 * 60 * 60 * 1000, Math.floor(parsed));
+  }
   return DEFAULT_MAX_WALL_TIME_MS;
 }
 
-/** No generic tool deadline. Individual tools own adaptive, renewable leases. */
-export function resolveToolTimeoutMs(_defaults: Record<string, unknown>, _env: NodeJS.ProcessEnv = process.env): number {
-  return DEFAULT_TOOL_TIMEOUT_MS;
+/**
+ * Generic tool deadline in ms. Unset uses the 5 minute default, a positive value replaces it and an explicit `0`
+ * opts out. Tools with their own deadline or renewable lease (for example terminal_run) are not affected.
+ */
+export function resolveToolTimeoutMs(defaults: Record<string, unknown>, _env: NodeJS.ProcessEnv = process.env): number {
+  const raw = defaults?.tool_timeout_ms;
+  if (raw === undefined || raw === null || (typeof raw === "string" && !raw.trim())) return DEFAULT_TOOL_TIMEOUT_MS;
+  const numeric = Number(raw);
+  if (!Number.isFinite(numeric) || numeric < 0) return DEFAULT_TOOL_TIMEOUT_MS;
+  return Math.floor(numeric);
 }
 
 /**
@@ -56,23 +73,30 @@ export function resolveChatQueueWaitMs(
 }
 
 /**
- * Miki's task lifetime is intentionally unbounded. Idle time is diagnostic only;
- * it must never cancel a long-running model/tool operation. Legacy config and
- * environment values are ignored so an old setting cannot reintroduce a stop.
+ * Idle watchdog budget. A zero value explicitly disables only the idle watchdog;
+ * healthy model/provider waits and active tool calls are excluded by the caller.
  */
 export function resolveChatInactivityTimeoutMs(
-  _defaults: Record<string, unknown>,
-  _env: NodeJS.ProcessEnv = process.env,
+  defaults: Record<string, unknown>,
+  env: NodeJS.ProcessEnv = process.env,
 ): number {
-  return 0;
+  const raw = env.MIKI_CHAT_INACTIVITY_TIMEOUT_MS ?? defaults.inactivity_timeout_ms;
+  if (raw === undefined || raw === null || (typeof raw === "string" && !raw.trim())) return DEFAULT_CHAT_INACTIVITY_TIMEOUT_MS;
+  const numeric = Number(raw);
+  if (!Number.isFinite(numeric) || numeric < 0) return DEFAULT_CHAT_INACTIVITY_TIMEOUT_MS;
+  return Math.min(24 * 60 * 60 * 1000, Math.floor(numeric));
 }
 
-/** Background tasks follow the same unlimited-lifetime policy as foreground chat. */
+/** Durable background jobs can opt into an idle watchdog without losing checkpoint recovery. */
 export function resolveBackgroundTaskInactivityTimeoutMs(
-  _defaults: Record<string, unknown>,
-  _env: NodeJS.ProcessEnv = process.env,
+  defaults: Record<string, unknown>,
+  env: NodeJS.ProcessEnv = process.env,
 ): number {
-  return 0;
+  const raw = env.MIKI_BACKGROUND_TASK_INACTIVITY_TIMEOUT_MS ?? defaults.background_task_inactivity_timeout_ms;
+  if (raw === undefined || raw === null || (typeof raw === "string" && !raw.trim())) return DEFAULT_BACKGROUND_TASK_INACTIVITY_TIMEOUT_MS;
+  const numeric = Number(raw);
+  if (!Number.isFinite(numeric) || numeric < 0) return DEFAULT_BACKGROUND_TASK_INACTIVITY_TIMEOUT_MS;
+  return Math.min(24 * 60 * 60 * 1000, Math.floor(numeric));
 }
 
 /** Real context window of a model, or undefined when the model is unknown. Injected so tests stay pure. */
@@ -80,6 +104,9 @@ export type ModelContextLookup = (model: string) => number | undefined;
 
 const defaultModelContextLookup: ModelContextLookup = (model) => {
   try {
+    // A local model's window is whatever llama-server was started with (default 16k), not a catalog guess.
+    const local = positiveInteger(getLocalModelContextTokens(model));
+    if (local !== undefined) return local;
     return positiveInteger(budgetManager.getModelLimits(model).contextWindowTokens);
   } catch {
     return undefined;

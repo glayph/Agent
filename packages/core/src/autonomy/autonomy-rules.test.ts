@@ -52,7 +52,11 @@ function harness(replies: ScriptedReply[], configOverride: Record<string, unknow
       ...overrideAutonomy,
       tool_policy: { ...basePolicy, ...overridePolicy },
     },
-    heartbeat: { enabled: true, auto_actions: { enabled: true, max_actions_per_cycle: 1 } },
+    heartbeat: {
+      enabled: true,
+      auto_actions: { enabled: true, max_actions_per_cycle: 1 },
+      ...((configOverride.heartbeat && typeof configOverride.heartbeat === "object") ? configOverride.heartbeat : {}),
+    },
   };
   const supervisor = new AutonomousSupervisor({
     db,
@@ -165,6 +169,32 @@ describe("autonomy rules: no routine confirmation, notices, endless goals", () =
     expect(afterStop.status).toBe("idle");
     expect(h.llm.requests.length).toBe(requestsBeforeStop);
     expect(h.goals.get(goal.id)?.status).toBe("cancelled");
+    h.close();
+  });
+
+  it("honours finite autonomous budgets when unlimited_budgets is false", async () => {
+    const h = harness([{ text: "A bounded run." }], {
+      autonomy: { enabled: true, unlimited_budgets: false, tool_policy: { max_goal_retries: 2 } },
+      heartbeat: { resource_limits: {
+        max_actions_per_cycle: 3,
+        max_tool_calls_per_goal_cycle: 9,
+        max_tokens_per_cycle: 500,
+        max_run_duration_seconds: 30,
+        max_queue_depth: 4,
+        max_scheduled_task_attempts: 5,
+      } },
+    });
+    expect(h.supervisor.status()).toMatchObject({
+      max_actions_per_cycle: 3,
+      retry: { max_retries: 2, unlimited: false },
+      resource_limits: {
+        max_tool_calls_per_goal_cycle: 9,
+        max_tokens_per_cycle: 500,
+        max_run_duration_seconds: 30,
+        max_queue_depth: 4,
+        unlimited_budgets_requested: false,
+      },
+    });
     h.close();
   });
 

@@ -10,6 +10,8 @@ import {
 } from "./errors.js";
 import type { ProviderTransportConfig } from "./transport.js";
 import { classifyError } from "./openai-compatible-adapter.js";
+import { isLocalProvider } from "./provider-timeouts.js";
+import { safeProviderFetch } from "./safe-fetch.js";
 
 export type CompletionHealthStatus =
   | "ready"
@@ -40,6 +42,8 @@ export interface CompletionHealthInput {
   apiKey: string;
   timeoutMs?: number;
   prompt?: string;
+  /** Optional transport override for tests/embedding; production defaults to the SSRF-safe transport. */
+  fetchImpl?: typeof fetch;
 }
 
 type ProviderFailure = {
@@ -153,12 +157,15 @@ export async function probeProviderCompletion(
   );
 
   try {
-    const response = await fetch(url, {
+    const requestInit: RequestInit = {
       method: "POST",
       headers: providerHeaders(input.apiKey),
       body: JSON.stringify(payload),
       signal: timeoutSignal(input.timeoutMs ?? 120_000),
-    });
+    };
+    const response = input.fetchImpl
+      ? await input.fetchImpl(url, requestInit)
+      : await safeProviderFetch(url, requestInit, { allowPrivateNetwork: isLocalProvider(input.provider), timeoutMs: input.timeoutMs ?? 120_000 });
     const body = await readResponseBody(response);
     if (!response.ok) {
       const failure: ProviderFailure = {

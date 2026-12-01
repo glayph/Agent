@@ -2074,17 +2074,97 @@ describe("AutonomousSupervisor", () => {
       }
     });
 
-    it("uses one short in-run retry before bounded exponential failed-run backoff", () => {
+    it("uses one short bounded in-run retry before exponential failed-run backoff", () => {
       config = { ...config, heartbeat: { enabled: true, auto_actions: { enabled: true, max_actions_per_cycle: 1 }, proactive: { enabled: true, decision_interval_seconds: 900, model_retry_seconds: 2, model_retry_max_retries: 1, failure_backoff_base_seconds: 30, failure_backoff_max_seconds: 60 } } };
       const retryOptions = (supervisor as any).modelRetryOptions((supervisor as any).config());
       expect(retryOptions).toMatchObject({
         baseDelayMs: 2_000,
-        maxDelayMs: 2_000,
+        maxDelayMs: 15_000,
         maxRetries: 1,
-        jitter: false,
+        maxRetriesPerRun: 10,
+        jitter: true,
       });
       expect((supervisor as any).logicRetrySeconds((supervisor as any).config(), 1)).toBe(30);
       expect((supervisor as any).logicRetrySeconds((supervisor as any).config(), 2)).toBe(60);
     });
+
+    it("parks a goal for at least a minute once the in-run model retry ceiling is exhausted", () => {
+      const cfg = (supervisor as any).config();
+      expect((supervisor as any).infraRetrySeconds(cfg, false)).toBeLessThanOrEqual(60);
+      expect((supervisor as any).infraRetrySeconds(cfg, true)).toBeGreaterThanOrEqual(60);
+    });
+  });
+});
+
+describe("AutonomousSupervisor.preemptForForeground", () => {
+  it("does nothing when no ambient decision is in flight", () => {
+    const supervisor = Object.create(AutonomousSupervisor.prototype) as any;
+    supervisor.ambientPreempt = null;
+    supervisor.options = { log: () => undefined };
+    expect(supervisor.preemptForForeground("test")).toBe(false);
+  });
+
+  it("aborts the in-flight ambient decision exactly once, with a reason", () => {
+    const logs: string[] = [];
+    const supervisor = Object.create(AutonomousSupervisor.prototype) as any;
+    const controller = new AbortController();
+    supervisor.ambientPreempt = controller;
+    supervisor.options = { log: (line: string) => logs.push(line) };
+    expect(supervisor.preemptForForeground("chat run r1 is waiting")).toBe(true);
+    expect(controller.signal.aborted).toBe(true);
+    expect(String(controller.signal.reason)).toMatch(/preempted: chat run r1 is waiting/);
+    expect(supervisor.ambientPreempt).toBeNull();
+    expect(supervisor.preemptForForeground("again")).toBe(false);
+    expect(logs).toHaveLength(1);
+  });
+});
+
+describe("AutonomousSupervisor never freezes between model calls", () => {
+  function make(extra: Record<string, unknown> = {}) {
+    const db = new Database(":memory:");
+    const logs: string[] = [];
+    const config = { autonomy: { enabled: true }, heartbeat: { enabled: true, proactive: { enabled: true, decision_max_seconds: 30, foreground_orphan_grace_seconds: 5, ...extra } } };
+    const supervisor = new AutonomousSupervisor({
+      db, agent: { run: jest.fn() }, tools: makeTools(), activeRunCount: jest.fn().mockReturnValue(0),
+      getConfig: () => withLegacyProactive(config), log: (m) => logs.push(m), now: () => new Date().toISOString(),
+    }) as any;
+    return { db, logs, supervisor };
+  }
+
+  it("aborts and replaces an ambient decision that hangs past its time limit", () => {
+    const { db, logs, supervisor } = make();
+    try {
+      const cfg = supervisor.config();
+      expect(cfg.decisionMaxSeconds).toBe(30);
+      const controller = new AbortController();
+      supervisor.ambientInFlight = true;
+      supervisor.ambientStartedAt = Date.now() - 10_000;
+      supervisor.ambientPreempt = controller;
+      expect(supervisor.recoverHungAmbientDecision(cfg)).toBe(false);
+      expect(supervisor.ambientInFlight).toBe(true);
+
+      supervisor.ambientStartedAt = Date.now() - 31_000;
+      expect(supervisor.recoverHungAmbientDecision(cfg)).toBe(true);
+      expect(controller.signal.aborted).toBe(true);
+      expect(supervisor.ambientInFlight).toBe(false);
+      expect(supervisor.ambientWakeRequested).toBe(true);
+      expect(logs.some((line) => line.includes("exceeded 30s"))).toBe(true);
+    } finally { db.close(); }
+  });
+
+  it("stops holding background work for a chat message whose turn is gone", () => {
+    const { db, supervisor } = make();
+    try {
+      db.exec("CREATE TABLE IF NOT EXISTS chat_messages (id TEXT, session_id TEXT, role TEXT, content TEXT, created_at TEXT, status TEXT)");
+      db.prepare("INSERT INTO chat_messages(id,session_id,role,content,created_at,status) VALUES('m1','s','user','hello',?,'processing')").run(new Date().toISOString());
+      // A run is alive: the answer is genuinely pending.
+      supervisor.options.activeRunCount = () => 1;
+      expect(supervisor.foregroundReplyPending()).toBe(true);
+      // The run is gone and stayed gone past the grace period: do not wait for a reply that will never come.
+      supervisor.options.activeRunCount = () => 0;
+      expect(supervisor.foregroundReplyPending()).toBe(true);
+      supervisor.lastActiveRunSeenAt = Date.now() - 6_000;
+      expect(supervisor.foregroundReplyPending()).toBe(false);
+    } finally { db.close(); }
   });
 });

@@ -53,25 +53,28 @@ runtime:
     allow_command: false
     exec_timeout_minutes: 5
   exec:
-    enabled: true
-    allow_remote: true
-    enable_deny_patterns: false
+    # Legacy mirror: keep the same deny-by-default posture as agent.yaml.
+    enabled: false
+    allow_remote: false
+    enable_deny_patterns: true
     custom_allow_patterns: []
     custom_deny_patterns: []
-    timeout_seconds: 0
+    timeout_seconds: 60
   plugin_contracts:
-    allow_execution: true
-    allow_channel_runtime: true
-    allow_undeclared_permissions: true
-    allowed_permissions:
-      - "*"
+    # Executable plugin contracts are opt-in. Static scanning is advisory, not a sandbox.
+    allow_execution: false
+    allow_channel_runtime: false
+    allow_undeclared_permissions: false
+    allowed_permissions: []
     blocked_permissions: []
-    allow_network: true
-    allow_secrets: true
-    allow_filesystem_write: true
-    allow_shell: true
-    require_os_sandbox: false
-    allow_unsafe_host_execution: true
+    allow_network: false
+    allow_secrets: false
+    allow_filesystem_write: false
+    allow_shell: false
+    # No filesystem-rooted sandbox is implemented yet; executable contracts remain blocked
+    # unless the owner explicitly opts into unsafe host execution.
+    require_os_sandbox: true
+    allow_unsafe_host_execution: false
   mcp:
     enabled: true
     discovery:

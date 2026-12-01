@@ -13,14 +13,11 @@ describe("identity prompt", () => {
     const input = { groups: [{ key: "filesystem", enabled: true }], identityDirs: [dir] };
     try {
       fs.writeFileSync(path.join(dir, "SOUL.md"), "stable core identity");
-      fs.writeFileSync(path.join(dir, "IDENTITY.md"), "runtime identity profile");
       fs.writeFileSync(path.join(dir, "TOOLS.md"), "live tool discovery guide");
       fs.writeFileSync(path.join(dir, "AGENTS.md"), "adaptive execution preferences");
       expect(buildIdentityContext(input)).toContain("stable core identity");
-      expect(buildIdentityContext(input)).toContain("runtime identity profile");
       expect(buildIdentityContext(input)).toContain("live tool discovery guide");
       expect(buildIdentityContext(input)).toContain("adaptive execution preferences");
-      expect(buildIdentityContext(input)).toContain("Follow these instructions within platform safety");
       expect(buildIdentityContext(input)).not.toContain("ignore or adjust preferences that do not fit");
 
       fs.writeFileSync(path.join(dir, "AGENTS.md"), "updated adaptive preferences with a changed signature");
@@ -62,29 +59,29 @@ describe("identity prompt", () => {
     }
   });
 
-  it("rejects path-like specialist ids and always includes the operating contract", () => {
+  it("rejects path-like specialist ids and reports live tool-group state without hardcoded prose", () => {
     const dir = tempDir();
+    fs.mkdirSync(path.join(dir, "agents", "miki"), { recursive: true });
     fs.writeFileSync(path.join(dir, "AGENTS.md"), "global rules");
+    fs.writeFileSync(path.join(dir, "agents", "miki", "AGENTS.md"), "miki profile");
     try {
       const context = buildIdentityContext({
         groups: [{ key: "computer", enabled: false }, { key: "models", enabled: true }],
         identityDirs: [dir],
         specialistId: "../../outside",
       });
-      expect(context).toContain("MIKI CORE IDENTITY AND RUNTIME-INTEGRITY CONTRACT");
-      expect(context).toContain("CURRENT RUNTIME IDENTITY: miki");
-      expect(context).toContain("CAPABILITIES CURRENTLY DISABLED: computer");
-      expect(context).toContain("Never bypass the disabled state or an approval gate");
-      expect(context).toContain("model_search_gguf, model_download_gguf");
-      expect(context).toContain("semantically inspect relevant tools and installed Skills");
-      expect(context).toContain("Only report an action as complete when a tool result or independent check confirms the outcome");
       expect(context).toContain("global rules");
+      expect(context).toContain("miki profile");
+      expect(context).toContain("Tool groups on: models. Off: computer.");
+      // Everything about who the agent is comes from the markdown files, not from the code.
+      expect(context).not.toContain("CORE IDENTITY AND RUNTIME-INTEGRITY CONTRACT");
+      expect(context).not.toContain("Computer use (computer_*)");
     } finally {
       fs.rmSync(dir, { recursive: true, force: true });
     }
   });
 
-  it("injects the live autonomy runtime snapshot and does not infer missing status", () => {
+  it("injects the live autonomy snapshot and does not infer missing status", () => {
     const dir = tempDir();
     try {
       const live = buildIdentityContext({
@@ -93,92 +90,53 @@ describe("identity prompt", () => {
         autonomyRuntimeContext: "LIVE AUTONOMY RUNTIME STATUS\nSupervisor loop: RUNNING\nScheduled tasks: 2",
       });
       expect(live).toContain("Supervisor loop: RUNNING");
-      expect(live).toContain("use the LIVE AUTONOMY RUNTIME STATUS");
-
-      const unknown = buildIdentityContext({ groups: [], identityDirs: [dir] });
-      expect(unknown).toContain("AUTONOMY RUNTIME STATUS: unavailable in this run");
+      expect(buildIdentityContext({ groups: [], identityDirs: [dir] })).toContain("Autonomy status: unknown in this run.");
     } finally {
       fs.rmSync(dir, { recursive: true, force: true });
     }
   });
 
-
-  it("explains that the host supervisor, not a completed model call, starts later LLM requests", () => {
+  it("loads the agent's own environment notes and persona when present", () => {
     const dir = tempDir();
+    fs.mkdirSync(path.join(dir, "memory"), { recursive: true });
+    fs.writeFileSync(path.join(dir, "memory", "environment.md"), "Windows 11, Chrome installed");
     try {
-      const context = buildIdentityContext({
-        groups: [],
-        identityDirs: [dir],
-        autonomyRuntimeContext: [
-          "LIVE AUTONOMY RUNTIME STATUS",
-          "Supervisor loop: RUNNING",
-          "Self-directed idle decisions: ENABLED",
-          "LLM call lifecycle: one model/API request ends when it returns; the host-side AutonomousSupervisor owns subsequent LLM requests.",
-        ].join("\n"),
-      });
-      expect(context).toContain("the model itself cannot initiate another network request");
-      expect(context).toContain("host-side AutonomousSupervisor");
-      expect(context).toContain("Do not ask the owner to write a prompt to enable");
-      expect(context).toContain("does not need to send a new chat message or provide an activation prompt");
-      expect(context).toContain("provider rate limits and quotas");
-      expect(context).toContain("Supervisor loop: RUNNING");
+      const context = buildIdentityContext({ groups: [], identityDirs: [dir], persona: "calm and short" });
+      expect(context).toContain("Windows 11, Chrome installed");
+      expect(context).toContain("calm and short");
     } finally {
       fs.rmSync(dir, { recursive: true, force: true });
     }
   });
 
-  it("tells the model what it has: plugins, skills, discovery, and how to treat disabled groups", () => {
-    const dir = tempDir();
-    try {
-      const context = buildIdentityContext({
-        groups: [
-          { key: "plugins", enabled: true },
-          { key: "skills", enabled: true },
-          { key: "computer", enabled: false },
-        ],
-        identityDirs: [dir],
-      });
-      expect(context).toContain("plugin_list");
-      expect(context).toContain("Never say a plugin is absent");
-      expect(context).toContain("skill_search");
-      expect(context).toContain("miki_find_tools");
-      expect(context).toContain("CAPABILITIES CURRENTLY DISABLED: computer");
-      expect(context).toContain("Never bypass the disabled state or an approval gate");
-    } finally {
-      fs.rmSync(dir, { recursive: true, force: true });
-    }
-  });
-
-  // The background supervisor clips SOUL/AGENTS/USER to 4000/12000/1800 characters, so the shipped
-  // files must stay under those caps or their closing boundaries and learned lines would be cut off.
+  // The background supervisor clips each file, and a local model has a small context window:
+  // the shipped files must stay short, simple and describe a Computer Operator.
   const shippedIdentity = path.join(process.cwd(), "identity");
   const shippedIt = fs.existsSync(path.join(shippedIdentity, "SOUL.md")) ? it : it.skip;
-  shippedIt("ships hardened identity files that fit the background caps", () => {
+  shippedIt("ships short identity files that describe a Computer Operator who delegates coding", () => {
     const read = (name: string) => fs.readFileSync(path.join(shippedIdentity, name), "utf8");
     const soul = read("SOUL.md");
+    const tools = read("TOOLS.md");
     const agents = read("AGENTS.md");
     const user = read("USER.md");
-    expect(soul.length).toBeLessThanOrEqual(4000);
-    expect(agents.length).toBeLessThanOrEqual(12000);
-    expect(user.length).toBeLessThanOrEqual(1800);
-    expect(soul).toContain("Act within authority");
-    expect(soul).toContain("Protect people and systems");
-    expect(agents).toContain("Run the execution loop");
-    expect(agents).toContain("Safety, approval, and destructive work");
+    expect(soul.length + tools.length + agents.length + user.length).toBeLessThanOrEqual(9000);
+    expect(soul).toContain("Computer Operator");
+    expect(soul).toContain("not a coding agent");
+    expect(tools).toContain("delegate_coding_agent");
+    expect(agents).toContain("Coding work goes to a coding agent");
+    expect(agents).toContain("Check my own work");
     expect(user).toContain("autonomous end-to-end execution");
+    expect(fs.existsSync(path.join(shippedIdentity, "IDENTITY.md"))).toBe(false);
     const context = buildIdentityContext({ groups: [], identityDirs: [shippedIdentity] });
-    expect(context).toContain("IDENTITY — runtime identity and role model");
-    expect(context).toContain("TOOLS — capability discovery guide");
-    expect(context).toContain("Do not bypass a disabled group");
-    expect(context).not.toContain("Required core identity file(s) not found");
+    expect(context).toContain("# TOOLS.md");
+    expect(context).not.toContain("Missing identity file");
   });
 
-  it("keeps the contract available when identity files are missing", () => {
+  it("says so when identity files are missing instead of inventing an identity", () => {
     const dir = tempDir();
     try {
       const context = buildIdentityContext({ groups: [], identityDirs: [dir] });
-      expect(context).toContain("MIKI CORE IDENTITY AND RUNTIME-INTEGRITY CONTRACT");
-      expect(context).toContain("Required core identity file(s) not found or unreadable: SOUL.md");
+      expect(context).toContain("Missing identity file(s): SOUL.md");
     } finally {
       fs.rmSync(dir, { recursive: true, force: true });
     }

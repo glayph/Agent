@@ -67,11 +67,17 @@ function numberFromEnv(name: string): number | undefined {
   return Number.isFinite(value) && value >= 0 ? value : undefined
 }
 
-export function replayLimitsFromEnv(): { concurrency?: number } {
-  // Replay TTL/attempt environment variables were legacy termination knobs.
-  // Retain only the concurrency resource preference.
+export function replayLimitsFromEnv(): { concurrency?: number; maxAttempts?: number; ttlMs?: number } {
+  // Replay has its own durable per-message budget. These limits do not cancel an
+  // active turn; they only stop the same abandoned prompt from replaying forever.
   const concurrency = numberFromEnv("MIKI_REPLAY_CONCURRENCY")
-  return concurrency !== undefined && concurrency >= 1 ? { concurrency: Math.floor(concurrency) } : {}
+  const maxAttempts = numberFromEnv("MIKI_REPLAY_MAX_ATTEMPTS")
+  const ttlHours = numberFromEnv("MIKI_REPLAY_TTL_HOURS")
+  return {
+    ...(concurrency !== undefined && concurrency >= 1 ? { concurrency: Math.min(64, Math.floor(concurrency)) } : {}),
+    ...(maxAttempts !== undefined && maxAttempts >= 1 ? { maxAttempts: Math.min(100, Math.floor(maxAttempts)) } : {}),
+    ...(ttlHours !== undefined && ttlHours >= 1 ? { ttlMs: Math.min(365 * 24, ttlHours) * 60 * 60_000 } : {}),
+  }
 }
 
 export interface SweepResult { replayed: number; expired: number; quarantined: number; skipped: number }
@@ -87,8 +93,8 @@ export class ReplaySweeper {
     ensureReplayColumns(deps.db)
     const env = replayLimitsFromEnv()
     this.now = deps.now ?? (() => Date.now())
-    this.ttlMs = deps.ttlMs ?? 0
-    this.maxAttempts = deps.maxAttempts ?? Number.POSITIVE_INFINITY
+    this.ttlMs = deps.ttlMs ?? env.ttlMs ?? 30 * 24 * 60 * 60_000
+    this.maxAttempts = deps.maxAttempts ?? env.maxAttempts ?? 6
     this.concurrency = Math.max(1, deps.concurrency ?? env.concurrency ?? os.availableParallelism())
   }
 

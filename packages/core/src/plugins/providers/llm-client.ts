@@ -4,8 +4,18 @@ import type {
   EngineMessage,
   LLMCompletionOptions,
 } from "../../engine/types.js";
+import { safeProviderFetch } from "./safe-fetch.js";
 import { errorMessage, sleep } from "../../engine/util.js";
 
+import {
+  estimateTokensFromBytes,
+  isLocalBaseUrl,
+  probeConnect,
+  readChunkWithTimeout,
+  recordPrefillSample,
+  resolveProviderTimeouts,
+  type ProviderTimeoutProfile,
+} from "./provider-timeouts.js";
 export class EngineLLMError extends Error {
   readonly status?: number;
   readonly retryable: boolean;
@@ -82,8 +92,9 @@ function backoffDelayMs(baseMs: number, attempt: number, retryAfterMs?: number):
 async function readChatCompletionStream(
   response: Response,
   onTextDelta: (delta: string) => void,
-  idleTimeoutMs: number,
+  profile: ProviderTimeoutProfile,
   requestController: AbortController,
+  onFirstChunk?: () => void,
 ): Promise<LLMResponse> {
   if (!response.body) throw new EngineLLMError("The model provider returned an empty stream.", { retryable: true });
   const reader = response.body.getReader();
@@ -93,6 +104,8 @@ async function readChatCompletionStream(
   let finishReason: string | undefined;
   let usage: LLMResponse["usage"];
   let messageExtraContent: Record<string, unknown> | undefined;
+  let sawFirstDataEvent = false;
+  const firstTokenDeadline = profile.firstTokenMs > 0 ? Date.now() + profile.firstTokenMs : 0;
   const toolCalls: Array<{ id: string; type: "function"; function: { name: string; arguments: string }; extra_content?: Record<string, unknown> }> = [];
 
   /** The parts of an OpenAI-style streaming chunk this parser reads. */
@@ -115,6 +128,7 @@ async function readChatCompletionStream(
   }
   const handleData = (data: string) => {
     if (!data || data === "[DONE]") return;
+    if (!sawFirstDataEvent) { sawFirstDataEvent = true; onFirstChunk?.(); }
     let chunk: StreamChunk | null;
     try { chunk = JSON.parse(data); } catch { return; }
     if (chunk?.error) {
@@ -147,18 +161,21 @@ async function readChatCompletionStream(
 
   try {
     for (;;) {
-      let idleTimer: ReturnType<typeof setTimeout> | undefined;
-      const idleRead = reader.read();
-      const timedRead = new Promise<Awaited<ReturnType<typeof reader.read>>>((resolve, reject) => {
-        idleTimer = setTimeout(() => {
-          const timeoutError = new DOMException(`Model stream idle timeout after ${idleTimeoutMs} ms.`, "TimeoutError");
-          requestController.abort(timeoutError);
-          reject(new EngineLLMError(timeoutError.message, { retryable: true }));
-        }, idleTimeoutMs);
-      });
+      // SSE comment/heartbeat frames do not end prefill. Keep the generous first-token
+      // deadline until a real data event arrives; use the shorter idle timeout thereafter.
       let chunk: Awaited<ReturnType<typeof reader.read>>;
-      try { chunk = await Promise.race([idleRead, timedRead]); }
-      finally { if (idleTimer) clearTimeout(idleTimer); }
+      const firstTokenRemaining = firstTokenDeadline > 0 ? Math.max(1, firstTokenDeadline - Date.now()) : 0;
+      try {
+        chunk = await readChunkWithTimeout(
+          reader,
+          sawFirstDataEvent ? "idle" : "first-token",
+          sawFirstDataEvent ? profile.idleMs : firstTokenRemaining,
+          requestController,
+        );
+      } catch (error) {
+        if (error instanceof DOMException && error.name === "TimeoutError") throw new EngineLLMError(error.message, { retryable: true });
+        throw error;
+      }
       const { done, value } = chunk;
       if (done) break;
       buffer += decoder.decode(value, { stream: true });
@@ -208,7 +225,10 @@ function reportsUnsupportedStreaming(payload: unknown): boolean {
 
 export function createFetchLLMClient(options: FetchLLMClientOptions): EngineLLMClient {
   const base = options.baseUrl.replace(/\/$/, "");
-  const doFetch = options.fetchImpl ?? fetch;
+  const localBase = isLocalBaseUrl(base);
+  const doFetch = (input: string | URL, init: RequestInit, timeoutMs: number): Promise<Response> => options.fetchImpl
+    ? options.fetchImpl(input, init)
+    : safeProviderFetch(input, init, { allowPrivateNetwork: localBase, timeoutMs });
   const retries = options.retries ?? 1;
   const retryDelayMs = options.retryDelayMs ?? 600;
 
@@ -234,8 +254,10 @@ export function createFetchLLMClient(options: FetchLLMClientOptions): EngineLLMC
       if (typeof callOptions.temperature === "number") body.temperature = callOptions.temperature;
       if (typeof callOptions.maxCompletionTokens === "number") body.max_completion_tokens = callOptions.maxCompletionTokens;
       if (callOptions.thinkingLevel) body.thinking_level = callOptions.thinkingLevel;
-      // Real-time streaming: only for plain-text turns the caller wants to watch.
-      let streaming = typeof callOptions.onTextDelta === "function" && !callOptions.json;
+      // Real-time streaming: for plain-text turns the caller wants to watch, and always for local servers,
+      // where idle detection replaces a total timeout that would cut off long generations.
+      const local = isLocalBaseUrl(base);
+      let streaming = (typeof callOptions.onTextDelta === "function" || local) && !callOptions.json;
       if (streaming) {
         body.stream = true;
         body.stream_options = { include_usage: true };
@@ -245,9 +267,37 @@ export function createFetchLLMClient(options: FetchLLMClientOptions): EngineLLMC
       let retryAfterMs: number | undefined;
       for (let attempt = 0; attempt <= retries; attempt += 1) {
         retryAfterMs = undefined;
-        const timeoutMs = callOptions.timeoutMs ?? options.timeoutMs ?? 120_000;
+        const bodyText = JSON.stringify(body);
+        const estimatedPromptTokens = estimateTokensFromBytes(Buffer.byteLength(bodyText));
+        const prefillKey = `${base}|${options.model}`;
+        const profile = resolveProviderTimeouts({
+          local,
+          timeoutMs: callOptions.timeoutMs ?? options.timeoutMs,
+          timeoutScale: callOptions.timeoutScale,
+          estimatedPromptTokens,
+          prefillKey,
+        });
+        // A streaming request waits for the first token; a non-stream request has a total limit.
+        const waitMs = streaming ? profile.firstTokenMs : profile.totalMs;
         const requestController = new AbortController();
-        const requestTimer = setTimeout(() => requestController.abort(new DOMException(`Model request timed out after ${timeoutMs} ms.`, "TimeoutError")), timeoutMs);
+        const requestTimer = waitMs > 0 ? setTimeout(() => requestController.abort(new DOMException(
+          streaming
+            ? `Model first-token timeout after ${waitMs} ms (no response headers yet).`
+            : `Model request timed out after ${waitMs} ms.`,
+          "TimeoutError",
+        )), waitMs) : undefined;
+        const startedAt = Date.now();
+        if (local) {
+          try { await probeConnect(base, profile.connectMs, callOptions.signal); }
+          catch (error) {
+            if (requestTimer) clearTimeout(requestTimer);
+            if (callOptions.signal?.aborted) throw new Error("aborted");
+            throw new EngineLLMError(
+              error instanceof DOMException ? error.message : `Could not reach the model provider: ${errorMessage(error)}`,
+              { retryable: true },
+            );
+          }
+        }
         const signals = [requestController.signal];
         if (callOptions.signal) signals.push(callOptions.signal);
         try {
@@ -260,14 +310,20 @@ export function createFetchLLMClient(options: FetchLLMClientOptions): EngineLLMC
                 : {}),
               ...(options.headers ?? {}),
             },
-            body: JSON.stringify(body),
+            body: bodyText,
             signal: combineSignals(signals),
-          });
+          }, streaming && local && profile.firstTokenMs === 0 ? 0 : streaming ? Math.max(profile.firstTokenMs, profile.idleMs) : profile.totalMs);
           if (streaming && response.ok && /text\/event-stream/i.test(response.headers.get("content-type") ?? "")) {
             // Connection establishment is bounded separately. Once headers arrive,
             // only a silent stream times out; a long stream of valid chunks may finish.
-            clearTimeout(requestTimer);
-            return await readChatCompletionStream(response, callOptions.onTextDelta!, timeoutMs, requestController);
+            if (requestTimer) clearTimeout(requestTimer);
+            return await readChatCompletionStream(
+              response,
+              callOptions.onTextDelta ?? (() => {}),
+              profile,
+              requestController,
+              () => recordPrefillSample(prefillKey, estimatedPromptTokens, Date.now() - startedAt),
+            );
           }
           const payload = (await response.json().catch(() => ({}))) as LLMResponse & {
             error?: { message?: string; code?: string; type?: string; param?: string; parameter?: string; field?: string } | string;
@@ -275,7 +331,7 @@ export function createFetchLLMClient(options: FetchLLMClientOptions): EngineLLMC
           };
           if (streaming && !response.ok && response.status === 400 && reportsUnsupportedStreaming(payload)) {
             // Provider rejects streaming options: fall back to a normal completion.
-            clearTimeout(requestTimer);
+            if (requestTimer) clearTimeout(requestTimer);
             streaming = false;
             delete body.stream;
             delete body.stream_options;
@@ -287,7 +343,7 @@ export function createFetchLLMClient(options: FetchLLMClientOptions): EngineLLMC
               throw new EngineLLMError(
                 "The model provider returned a response without choices.",
               );
-            clearTimeout(requestTimer);
+            if (requestTimer) clearTimeout(requestTimer);
             return payload;
           }
           const unsupportedThinking = Boolean(callOptions.thinkingLevel)
@@ -305,10 +361,10 @@ export function createFetchLLMClient(options: FetchLLMClientOptions): EngineLLMC
               },
               body: JSON.stringify(body),
               signal: combineSignals(signals),
-            });
+            }, profile.totalMs);
             const fallbackPayload = (await fallback.json().catch(() => ({}))) as LLMResponse & { error?: { message?: string } | string };
             if (fallback.ok && Array.isArray(fallbackPayload.choices)) {
-              clearTimeout(requestTimer);
+              if (requestTimer) clearTimeout(requestTimer);
               return fallbackPayload;
             }
             const fallbackDetail = typeof fallbackPayload.error === "string" ? fallbackPayload.error : fallbackPayload.error?.message;
@@ -326,22 +382,24 @@ export function createFetchLLMClient(options: FetchLLMClientOptions): EngineLLMC
           );
           if (!retryable) throw lastError;
         } catch (error) {
-          clearTimeout(requestTimer);
+          if (requestTimer) clearTimeout(requestTimer);
           if (callOptions.signal?.aborted) throw new Error("aborted");
-          if (error instanceof EngineLLMError && !error.retryable) throw error;
-          if (!(error instanceof EngineLLMError)) {
+          if (error instanceof EngineLLMError) {
+            lastError = error;
+            if (!error.retryable) throw error;
+          } else {
             const timedOut =
               error instanceof Error &&
               (error.name === "TimeoutError" || error.name === "AbortError");
             lastError = new EngineLLMError(
               timedOut
-                ? "The model provider timed out."
+                ? `The model provider timed out: ${errorMessage(error)}`
                 : `Could not reach the model provider: ${errorMessage(error)}`,
               { retryable: true },
             );
           }
         }
-        clearTimeout(requestTimer);
+        if (requestTimer) clearTimeout(requestTimer);
         if (attempt < retries) {
           try {
             await sleepFor(backoffDelayMs(retryDelayMs, attempt, retryAfterMs), callOptions.signal);
@@ -366,7 +424,7 @@ export interface RegistryLike {
       tool_call_id?: string;
       tool_calls?: unknown[];
     }>,
-    options?: { extra?: Record<string, unknown>; timeoutMs?: number; onTextDelta?: (delta: string) => void; signal?: AbortSignal; providerId?: string; baseUrl?: string; credentials?: Readonly<Record<string, string>>; credentialProfile?: string },
+    options?: { extra?: Record<string, unknown>; timeoutMs?: number; timeoutScale?: number; onTextDelta?: (delta: string) => void; signal?: AbortSignal; providerId?: string; baseUrl?: string; credentials?: Readonly<Record<string, string>>; credentialProfile?: string },
   ): Promise<LLMResponse>;
 }
 
@@ -394,6 +452,7 @@ export function createRegistryLLMClient(
       return registry.complete(model, messages, {
         extra,
         timeoutMs: callOptions.timeoutMs ?? options.timeoutMs,
+        ...(callOptions.timeoutScale !== undefined ? { timeoutScale: callOptions.timeoutScale } : {}),
         onTextDelta: callOptions.json ? undefined : callOptions.onTextDelta,
         signal: callOptions.signal,
         providerId: options.providerId,

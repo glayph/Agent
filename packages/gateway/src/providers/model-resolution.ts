@@ -15,6 +15,8 @@
  * used by the explicit "verify" endpoint and never on the chat hot path.
  */
 
+import { safeProviderFetch } from "@miki/core/plugins/providers/safe-fetch"
+
 export interface StoredModelEntry {
   /** Stable SQLite row identifier; absent only in legacy/test callers. */
   id?: number
@@ -277,15 +279,25 @@ export interface ProbeResult {
   detail?: string
 }
 
+function isLoopbackProviderUrl(value: string): boolean {
+  try {
+    const host = new URL(value).hostname.replace(/^\[|\]$/g, "").toLowerCase();
+    return host === "localhost" || host.endsWith(".localhost") || host === "127.0.0.1" || host === "::1";
+  } catch { return false; }
+}
+
 /**
  * Availability probe: asks the provider's cheap `GET /models` endpoint. Used
  * only by the explicit verify endpoint (never during chat) with a hard timeout.
  */
 export async function probeModelProvider(
-  resolved: Pick<ResolvedModel, "baseUrl" | "apiKey">,
+  resolved: Pick<ResolvedModel, "baseUrl" | "apiKey"> & Partial<Pick<ResolvedModel, "provider">>,
   options: { timeoutMs?: number; fetchImpl?: typeof fetch } = {},
 ): Promise<ProbeResult> {
-  const fetchImpl = options.fetchImpl ?? fetch
+  const fetchImpl = options.fetchImpl ?? ((url: string, init: RequestInit) => safeProviderFetch(url, init, {
+    allowPrivateNetwork: isLocalProvider(normalizeProvider(resolved.provider)) || isLoopbackProviderUrl(resolved.baseUrl),
+    timeoutMs: options.timeoutMs ?? 5_000,
+  }))
   const controller = new AbortController()
   const timer = setTimeout(() => controller.abort(), options.timeoutMs ?? 5_000)
   try {

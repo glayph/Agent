@@ -135,3 +135,12 @@ describe("script-aware token estimation", () => {
     expect(charsPerToken("")).toBe(4);
   });
 });
+
+
+describe("local model context fallback", () => {
+  it("uses a conservative fallback instead of assuming every local model is 128k", () => {
+    const manager = new TokenBudgetManager();
+    expect(manager.getModelLimits("llama.cpp/unknown-local-model").contextWindowTokens).toBe(16_384);
+    expect(manager.getModelLimits("local/unknown-local-model").contextWindowTokens).toBe(16_384);
+  });
+});

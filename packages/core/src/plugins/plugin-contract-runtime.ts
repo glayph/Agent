@@ -78,7 +78,7 @@ export interface RuntimePluginContractsConfig {
   allow_shell?: boolean;
   /** Explicit opt-in for high-risk host execution when no OS sandbox exists. */
   allow_unsafe_host_execution?: boolean;
-  /** Require namespace isolation for executable plugin contracts. */
+  /** Require an enforced filesystem-rooted OS sandbox for executable plugin contracts. */
   require_os_sandbox?: boolean;
   require_entrypoint_for?: PluginContractKind[];
 }
@@ -141,7 +141,12 @@ const SUPPORTED_RUNTIME_EXTENSIONS: Record<
 };
 
 function osSandboxAvailable(): boolean {
-  return process.platform === "linux" && fs.existsSync("/usr/bin/unshare");
+  // The current unshare launcher creates user/mount/PID (and optionally network)
+  // namespaces but still exposes the host filesystem root. Namespaces alone are
+  // not a filesystem sandbox. Until a rootfs-backed executor (for example a
+  // properly configured bubblewrap/container profile) is implemented and tested,
+  // report no enforced OS sandbox and require an explicit unsafe-host opt-in.
+  return false;
 }
 
 const ENTRYPOINT_CAPABILITY_RULES: Array<{
@@ -728,14 +733,30 @@ function buildPluginEnvironment(
   },
   enforcedSandbox = false,
 ): NodeJS.ProcessEnv {
+  const workspaceDir = paths.sourceDir || paths.configDir;
+  const sandboxMode = enforcedSandbox ? "namespace" : "policy-only";
+  const sandboxEnforced = enforcedSandbox ? "1" : "0";
+  const filesystem = sandbox.filesystem;
+  const network = sandbox.network.toString();
+  const secrets = sandbox.secrets.toString();
+  const shell = sandbox.shell.toString();
   const env: NodeJS.ProcessEnv = {
-    Miki_PLUGIN_SANDBOX: enforcedSandbox ? "namespace" : "policy-only",
-    Miki_PLUGIN_SANDBOX_ENFORCED: enforcedSandbox ? "1" : "0",
-    Miki_WORKSPACE_DIR: paths.sourceDir || paths.configDir,
-    Miki_SANDBOX_FILESYSTEM: sandbox.filesystem,
-    Miki_SANDBOX_NETWORK: sandbox.network.toString(),
-    Miki_SANDBOX_SECRETS: sandbox.secrets.toString(),
-    Miki_SANDBOX_SHELL: sandbox.shell.toString(),
+    // Canonical environment names use the same MIKI_* casing as the rest of the runtime.
+    MIKI_PLUGIN_SANDBOX: sandboxMode,
+    MIKI_PLUGIN_SANDBOX_ENFORCED: sandboxEnforced,
+    MIKI_WORKSPACE_DIR: workspaceDir,
+    MIKI_SANDBOX_FILESYSTEM: filesystem,
+    MIKI_SANDBOX_NETWORK: network,
+    MIKI_SANDBOX_SECRETS: secrets,
+    MIKI_SANDBOX_SHELL: shell,
+    // Retain legacy mixed-case aliases for already-installed plugin contracts.
+    Miki_PLUGIN_SANDBOX: sandboxMode,
+    Miki_PLUGIN_SANDBOX_ENFORCED: sandboxEnforced,
+    Miki_WORKSPACE_DIR: workspaceDir,
+    Miki_SANDBOX_FILESYSTEM: filesystem,
+    Miki_SANDBOX_NETWORK: network,
+    Miki_SANDBOX_SECRETS: secrets,
+    Miki_SANDBOX_SHELL: shell,
     NODE_ENV: "production",
   };
 
@@ -797,40 +818,15 @@ async function runPluginProcess(options: {
     let stdout = "";
     let stderr = "";
     let settled = false;
-    const enforcedSandbox = osSandboxAvailable();
-    const launcher = enforcedSandbox
-      ? {
-          command: "/usr/bin/unshare",
-          args: [
-            "--user",
-            "--map-root-user",
-            "--mount",
-            "--pid",
-            "--fork",
-            "--mount-proc",
-            "--propagation",
-            "private",
-            ...(options.sandbox.network ? [] : ["--net"]),
-            "--",
-            command.command,
-            ...command.args,
-            options.entrypointPath,
-          ],
-        }
-      : {
-          command: command.command,
-          args: [...command.args, options.entrypointPath],
-        };
+    // There is no supported filesystem-rooted sandbox in this build. Contracts
+    // reaching this point have either been denied by policy or explicitly opted
+    // into unsafe host execution. Never label namespace-only execution as isolated.
     const child = spawn(
-      launcher.command,
-      launcher.args,
+      command.command,
+      [...command.args, options.entrypointPath],
       {
         cwd: path.dirname(options.entrypointPath),
-        env: buildPluginEnvironment(
-          options.runtimePaths,
-          options.sandbox,
-          enforcedSandbox,
-        ),
+        env: buildPluginEnvironment(options.runtimePaths, options.sandbox, false),
         windowsHide: true,
       },
     );

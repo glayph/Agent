@@ -290,6 +290,19 @@ describe("SkillStore files and removal", () => {
     );
   });
 
+  it("pages UTF-8 text files without splitting multi-byte characters", async () => {
+    const target = path.join(root, "user", "files-skill", "notes", "unicode.txt");
+    write(target, "alpha🙂beta");
+    const first = await store.readFile("files-skill", "notes/unicode.txt", 6);
+    expect(first).toMatchObject({ content: "alpha", offsetBytes: 0, nextOffsetBytes: 5, truncated: true });
+    const second = await store.readFile("files-skill", "notes/unicode.txt", 4, first.nextOffsetBytes!);
+    expect(second.content).toBe("🙂");
+    const third = await store.readFile("files-skill", "notes/unicode.txt", 6, second.nextOffsetBytes!);
+    expect(third.content).toBe("beta");
+    expect(third.truncated).toBe(false);
+    expect(first.content + second.content + third.content).toBe("alpha🙂beta");
+  });
+
   it("reads files inside a skill but not outside it", async () => {
     expect((await store.readFile("files-skill", "notes/a.txt")).content).toBe(
       "alpha",

@@ -19,6 +19,12 @@ describe("validateIncomingChatMessage", () => {
     expect(validateIncomingChatMessage({ type: "message.send", payload: { content: "open", attachments: Array(17).fill(attachment) } })).toMatchObject({ ok: false, code: "invalid_attachments" });
   });
 
+  it("accepts explicit per-run cloud fallback consent only on new sends", () => {
+    expect(validateIncomingChatMessage({ type: "message.send", payload: { content: "hello", allow_cloud_fallback_for_run: true } }).ok).toBe(true);
+    expect(validateIncomingChatMessage({ type: "message.send", payload: { content: "hello", allow_cloud_fallback_for_run: "true" } })).toMatchObject({ ok: false, code: "invalid_cloud_fallback_consent" });
+    expect(validateIncomingChatMessage({ type: "message.retry", payload: { message_id: "m-1", allow_cloud_fallback_for_run: true } })).toMatchObject({ ok: false, code: "invalid_payload" });
+  });
+
   it("rejects invalid model identifiers and unsupported thinking modes", () => {
     expect(validateIncomingChatMessage({ type: "message.send", payload: { content: "hi", requested_model: { id: "model" } } })).toMatchObject({ ok: false, code: "invalid_model" });
     expect(validateIncomingChatMessage({ type: "message.send", payload: { content: "hi", requested_model: "bad model name" } })).toMatchObject({ ok: false, code: "invalid_model" });

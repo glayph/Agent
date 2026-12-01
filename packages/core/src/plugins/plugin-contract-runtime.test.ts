@@ -145,6 +145,31 @@ describe("loadRuntimePluginContracts", () => {
     );
   });
 
+  it("does not treat Linux namespaces without a root filesystem as an OS sandbox", async () => {
+    workspaceDir = createWorkspace();
+    fs.writeFileSync(
+      path.join(workspaceDir, "config", "tools.yaml"),
+      [
+        "runtime:",
+        "  plugin_contracts:",
+        "    allow_execution: true",
+        "    allow_network: true",
+        "    require_os_sandbox: true",
+        "    allow_unsafe_host_execution: false",
+      ].join("\n"),
+    );
+    await registerPlugin(workspaceDir, {
+      permissions: ["network.http"],
+      createToolEntrypoint: true,
+      contracts: { tools: [{ name: "namespace_only", entrypoint: "tools/run.js" }] },
+    });
+
+    const [contract] = await loadRuntimePluginContracts(workspaceDir, { kind: "tools" });
+    expect(contract.readiness.status).toBe("requires_policy");
+    expect(contract.readiness.executable).toBe(false);
+    expect(contract.readiness.risk.requiresPolicy).toContain("enforced.os_sandbox");
+  });
+
   it("blocks executable tools when execution is disabled by default", async () => {
     workspaceDir = createWorkspace();
     await registerPlugin(workspaceDir, {
@@ -404,7 +429,7 @@ describe("loadRuntimePluginContracts", () => {
     expect(result.output).toBe("python:Miki");
   });
 
-  it("executes ready node plugin tools through a policy-gated stdin payload", async () => {
+  it("allows plugin host execution only with an explicit unsafe-host opt-in and reports no OS sandbox", async () => {
     workspaceDir = createWorkspace();
     fs.writeFileSync(
       path.join(workspaceDir, "config", "tools.yaml"),
@@ -415,6 +440,7 @@ describe("loadRuntimePluginContracts", () => {
         "    max_output_bytes: 2048",
         "    allow_secrets: true",
         "    require_os_sandbox: true",
+        "    allow_unsafe_host_execution: true",
       ].join("\n"),
     );
     await registerPlugin(workspaceDir, {
@@ -425,7 +451,7 @@ describe("loadRuntimePluginContracts", () => {
         "process.stdin.on('data', (chunk) => { input += chunk; });",
         "process.stdin.on('end', () => {",
         "  const payload = JSON.parse(input);",
-        "  process.stdout.write(JSON.stringify({ output: `hello ${payload.args.name}:${payload.runtime.policy_sandbox}:sandbox=${process.env.Miki_PLUGIN_SANDBOX_ENFORCED}` }));",
+        "  process.stdout.write(JSON.stringify({ output: `hello ${payload.args.name}:${payload.runtime.policy_sandbox}:sandbox=${process.env.MIKI_PLUGIN_SANDBOX_ENFORCED}:legacy=${process.env.Miki_PLUGIN_SANDBOX_ENFORCED}:workspace=${Boolean(process.env.MIKI_WORKSPACE_DIR)}` }));",
         "});",
       ].join("\n"),
       contracts: {
@@ -438,7 +464,7 @@ describe("loadRuntimePluginContracts", () => {
     });
 
     expect(result.success).toBe(true);
-    expect(result.output).toBe("hello Miki:true:sandbox=1");
+    expect(result.output).toBe("hello Miki:true:sandbox=0:legacy=0:workspace=true");
     expect(result.plugin?.name).toBe("plugin");
     expect(result.contract?.name).toBe("local_echo");
 

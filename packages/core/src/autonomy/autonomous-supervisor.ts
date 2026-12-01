@@ -12,6 +12,7 @@ import type { AgentPlan, EngineEvent, EngineTool } from "../engine/types.js";
 import type { AgentEngine } from "../engine/agent-engine.js";
 import { ToolRegistry } from "../engine/tool-registry.js";
 import { redactSecrets } from "../engine/util.js";
+import { DEFAULT_MAX_RETRIES_PER_RUN, TRANSIENT_RETRY_CEILING_DELAY_MS } from "../engine/retry-policy.js";
 import { DurableTaskStore } from "../tasks/task-store.js";
 import { UnifiedTaskCoordinator } from "../tasks/task-coordinator.js";
 import { classifyTaskError } from "../tasks/task-errors.js";
@@ -165,6 +166,7 @@ function fromEngineKind(kind: unknown): FailureKind | undefined {
   if (kind === "rate_limit") return "rate_limit";
   if (kind === "network") return "network";
   if (kind === "provider_unavailable") return "provider_error";
+  if (kind === "model_unavailable") return "timeout";
   if (kind === "transient") return "transient";
   return undefined;
 }
@@ -239,6 +241,14 @@ function isTerminalGoalFailure(kind: FailureKind): boolean {
   return kind === "owner_action";
 }
 
+/** One minute: minimum goal-level wait after the in-run model retry ceiling was exhausted. The goal itself never gives up. */
+const MODEL_RETRY_EXHAUSTED_BACKOFF_SECONDS = 60;
+
+/** True when a failed run ended because the central model retry policy gave up. */
+function isRetryExhaustedRun(result: { failureKind?: unknown; error?: string }): boolean {
+  return result.failureKind === "model_unavailable" || /retry budget exhausted/i.test(result.error ?? "");
+}
+
 function truncate(value: string, max = 12_000): string {
   const text = value.trim();
   return text.length <= max ? text : `${text.slice(0, max - 1)}…`;
@@ -274,6 +284,10 @@ export interface AutonomousSupervisorOptions {
   agent: Pick<AgentEngine, "run"> & Partial<Pick<AgentEngine, "plan">>;
   tools: ToolRegistry;
   activeRunCount?: () => number;
+  /** Live per-run phase report (see RunPhaseTracker); shown in status() and used for the stalled-run count. */
+  runPhases?: () => unknown[];
+  /** Number of runs currently stalled in a phase past its budget. */
+  stalledRunCount?: () => number;
   /** Shared gateway admission slot used by foreground, background and autonomous runs. */
   acquireExecutionSlot?: (runId: string, signal: AbortSignal, onLost?: (error: Error) => void) => Promise<() => void>;
   /** Releases gateway-owned browser/computer leases for raw AgentEngine.run calls. */
@@ -367,6 +381,8 @@ export class AutonomousSupervisor {
   private paused = false;
   private loopPromise: Promise<void> | null = null;
   private loopAbort: AbortController | null = null;
+  /** The in-flight ambient decision's admission controller; aborting it frees the model for a waiting chat message. */
+  private ambientPreempt: AbortController | null = null;
   private loopRestartTimer: ReturnType<typeof setTimeout> | null = null;
   private loopGeneration = 0;
   private loopRestartAttempt = 0;
@@ -376,6 +392,11 @@ export class AutonomousSupervisor {
   private ambientWakeRequested = false;
   // True while an idle decision run is executing in the background, so the loop never blocks on it.
   private ambientInFlight = false;
+  /** When the running ambient decision started, and which attempt it is (a detached, hung attempt must not clear a newer one). */
+  private ambientStartedAt = 0;
+  private ambientAttempt = 0;
+  /** Last time any run (chat or goal) was seen alive; lets a chat message whose turn is gone stop holding background work. */
+  private lastActiveRunSeenAt = 0;
   private lastObservationAt: string | null = null;
   private lastObservationStatus: "disabled" | "unavailable" | "observed" | "failed" | "pending" = "disabled";
   /** Prevents repeated timeouts from spawning unbounded orphaned observation calls. */
@@ -701,7 +722,7 @@ export class AutonomousSupervisor {
     const idleBackoffMultiplier = Math.max(1.25, Math.min(4, Number(proactive.idle_backoff_multiplier ?? 2) || 2));
     // Idle decisions are event-driven after meaningful activity. This is only the
     // quiet-environment observation cadence, not a delay after a completed action.
-    const decisionIntervalSeconds = Math.max(5, Math.min(86400, Number(proactive.decision_interval_seconds ?? 5) || 5));
+    const decisionIntervalSeconds = Math.max(5, Math.min(86400, Number(proactive.decision_interval_seconds ?? 15) || 15));
     const failureThreshold = Math.max(1, Math.min(20, Math.floor(Number(proactive.failure_threshold ?? 3)) || 3));
     // A short in-run retry window, followed by the supervisor's outer failed-run backoff.
     const configuredModelRetrySeconds = Number(proactive.model_retry_seconds);
@@ -710,8 +731,9 @@ export class AutonomousSupervisor {
     const configuredModelRetryMaxRetries = Number(proactive.model_retry_max_retries ?? 1);
     const modelRetryMaxRetries = Number.isFinite(configuredModelRetryMaxRetries)
       ? Math.max(0, Math.min(20, Math.floor(configuredModelRetryMaxRetries))) : 1;
-    // Wait out a rejected key / exhausted quota instead of ending the run (default on).
-    const retryPermanentProviderErrors = proactive.retry_permanent_provider_errors !== false;
+    // Rejected credentials and exhausted quota are permanent until the owner changes them.
+    // Retrying these requires an explicit opt-in in heartbeat.proactive.
+    const retryPermanentProviderErrors = proactive.retry_permanent_provider_errors === true;
     // Second, independent model check of every finished goal before it counts as done.
     const doubleCheck = proactive.double_check !== false;
     const configuredAuditorModel = typeof proactive.double_check_model === "string" ? proactive.double_check_model.trim() : "";
@@ -725,30 +747,46 @@ export class AutonomousSupervisor {
     // A user message with no linked reply holds background work only this long once no run is alive
     // (a crashed or lost turn must not silence the agent forever). 0 = hold indefinitely.
     const foregroundHoldMaxSeconds = Math.max(0, Math.min(86_400, Number(proactive.foreground_hold_max_seconds ?? 300) || 0));
+    // One ambient decision may take at most this long; a hung one (slot wait, planner, notification) is aborted and replaced.
+    const decisionMaxSeconds = Math.max(30, Math.min(3_600, Number(proactive.decision_max_seconds ?? 300) || 300));
+    // A chat message whose turn is no longer alive stops holding background work after this grace (seconds).
+    const foregroundOrphanGraceSeconds = Math.max(5, Math.min(600, Number(proactive.foreground_orphan_grace_seconds ?? 30) || 30));
     // Retry backoff is configurable up to one hour for the base and one day for the cap.
     // This prevents provider outages from creating a tight retry storm while keeping recovery automatic.
     const retryBaseMs = Math.max(100, Math.min(3_600_000, Number(concurrency.retryBaseDelayMs ?? 3_000) || 3_000));
     const retryMaxMs = Math.max(retryBaseMs, Math.min(86_400_000, Number(concurrency.retryMaxDelayMs ?? 180_000) || 180_000));
     const failureBackoffBaseSeconds = Math.max(1, Math.min(3600, Number(proactive.failure_backoff_base_seconds ?? retryBaseMs / 1000) || retryBaseMs / 1000));
     const failureBackoffMaxSeconds = Math.max(failureBackoffBaseSeconds, Math.min(86_400, Number(proactive.failure_backoff_max_seconds ?? retryMaxMs / 1000) || retryMaxMs / 1000));
-    // Autonomous work has no arbitrary per-cycle, lifetime, retry, or queue-depth ceiling.
-    // Host resources, provider policy, explicit cancellation, and genuine blockers remain authoritative.
-    const unlimitedBudgetsRequested = true;
-    const maxScheduledTaskAttempts = Number.POSITIVE_INFINITY;
-    // Ambient execution has no per-cycle action count. Host capacity, priority and
-    // tool-specific constraints continue to govern safe concurrency.
-    const maxActions = Number.POSITIVE_INFINITY;
+    // Unlimited work is an explicit owner setting, not a hard-coded runtime choice.
+    // The default config currently opts in; installations that set it false receive
+    // finite per-cycle and durable-goal budgets below.
+    const unlimitedBudgetsRequested = autonomy.unlimited_budgets === true;
     const resourceLimits = record(heartbeat.resource_limits);
-    const maxToolCallsPerGoalCycle = Number.POSITIVE_INFINITY;
-    const maxTokensPerCycle = Number.POSITIVE_INFINITY;
-    const maxRunDurationSeconds = Number.POSITIVE_INFINITY;
+    const finiteLimit = (value: unknown, fallback: number, maximum: number) => {
+      const parsed = Number(value);
+      return Number.isFinite(parsed) && parsed >= 1 ? Math.min(maximum, Math.max(1, Math.floor(parsed))) : fallback;
+    };
+    const maxScheduledTaskAttempts = unlimitedBudgetsRequested ? Number.POSITIVE_INFINITY
+      : finiteLimit(resourceLimits.max_scheduled_task_attempts, 10, 100);
+    const maxActions = unlimitedBudgetsRequested ? Number.POSITIVE_INFINITY
+      : finiteLimit(resourceLimits.max_actions_per_cycle, 200, 10_000);
+    const maxToolCallsPerGoalCycle = unlimitedBudgetsRequested ? Number.POSITIVE_INFINITY
+      : finiteLimit(resourceLimits.max_tool_calls_per_goal_cycle, 200, 10_000);
+    const maxTokensPerCycle = unlimitedBudgetsRequested ? Number.POSITIVE_INFINITY
+      : finiteLimit(resourceLimits.max_tokens_per_cycle, 500_000, 10_000_000);
+    const maxRunDurationSeconds = unlimitedBudgetsRequested ? Number.POSITIVE_INFINITY
+      : finiteLimit(resourceLimits.max_run_duration_seconds, 3_600, 86_400);
     const historyRetentionDays = Math.max(7, Math.min(365, Math.floor(Number(autonomy.history_retention_days ?? 30)) || 30));
-    const maxQueueDepth = Number.POSITIVE_INFINITY;
+    const maxQueueDepth = unlimitedBudgetsRequested ? Number.POSITIVE_INFINITY
+      : finiteLimit(resourceLimits.max_queue_depth, 200, 10_000);
     const maxIdleMinutes = Math.max(1, Math.min(1440, Number(resourceLimits.max_idle_minutes ?? 5) || 5));
     const checklistPath = typeof heartbeat.checklist_path === "string" && heartbeat.checklist_path.trim() ? heartbeat.checklist_path.trim() : "identity/HEARTBEAT.md";
     const policy = record(autonomy.tool_policy);
-    // Retry count is not a lifetime stop condition: persistent goals keep recovering with backoff.
-    const maxRetries = Number.POSITIVE_INFINITY;
+    // Unlimited mode keeps durable goals persistent. Bounded mode honours a finite
+    // number of re-planned attempts after model/tool failures.
+    const configuredGoalRetries = Number(policy.max_goal_retries ?? 8);
+    const maxRetries = unlimitedBudgetsRequested ? Number.POSITIVE_INFINITY
+      : Number.isFinite(configuredGoalRetries) ? Math.max(0, Math.min(100, Math.floor(configuredGoalRetries))) : 8;
     const retryBackoffSeconds = Math.max(1, Math.min(3600, Number(policy.retry_backoff_seconds ?? retryBaseMs / 1000) || retryBaseMs / 1000));
     const safeWriteRoots = Array.isArray(policy.safe_write_roots)
       ? policy.safe_write_roots.filter((v): v is string => typeof v === "string" && v.trim().length > 0)
@@ -824,6 +862,8 @@ export class AutonomousSupervisor {
       userRequestAuditPasses,
       userRequestReopenMax,
       foregroundHoldMaxSeconds,
+      decisionMaxSeconds,
+      foregroundOrphanGraceSeconds,
       failureBackoffBaseSeconds,
       failureBackoffMaxSeconds,
       allowedExternalSideEffectTools,
@@ -897,6 +937,7 @@ export class AutonomousSupervisor {
       enabled: config.enabled,
       mode: "FULL_AGENT-24/7",
       in_flight: this.inFlight,
+      ...(this.options.runPhases ? { run_phases: this.options.runPhases() } : {}),
       running: this.running,
       paused: this.paused,
       loop_restart_pending: this.loopRestartTimer !== null,
@@ -943,12 +984,19 @@ export class AutonomousSupervisor {
         browser: config.allowBrowser ? [...AUTONOMOUS_BROWSER_TOOLS] : [],
         computer: config.allowComputerUse ? [...AUTONOMOUS_COMPUTER_TOOLS] : [],
       },
-      max_actions_per_cycle: null,
+      max_actions_per_cycle: Number.isFinite(config.maxActions) ? config.maxActions : null,
       capability_profile: config.capabilityProfile,
       allowed_tools: config.allowedTools,
       allowed_external_side_effect_tools: config.allowedExternalSideEffectTools,
-      retry: { max_retries: null, retry_backoff_seconds: config.retryBackoffSeconds, unlimited: true, infrastructure_retries_use_backoff: true },
-      resource_limits: { max_tool_calls_per_goal_cycle: null, max_tokens_per_cycle: null, max_run_duration_seconds: null, max_idle_minutes: config.maxIdleMinutes, unlimited_budgets_requested: config.unlimitedBudgetsRequested },
+      retry: { max_retries: Number.isFinite(config.maxRetries) ? config.maxRetries : null, retry_backoff_seconds: config.retryBackoffSeconds, unlimited: config.unlimitedBudgetsRequested, infrastructure_retries_use_backoff: true },
+      resource_limits: {
+        max_tool_calls_per_goal_cycle: Number.isFinite(config.maxToolCallsPerGoalCycle) ? config.maxToolCallsPerGoalCycle : null,
+        max_tokens_per_cycle: Number.isFinite(config.maxTokensPerCycle) ? config.maxTokensPerCycle : null,
+        max_run_duration_seconds: Number.isFinite(config.maxRunDurationSeconds) ? config.maxRunDurationSeconds : null,
+        max_idle_minutes: config.maxIdleMinutes,
+        max_queue_depth: Number.isFinite(config.maxQueueDepth) ? config.maxQueueDepth : null,
+        unlimited_budgets_requested: config.unlimitedBudgetsRequested,
+      },
       history_retention_days: config.historyRetentionDays,
       max_queue_depth: config.maxQueueDepth,
       proactive_loop: {
@@ -1878,7 +1926,10 @@ export class AutonomousSupervisor {
     const oldestQueued = this.options.db.prepare("SELECT MIN(created_at) AS oldest FROM autonomy_task_queue WHERE status='queued'").get() as { oldest?: string | null };
     const oldestQueueAgeSeconds = oldestQueued.oldest ? Math.max(0, (Date.parse(this.now()) - Date.parse(oldestQueued.oldest)) / 1000) : 0;
     const progressCutoff = new Date(Date.parse(this.now()) - Math.max(60, config.maxIdleMinutes * 60_000)).toISOString();
-    const stalledRuns = Number((this.options.db.prepare("SELECT COUNT(*) AS count FROM autonomy_goal_runs WHERE status='running' AND COALESCE(last_progress_at,started_at) < ?").get(progressCutoff) as { count: number }).count);
+    const stalledGoalRuns = Number((this.options.db.prepare("SELECT COUNT(*) AS count FROM autonomy_goal_runs WHERE status='running' AND COALESCE(last_progress_at,started_at) < ?").get(progressCutoff) as { count: number }).count);
+    // A run counts as stalled when it sat in one phase past that phase's budget with no sign of life
+    // (a silent tool, a model call that never returns, a slot that never frees), not merely when it is "working".
+    const stalledRuns = Math.max(stalledGoalRuns, this.options.stalledRunCount?.() ?? 0);
     const retryWaitGoals = Number((this.options.db.prepare("SELECT COUNT(*) AS count FROM autonomy_goal_runs WHERE status='retry_wait' AND next_retry_at IS NOT NULL").get() as { count: number }).count);
     const storeMismatches = Number((this.options.db.prepare(`SELECT COUNT(*) AS count FROM autonomy_task_queue q
       LEFT JOIN miki_tasks d ON d.task_id=COALESCE(q.durable_task_id,'autonomy:' || q.task_id)
@@ -2177,8 +2228,10 @@ export class AutonomousSupervisor {
   }
 
   /** Exponential delay before retrying a goal whose run failed for environmental reasons. */
-  private infraRetrySeconds(config: ReturnType<AutonomousSupervisor["config"]>): number {
-    return Math.min(config.failureBackoffMaxSeconds, Math.max(config.retryBackoffSeconds, config.failureBackoffBaseSeconds * Math.pow(2, Math.max(0, this.failureStreak - 1))));
+  private infraRetrySeconds(config: ReturnType<AutonomousSupervisor["config"]>, retryExhausted = false): number {
+    const exponential = Math.min(config.failureBackoffMaxSeconds, Math.max(config.retryBackoffSeconds, config.failureBackoffBaseSeconds * Math.pow(2, Math.max(0, this.failureStreak - 1))));
+    // The in-run retry ceiling was already spent: do not hammer an unavailable model, wait a short while, then try again.
+    return retryExhausted ? Math.max(exponential, MODEL_RETRY_EXHAUSTED_BACKOFF_SECONDS) : exponential;
   }
 
   /**
@@ -2238,8 +2291,12 @@ export class AutonomousSupervisor {
           history: [{ role: "user", content: prompt }],
           goal: prompt,
           ...(auditorModel ? { model: auditorModel } : {}),
-          retryTransient: { ...this.modelRetryOptions(config), continueRetryingEveryMs: config.modelRetryMs ?? 3_000, maxRetries: 0 },
+          retryTransient: this.modelRetryOptions(config),
           allowTools: false,
+          ...(!config.unlimitedBudgetsRequested ? {
+            maxTotalTokens: config.maxTokensPerCycle,
+            maxWallTimeMs: config.maxRunDurationSeconds * 1000,
+          } : {}),
           tools: new ToolRegistry(),
           onEvent: (event) => this.observeModelEvent(config, runId, event as EngineEvent),
           signal,
@@ -2368,14 +2425,18 @@ export class AutonomousSupervisor {
     } as EngineTool;
   }
 
-  /** One short in-run retry; the supervisor then schedules another run with 30-60 s backoff. */
+  /**
+   * Bounded in-run retry (`model_retry_max_retries` is honoured; exponential with jitter up to 60 s).
+   * When it is exhausted the run fails and the supervisor parks the goal in `retry_wait` for about a minute, then it continues.
+   */
   private modelRetryOptions(config: ReturnType<AutonomousSupervisor["config"]>) {
     const baseDelayMs = config.modelRetryMs ?? 3_000;
     return {
       baseDelayMs,
-      maxDelayMs: baseDelayMs,
+      maxDelayMs: Math.max(baseDelayMs, TRANSIENT_RETRY_CEILING_DELAY_MS),
       maxRetries: config.modelRetryMaxRetries,
-      jitter: false,
+      maxRetriesPerRun: DEFAULT_MAX_RETRIES_PER_RUN,
+      jitter: true,
       retryPermanentFailures: config.retryPermanentProviderErrors,
     };
   }
@@ -2702,6 +2763,10 @@ export class AutonomousSupervisor {
           throw new Error("Curiosity goals are disabled by heartbeat.proactive.curiosity.enabled.");
         }
         const source = isCuriosity ? "curiosity" : "ambient_proposal";
+        if (!config.unlimitedBudgetsRequested) {
+          const openCount = Number((db.prepare("SELECT COUNT(*) AS n FROM pursue_goals WHERE status IN ('pending','active')").get() as { n: number }).n);
+          if (openCount >= config.maxQueueDepth) throw new Error(`Autonomous goal queue is full (${config.maxQueueDepth} open goals). Complete or close existing goals before proposing more.`);
+        }
         if (isCuriosity && !candidateContract.checks.some((c) => c.type === "file_exists" && c.path.replace(/\\/g, "/").startsWith(`${DISCOVERIES_DIR}/`))) {
           throw new Error(`A curiosity goal must name its result file with a file_exists check under ${DISCOVERIES_DIR}/ (<date>-<slug>.md), plus a file_contains check on it.`);
         }
@@ -2869,6 +2934,10 @@ export class AutonomousSupervisor {
       const ageMs = Date.now() - Date.parse(latestUser.created_at);
       if (holdMaxMs > 0 && Number.isFinite(ageMs) && ageMs > holdMaxMs && (this.options.activeRunCount?.() ?? 0) === 0) return false;
       const status = String(latestUser.status ?? "").toLowerCase();
+      // No run has been alive for a while: the turn that should answer this message is gone, so do not wait for it.
+      const activeRuns = this.options.activeRunCount?.() ?? 0;
+      if (activeRuns > 0) this.lastActiveRunSeenAt = Date.now();
+      else if (this.lastActiveRunSeenAt > 0 && Date.now() - this.lastActiveRunSeenAt > this.config().foregroundOrphanGraceSeconds * 1000) return false;
       if (["queued", "processing", "retrying"].includes(status)) return true;
       if (["completed", "failed", "cancelled"].includes(status)) return false;
       return !this.hasAssistantReplyForUser(latestUser);
@@ -2979,6 +3048,18 @@ export class AutonomousSupervisor {
     }
   }
 
+  /** Never freeze: an ambient decision past its wall-clock limit is aborted and replaced by a fresh one. Returns true when it did. */
+  private recoverHungAmbientDecision(config: ReturnType<AutonomousSupervisor["config"]>): boolean {
+    if (!this.ambientInFlight || Date.now() - this.ambientStartedAt <= config.decisionMaxSeconds * 1000) return false;
+    this.options.log(`Ambient decision exceeded ${config.decisionMaxSeconds}s; aborting it and starting a fresh one.`);
+    this.ambientPreempt?.abort(new Error("Ambient decision exceeded its time limit."));
+    this.ambientPreempt = null;
+    this.ambientAttempt += 1;
+    this.ambientInFlight = false;
+    this.ambientWakeRequested = true;
+    return true;
+  }
+
   private async runAmbientDecision(trigger: "startup" | "idle"): Promise<boolean> {
     const config = this.config();
     if (!config.proactiveEnabled || !config.llmWhenIdle || this.paused) return false;
@@ -3038,12 +3119,11 @@ export class AutonomousSupervisor {
     // Second (and third) look at what the owner asked recently: was it really finished the way they wanted?
     const auditCandidates = this.userRequestsToAudit(config);
     const identityBrief = [
-      { file: "identity/SOUL.md", maxChars: 4_000 },
-      { file: "identity/IDENTITY.md", maxChars: 2_400 },
-      { file: "identity/TOOLS.md", maxChars: 5_000 },
+      { file: "identity/SOUL.md", maxChars: 3_000 },
+      { file: "identity/TOOLS.md", maxChars: 3_000 },
       // Background identity context is intentionally compact; the ambient
       // lane's narrower observe/research/decide permissions are stated below.
-      { file: "identity/AGENTS.md", maxChars: 12_000 },
+      { file: "identity/AGENTS.md", maxChars: 4_000 },
       { file: "identity/USER.md", maxChars: 1_800 },
       { file: INTERESTS_FILE, maxChars: 1_800 },
       { file: ENVIRONMENT_FILE, maxChars: 1_800 },
@@ -3108,6 +3188,7 @@ ${recentChat.map((row) => `${row.role}: ${truncate(row.content, 800)}`).join("\n
     const runOnce = async (promptText: string, id: string) => {
       const bgModel = this.options.backgroundModel?.();
       const admissionController = new AbortController();
+      this.ambientPreempt = admissionController;
       const signals = [admissionController.signal];
       if (this.loopAbort?.signal) signals.push(this.loopAbort.signal);
       const signal = AbortSignal.any(signals);
@@ -3122,6 +3203,11 @@ ${recentChat.map((row) => `${row.role}: ${truncate(row.content, 800)}`).join("\n
         ...(plan ? { plan } : {}),
         retryTransient: this.modelRetryOptions(config),
         allowTools: true,
+        ...(!config.unlimitedBudgetsRequested ? {
+          maxToolCalls: Math.min(config.maxActions, config.maxToolCallsPerGoalCycle),
+          maxTotalTokens: config.maxTokensPerCycle,
+          maxWallTimeMs: config.maxRunDurationSeconds * 1000,
+        } : {}),
         tools,
         onEvent: (event) => this.observeModelEvent(config, id, event as EngineEvent),
         approvalPolicy: new AutonomyPolicy({
@@ -3139,13 +3225,18 @@ ${recentChat.map((row) => `${row.role}: ${truncate(row.content, 800)}`).join("\n
           signal,
         });
       } finally {
+        if (this.ambientPreempt === admissionController) this.ambientPreempt = null;
         this.releaseRunInteractiveResources(id);
         releaseSlot?.();
       }
     };
     try {
       let result = await runOnce(prompt, runId);
-      if (result.status === "cancelled" || this.loopAbort?.signal.aborted) return false;
+      if (result.status === "cancelled" || this.loopAbort?.signal.aborted) {
+        // Preempted by chat or cancelled by the stall watchdog: that is not a reason to go quiet; decide again soon.
+        if (!this.loopAbort?.signal.aborted) this.ambientWakeRequested = true;
+        return false;
+      }
       if (result.status !== "completed") {
         const message = result.error || `Run ended with status ${result.status}.`;
         this.recordRunOutcomeHealth(config, classifyRunFailure({ failureKind: result.failureKind, error: message }), { turns: result.turns, error: message });
@@ -3195,6 +3286,20 @@ ${recentChat.map((row) => `${row.role}: ${truncate(row.content, 800)}`).join("\n
       this.recordProviderFailure(config, classifyFailure(error), errorText(error));
       return false;
     }
+  }
+
+  /**
+   * A chat message is waiting for the model. Abort the in-flight ambient decision (cheap, and simply asked again
+   * later) so the foreground run gets its slot at once instead of queueing behind it. Goal runs are not touched.
+   * Returns true when something was preempted.
+   */
+  preemptForForeground(reason = "foreground chat is waiting"): boolean {
+    const controller = this.ambientPreempt;
+    if (!controller || controller.signal.aborted) return false;
+    this.ambientPreempt = null;
+    controller.abort(new Error(`Ambient decision preempted: ${reason}.`));
+    this.options.log(`Ambient decision preempted: ${reason}.`);
+    return true;
   }
 
   /** Pause new autonomous work without cancelling a currently running tool call. */
@@ -3346,6 +3451,8 @@ ${recentChat.map((row) => `${row.role}: ${truncate(row.content, 800)}`).join("\n
         } else {
           await this.tick(tickTrigger);
         }
+        if ((this.options.activeRunCount?.() ?? 0) > 0) this.lastActiveRunSeenAt = Date.now();
+        this.recoverHungAmbientDecision(config);
         const hasGoal = this.inFlight || this.hasRunnableAutonomyTask();
         const ambientDue = this.ambientDueInMs(config) === 0;
         const startupDecisionDue = this.ambientLastAt === 0 && config.startupDecision;
@@ -3356,12 +3463,16 @@ ${recentChat.map((row) => `${row.role}: ${truncate(row.content, 800)}`).join("\n
           // Background run: a long idle decision must never delay the next tick, cron materialization or a due task.
           if (!this.ambientInFlight) {
             this.ambientInFlight = true;
+            this.ambientStartedAt = Date.now();
+            const attempt = ++this.ambientAttempt;
             const trigger = this.ambientLastAt === 0 ? "startup" : "idle";
             let queuedWork = false;
             const decision = this.runAmbientDecision(trigger)
               .then((didQueueWork) => { queuedWork = didQueueWork; })
               .catch((error) => { this.options.log(`Proactive FULL_AGENT decision crashed: ${errorText(error)}`); })
               .finally(() => {
+                // A detached (timed-out) attempt must not touch the state of the attempt that replaced it.
+                if (attempt !== this.ambientAttempt) return;
                 this.ambientInFlight = false;
                 // Release events that arrived while the model was thinking only
                 // after the current decision is fully settled. Otherwise the
@@ -3559,11 +3670,14 @@ ${recentChat.map((row) => `${row.role}: ${truncate(row.content, 800)}`).join("\n
     }
 
     const taskForGoal = this.options.db.prepare(`SELECT task_id,max_retries,retry_count,status FROM autonomy_task_queue WHERE goal_id=? AND status IN ('queued','running','scheduled') ORDER BY task_id DESC LIMIT 1`).get(goal.id) as { task_id: number; max_retries: number; retry_count: number; status: string } | undefined;
-    // Unlimited mode ignores legacy persisted retry ceilings. Otherwise scheduled
-    // tasks retain their configured retry policy; ordinary goals remain persistent.
-    const retryLimit = taskForGoal && !config.unlimitedBudgetsRequested && Number(taskForGoal.max_retries) >= 0
-      ? Math.max(0, Math.min(config.maxScheduledTaskAttempts - 1, Math.floor(Number(taskForGoal.max_retries) || 0)))
-      : Number.POSITIVE_INFINITY;
+    // Unlimited mode keeps durable goals persistent. Bounded mode applies a
+    // finite re-plan ceiling to ordinary goals and the stricter stored policy
+    // to scheduled tasks.
+    const scheduledRetryLimit = taskForGoal
+      ? Math.max(0, Math.min(config.maxScheduledTaskAttempts - 1,
+        Number(taskForGoal.max_retries) >= 0 ? Math.floor(Number(taskForGoal.max_retries) || 0) : config.maxRetries))
+      : config.maxRetries;
+    const retryLimit = config.unlimitedBudgetsRequested ? Number.POSITIVE_INFINITY : scheduledRetryLimit;
     const attempt = previous ? Number(previous.attempt || 1) + 1 : 1;
     if (previous && (previous.status === "failed" || previous.status === "blocked" || previous.status === "retry_wait") && attempt > retryLimit + 1) {
       this.goals.update(goal.id, { status: "blocked", statusReason: `Autonomous retry limit reached after ${retryLimit} retries.` });
@@ -3684,6 +3798,11 @@ ${recentChat.map((row) => `${row.role}: ${truncate(row.content, 800)}`).join("\n
         ...(bgModel ? { model: bgModel } : {}),
         ...(plan ? { plan } : {}),
         allowTools: true,
+        ...(!config.unlimitedBudgetsRequested ? {
+          maxToolCalls: Math.min(config.maxActions, config.maxToolCallsPerGoalCycle),
+          maxTotalTokens: config.maxTokensPerCycle,
+          maxWallTimeMs: config.maxRunDurationSeconds * 1000,
+        } : {}),
         tools: autonomousTools,
         // The engine continues through as many planning and tool cycles as the goal needs.
         // Durable goal/checkpoint state lets the supervisor recover after process interruption;
@@ -3816,7 +3935,7 @@ ${recentChat.map((row) => `${row.role}: ${truncate(row.content, 800)}`).join("\n
       const exhausted = failureKind !== null && isTerminalGoalFailure(failureKind);
       const finalStatus = succeeded ? "completed" : exhausted ? "blocked" : "retry_wait";
       const nextRetryAt = !succeeded && !exhausted
-        ? new Date(Date.parse(this.now()) + (infraFailure ? this.infraRetrySeconds(config) : this.logicRetrySeconds(config, attempt)) * 1000).toISOString()
+        ? new Date(Date.parse(this.now()) + (infraFailure ? this.infraRetrySeconds(config, isRetryExhaustedRun(result)) : this.logicRetrySeconds(config, attempt)) * 1000).toISOString()
         : null;
       let replanContext: ReplanContext | undefined;
       let repeated: { streak: number; directive: string | null } | undefined;

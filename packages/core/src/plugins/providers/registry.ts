@@ -185,6 +185,7 @@ export class ProviderRegistry {
     options: {
       extra?: Record<string, unknown>;
       timeoutMs?: number;
+      timeoutScale?: number;
       onTextDelta?: (delta: string) => void;
       signal?: AbortSignal;
       /** Secret name to authenticate with instead of the provider default. */
@@ -218,6 +219,7 @@ export class ProviderRegistry {
     return this.pluginRegistry.complete(pluginModel, messages, {
       extra: options.extra,
       timeoutMs: options.timeoutMs,
+      timeoutScale: options.timeoutScale,
       onTextDelta: options.onTextDelta,
       signal: options.signal,
       credentialProfile: options.credentialProfile,

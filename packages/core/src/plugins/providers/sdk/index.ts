@@ -115,6 +115,8 @@ export interface MikiProviderCompletionRequest {
   credentials: Readonly<Record<string, string>>;
   extra?: Record<string, unknown>;
   timeoutMs?: number;
+  /** Multiplier on the provider's timeouts (see ProviderCompletionRequest.timeoutScale). */
+  timeoutScale?: number;
   /** Stream text fragments where the provider advertises streaming support. */
   onTextDelta?: (delta: string) => void;
   signal?: AbortSignal;

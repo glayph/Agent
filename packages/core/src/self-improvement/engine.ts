@@ -152,6 +152,15 @@ function findingText(raw: unknown): string {
   return text.slice(0, 300);
 }
 
+// Why the run was accepted or rejected, taken from the stored acceptance result when there is one.
+function acceptanceReason(payload: unknown): string {
+  if (!payload || typeof payload !== "object") return "";
+  const acceptance = (payload as Record<string, unknown>).acceptance;
+  if (!acceptance || typeof acceptance !== "object") return "";
+  const record = acceptance as Record<string, unknown>;
+  return String(record.reason ?? record.summary ?? "").replace(/\s+/g, " ").slice(0, 240);
+}
+
 function clamp(value: number, min: number, max: number): number {
   return Number.isFinite(value) ? Math.max(min, Math.min(max, value)) : min;
 }
@@ -547,16 +556,18 @@ export class SelfImprovementEngine {
         {
           role: "system",
           content:
-            "Summarize agent learning evidence in JSON with keys: finding, confidence, recommendation. Do not propose code, credentials, shell commands, or external side effects.",
+            "You review an autonomous computer-operator agent's recent work. Each item has the task (context), its outcome, a reward and why it was accepted or rejected. Find ONE concrete, reusable lesson the agent should follow next time (what to do or avoid, in one short imperative sentence, max 200 characters). Return JSON with keys: finding (the lesson), confidence (0-1), recommendation (optional, one short sentence). If the items show no real pattern, return an empty finding. Do not propose code, credentials, shell commands, or external side effects.",
         },
         {
           role: "user",
           content: JSON.stringify(
             experiences.slice(0, 20).map((item) => ({
-              action: item.actionKey,
+              // The task and the acceptance reason carry the lesson; the action key is usually just a hash.
+              task: String(item.contextSummary ?? "").replace(/\s+/g, " ").slice(0, 240),
               outcome: item.outcome,
               reward: item.reward,
               taskClass: item.taskClass,
+              why: acceptanceReason(item.actionPayload),
             })),
           ),
         },

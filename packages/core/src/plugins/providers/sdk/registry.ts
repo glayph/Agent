@@ -57,7 +57,7 @@ function endpointFromCatalog(
   return {
     id: manifest.id,
     displayName: manifest.displayName,
-    baseUrl: catalog?.baseUrl || "",
+    baseUrl: catalog?.baseUrl?.trim() || manifest.ui?.defaultApiBase?.trim() || "",
     apiKeyEnv: auth.envVars?.[0],
     emptyApiKeyAllowed: auth.allowEmptyKey,
     authMode: auth.mode,
@@ -69,6 +69,14 @@ export class ProviderPluginRegistry {
   private readonly plugins = new Map<string, MikiProviderPlugin>();
   private readonly sources = new Map<string, "builtin" | "external">();
   private readonly prefixOwner = new Map<string, string>();
+  private readonly catalogCache = new Map<
+    string,
+    {
+      expiresAt: number;
+      value: Awaited<ReturnType<MikiProviderPlugin["catalog"]>>;
+    }
+  >();
+  private readonly catalogCacheTtlMs: number;
   private readonly options: Required<
     Pick<
       ProviderPluginRegistryOptions,
@@ -83,6 +91,12 @@ export class ProviderPluginRegistry {
       mikiVersion: options.mikiVersion || process.env.MIKI_VERSION || "1.3.15",
       apiVersion: options.apiVersion || MIKI_PROVIDER_PLUGIN_API_VERSION,
     };
+    const requestedCatalogTtl = Number(
+      process.env.MIKI_PROVIDER_CATALOG_CACHE_MS ?? 30_000,
+    );
+    this.catalogCacheTtlMs = Number.isFinite(requestedCatalogTtl)
+      ? Math.max(0, Math.min(300_000, Math.floor(requestedCatalogTtl)))
+      : 30_000;
   }
 
   private context(
@@ -138,6 +152,7 @@ export class ProviderPluginRegistry {
     }
     this.plugins.set(id, plugin);
     this.sources.set(id, source);
+    this.catalogCache.delete(id);
     this.options.logger?.("provider.plugin.ready", {
       providerId: id,
       version: plugin.manifest.version,
@@ -149,6 +164,7 @@ export class ProviderPluginRegistry {
     const id = normalizeModel(providerId);
     const plugin = this.plugins.get(id);
     this.plugins.delete(id);
+    this.catalogCache.delete(id);
     for (const [prefix, owner] of this.prefixOwner) if (owner === id) this.prefixOwner.delete(prefix);
     this.options.logger?.("provider.plugin.removed", { providerId: id });
     return plugin?.shutdown ? plugin.shutdown() : Promise.resolve();
@@ -172,27 +188,62 @@ export class ProviderPluginRegistry {
 
   resolve(model: string): MikiProviderPlugin | undefined {
     const normalized = normalizeModel(model);
+    if (!normalized) return undefined;
+
+    // Exact model IDs take precedence over provider IDs and broad prefixes.
+    const exactModelMatches = Array.from(this.plugins.values()).filter((plugin) =>
+      plugin.manifest.modelIds?.some((id) => normalizeModel(id) === normalized),
+    );
+    if (exactModelMatches.length === 1) return exactModelMatches[0];
+    if (exactModelMatches.length > 1) return undefined;
+
     const prefix = normalized.split("/", 1)[0];
-    const direct = this.plugins.get(prefix) || this.plugins.get(normalized);
+    const direct = this.get(prefix) || this.get(normalized);
     if (direct) return direct;
+
+    // Prefer the most specific matching prefix, not plugin registration order.
+    const matches: Array<{ plugin: MikiProviderPlugin; length: number }> = [];
     for (const plugin of this.plugins.values()) {
-      if (
-        plugin.manifest.modelIds?.some(
-          (id) => normalizeModel(id) === normalized,
-        )
-      )
-        return plugin;
-      if (
-        plugin.manifest.modelPrefixes?.some(
-          (value) =>
-            normalized === normalizeModel(value) ||
-            normalized.startsWith(`${normalizeModel(value)}/`) ||
-            normalized.startsWith(`${normalizeModel(value)}-`),
-        )
-      )
-        return plugin;
+      for (const value of plugin.manifest.modelPrefixes ?? []) {
+        const candidate = normalizeModel(value);
+        if (
+          candidate &&
+          (normalized === candidate ||
+            normalized.startsWith(`${candidate}/`) ||
+            normalized.startsWith(`${candidate}-`))
+        ) {
+          matches.push({ plugin, length: candidate.length });
+        }
+      }
     }
-    return undefined;
+    if (matches.length === 0) return undefined;
+    matches.sort((a, b) => b.length - a.length);
+    if (matches.length > 1 && matches[0].length === matches[1].length &&
+      matches[0].plugin.manifest.id !== matches[1].plugin.manifest.id) {
+      return undefined;
+    }
+    return matches[0].plugin;
+  }
+
+  private async catalogFor(
+    plugin: MikiProviderPlugin,
+    signal?: AbortSignal,
+  ): Promise<Awaited<ReturnType<MikiProviderPlugin["catalog"]>>> {
+    throwIfAborted(signal);
+    const id = normalizeModel(plugin.manifest.id);
+    const cached = this.catalogCache.get(id);
+    if (cached && cached.expiresAt > Date.now()) return cached.value;
+    if (cached) this.catalogCache.delete(id);
+
+    const value = await plugin.catalog(this.context(undefined, signal));
+    throwIfAborted(signal);
+    if (value && this.catalogCacheTtlMs > 0) {
+      this.catalogCache.set(id, {
+        expiresAt: Date.now() + this.catalogCacheTtlMs,
+        value,
+      });
+    }
+    return value;
   }
 
   async loadExternalPlugins(
@@ -229,7 +280,7 @@ export class ProviderPluginRegistry {
     throwIfAborted(signal);
     const plugin = this.get(providerId);
     if (!plugin) return null;
-    return plugin.catalog(this.context(undefined, signal));
+    return this.catalogFor(plugin, signal);
   }
 
   async listModels(
@@ -268,6 +319,7 @@ export class ProviderPluginRegistry {
     options: {
       extra?: Record<string, unknown>;
       timeoutMs?: number;
+      timeoutScale?: number;
       onTextDelta?: (delta: string) => void;
       signal?: AbortSignal;
       credentialProfile?: string;
@@ -280,7 +332,7 @@ export class ProviderPluginRegistry {
     const plugin = options.providerId ? this.get(options.providerId) : this.resolve(model);
     if (!plugin)
       throw new LLMAPIError(`No provider plugin matches model "${model}".`);
-    const catalog = await plugin.catalog(this.context(undefined, options.signal));
+    const catalog = await this.catalogFor(plugin, options.signal);
     throwIfAborted(options.signal);
     if (!catalog)
       throw new LLMAPIError(
@@ -305,6 +357,7 @@ export class ProviderPluginRegistry {
       credentials,
       extra: options.extra,
       timeoutMs: options.timeoutMs,
+      ...(options.timeoutScale !== undefined ? { timeoutScale: options.timeoutScale } : {}),
       ...(plugin.manifest.capabilities.streaming && options.onTextDelta
         ? { onTextDelta: options.onTextDelta }
         : {}),
@@ -325,5 +378,8 @@ export class ProviderPluginRegistry {
   async shutdown(): Promise<void> {
     for (const plugin of this.plugins.values()) await plugin.shutdown?.();
     this.plugins.clear();
+    this.sources.clear();
+    this.prefixOwner.clear();
+    this.catalogCache.clear();
   }
 }

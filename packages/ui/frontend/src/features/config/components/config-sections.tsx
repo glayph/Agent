@@ -1384,22 +1384,31 @@ export function LauncherSection({
         })}
         hint={t("pages.config.dashboard_session_timeout_hint", {
           defaultValue:
-            "0 keeps the session active without a countdown. Set a positive number to require re-login after that many minutes.",
+            "Sessions expire after this many minutes (default 1440, or 24 hours). Use the separate switch to explicitly disable expiry.",
         })}
         layout="setting-row"
       >
         <Input
           type="number"
-          min={0}
+          min={1}
           max={31 * 24 * 60}
           step={1}
           value={launcherForm.sessionTimeoutMinutes}
-          disabled={disabled}
+          disabled={disabled || launcherForm.sessionNoExpiry}
           onChange={(e) =>
             onFieldChange("sessionTimeoutMinutes", e.target.value)
           }
         />
       </Field>
+
+      <SwitchCardField
+        label={t("pages.config.session_no_expiry", { defaultValue: "Never expire dashboard sessions" })}
+        hint={t("pages.config.session_no_expiry_hint", { defaultValue: "Not recommended on a device reachable from other networks. This is an explicit security-sensitive exception." })}
+        layout="setting-row"
+        checked={launcherForm.sessionNoExpiry}
+        disabled={disabled}
+        onCheckedChange={(checked) => onFieldChange("sessionNoExpiry", checked)}
+      />
 
       {launcherForm.dashboardPassword.trim() !== "" && (
         <Field

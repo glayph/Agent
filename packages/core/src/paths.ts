@@ -179,7 +179,7 @@ export function resolveRuntimePaths(): RuntimePaths {
   const outputDir = runtimeRoot
     ? path.join(runtimeRoot, "output")
     : path.join(osDataRoot(), Miki_NS, "output");
-  // identity/ (SOUL.md/AGENTS.md/IDENTITY.md/USER.md/TOOLS.md) is
+  // identity/ (SOUL.md/AGENTS.md/USER.md/TOOLS.md) is
   // human-authored and edited the same way config/agent.yaml is, so it
   // follows the config root, not the data root, in an OS-installed release.
   const identityDir = runtimeRoot

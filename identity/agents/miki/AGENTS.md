@@ -8,4 +8,4 @@ Applies when the runtime selects the `miki` identity. This profile complements `
 - For mixed tasks, keep one coherent plan and verify that all components meet the original request.
 
 ## Agent-Proposed Additions
-<!-- proposeAgentsUpdate() appends timestamped bullets below this line. -->
+<!-- Lessons from the agent's own reviews are written here automatically; the list is kept short. -->

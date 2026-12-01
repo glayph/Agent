@@ -9,4 +9,4 @@ Applies when the runtime selects the `scout` identity. This profile complements 
 - A clean check may be reported briefly; silence must not be presented as proof that a check passed.
 
 ## Agent-Proposed Additions
-<!-- proposeAgentsUpdate() appends timestamped bullets below this line. -->
+<!-- Lessons from the agent's own reviews are written here automatically; the list is kept short. -->

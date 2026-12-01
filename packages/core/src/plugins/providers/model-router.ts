@@ -13,7 +13,9 @@ export interface ModelRoute {
 
 export interface ModelRouterConfig {
   enabled: boolean;
-  /** @deprecated Kept for config/API compatibility. Explicit fallback routes are never truncated. */
+  /** Explicit owner opt-in permitting a local primary to send its prompt to cloud fallback models. */
+  allowCloudFallback: boolean;
+  /** Maximum model routes for one request, including the primary; same-route transient retries have their own bounded policy. */
   maxAttempts: number;
   lanes: Record<string, ModelRoute>;
   roles: Record<string, string | ModelRoute>;
@@ -85,13 +87,16 @@ export function resolveModelRouterConfig(value: unknown): ModelRouterConfig {
     if (profiles.length) credentialProfiles[providerId.toLowerCase()] = profiles;
   }
 
-  // `max_attempts` was historically used to truncate configured model and credential
-  // fallbacks. Keep the parsed contract property for older callers, but treat it as
-  // unbounded: an explicit, owner-configured route is the complete fallback chain.
-  // Provider errors are still classified, rate-limited, and circuit-broken elsewhere.
+  // A route is user-configured, but it still needs a finite ceiling: an incorrect or
+  // stale route must not turn one failed request into an unbounded provider walk.
+  const requestedMaxAttempts = Number(raw.max_attempts);
+  const maxAttempts = Number.isFinite(requestedMaxAttempts) && requestedMaxAttempts > 0
+    ? Math.max(1, Math.min(8, Math.floor(requestedMaxAttempts)))
+    : 4;
   return {
     enabled: raw.enabled !== false,
-    maxAttempts: Number.POSITIVE_INFINITY,
+    allowCloudFallback: raw.allow_cloud_fallback === true,
+    maxAttempts,
     lanes,
     roles,
     credentialProfiles,
@@ -142,7 +147,7 @@ export function buildModelFallbacks(input: {
   primaryModel?: string;
   route?: ModelRoute;
   legacyFallbacks?: string[];
-  /** @deprecated Ignored. Explicit fallback lists are not capped by a retry counter. */
+  /** Maximum total model routes, including the primary model. Same-route transient retries are counted separately. Defaults to four. */
   maxAttempts?: number;
 }): string[] {
   const primary = cleanModel(input.primaryModel);
@@ -153,5 +158,9 @@ export function buildModelFallbacks(input: {
   const unique = ordered.filter((model, index) =>
     model !== primary && ordered.indexOf(model) === index,
   );
-  return unique;
+  const requestedMaxAttempts = Number(input.maxAttempts);
+  const maxAttempts = Number.isFinite(requestedMaxAttempts) && requestedMaxAttempts > 0
+    ? Math.max(1, Math.min(8, Math.floor(requestedMaxAttempts)))
+    : 4;
+  return unique.slice(0, Math.max(0, maxAttempts - 1));
 }

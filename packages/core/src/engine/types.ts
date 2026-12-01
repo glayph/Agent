@@ -92,6 +92,11 @@ export interface LLMCompletionOptions {
   temperature?: number;
   /** Optional provider request timeout. Omitted by the agent engine so calls can finish naturally. */
   timeoutMs?: number;
+  /**
+   * Scale factor for the provider's own timeouts (first-token, idle). The engine raises it after
+   * repeated identical timeouts so a slow-but-working local model gets more time.
+   */
+  timeoutScale?: number;
   maxCompletionTokens?: number;
   /** Optional provider-compatible thinking level, e.g. off/low/medium/high. */
   thinkingLevel?: string;
@@ -331,6 +336,10 @@ export type EngineEvent =
   | { type: "thought"; runId: string; turn: number; content: string; interim?: boolean }
   | { type: "message.delta"; runId: string; turn: number; delta: string }
   | { type: "tool.call"; runId: string; turn: number; call: ToolCallRecord }
+  /** A tool call began executing (its result arrives later as `tool.call`). */
+  | { type: "tool.started"; runId: string; turn: number; callId: string; tool: string; at: string }
+  /** A model request was sent for this turn (the answer arrives as `message.delta` / `tool.call` / `message.final`). */
+  | { type: "model.call_started"; runId: string; turn: number; at: string; streaming: boolean; promptChars: number }
   | { type: "tool.heartbeat"; runId: string; turn: number; callId: string; tool: string; at: string; detail?: string }
   | { type: "message.final"; runId: string; content: string }
   | { type: "run.phase"; runId: string; turn: number; phase: "verification" | "revision"; status: "started" | "completed" | "unavailable"; detail?: string }
@@ -393,15 +402,18 @@ export interface RunRequest {
   /** Optional per-run tool registry, useful for scoped foreground/background execution. */
   tools?: ToolRegistry;
   /**
-   * Retry transient model failures in place. When `maxRetries` is omitted, retries continue
-   * until success or cancellation. An explicit finite `maxRetries` remains available for
-   * callers that deliberately want a bounded attempt. Backoff is capped to avoid retry storms.
+   * Retry eligible model failures in place. All same-model retries and provider/model/credential
+   * fallbacks consume one finite per-run recovery budget; caller overrides can lower, never remove,
+   * the default ceiling. Backoff is capped to avoid retry storms.
    */
   retryTransient?: boolean | {
     baseDelayMs?: number;
     maxDelayMs?: number;
+    /** Retry ceiling for one turn. Always finite (default 8). */
     maxRetries?: number;
-    /** Fixed cadence used after the bounded exponential retry burst. */
+    /** Shared recovery ceiling across retries and route fallbacks for the whole run (default 10). */
+    maxRetriesPerRun?: number;
+    /** @deprecated Retries are always bounded; this no longer yields an unbounded loop. */
     continueRetryingEveryMs?: number;
     /** Disable jitter when a caller requires exact retry intervals. Defaults to enabled. */
     jitter?: boolean;
@@ -413,6 +425,8 @@ export interface RunRequest {
    * `retryTransient` (wait for the same model and resume) or fails the run.
    */
   disableModelFallback?: boolean;
+  /** Explicit, visible consent for this run to send a local prompt to cloud fallback providers. */
+  allowCloudFallbackForRun?: boolean;
   /** Optional per-run tool-call budget override. */
   maxToolCalls?: number;
   /** Override the runtime's independent per-action verification setting. */
@@ -439,7 +453,7 @@ export interface RunRequest {
  * `auth`: credentials rejected. `entitlement`: billing/quota block. `transient`: outage worth retrying.
  * `no_model`: no usable model or credentials are configured.
  */
-export type ModelFailureKind = "auth" | "authorization" | "entitlement" | "transient" | "no_model" | "rate_limit" | "network" | "model_not_found" | "invalid_request" | "provider_unavailable";
+export type ModelFailureKind = "auth" | "authorization" | "entitlement" | "transient" | "no_model" | "rate_limit" | "network" | "model_not_found" | "invalid_request" | "provider_unavailable" | "model_unavailable";
 
 export interface RunResult {
   runId: string;

@@ -4,39 +4,18 @@ The `identity/` directory contains the human-editable identity and operating ins
 
 ## Runtime loading
 
-Interactive model requests assemble identity context in:
+Everything the agent knows about itself is in these markdown files. The code (`packages/gateway/src/agent/identity-prompt.ts`) only loads them, in this order, on every model call, and adds the live tool-group state, the live autonomy status and the configured persona:
 
-- `packages/gateway/src/agent/identity-prompt.ts`
-- `packages/gateway/src/agent/agent-runtime.ts`
+1. `SOUL.md` — who Miki is: a Computer Operator, not a coding agent (required)
+2. `TOOLS.md` — what each tool group is for
+3. `AGENTS.md` — how Miki works: look, act, verify, delegate coding, recover, stay active
+4. `agents/<id>/AGENTS.md` — optional profile for the selected identity
+5. `USER.md` — owner preferences
+6. `memory/environment.md` — what Miki learned about this computer
 
-The core prompt includes the runtime integrity contract, current tool-group status, live autonomy snapshot when supplied, configured `agent.persona`, and the readable identity files. Identity files are resolved individually across configured identity directories; a missing optional file does not hide valid files in a fallback directory. The current load order is:
+Keep these files short and simple: a local model has a small context window, and the total is meant to stay under about 9,000 characters. Edit the markdown to change the agent; do not add identity text to the code. `packages/core/src/engine/prompt.ts` keeps only a four-line safety fallback.
 
-1. `SOUL.md` — core identity (required)
-2. `IDENTITY.md` — system identity and role model
-3. `TOOLS.md` — capability map; runtime tool list remains authoritative
-4. `AGENTS.md` — global operating manual
-5. `agents/<specialistId>/AGENTS.md` — optional identity-specific preferences
-6. `USER.md` — owner-stated preferences
-
-The exact order is implemented in `identityFilesFor()` in `identity-prompt.ts`. `config/agent.yaml` supplies the configured persona; it does not replace the live runtime checks.
-
-The autonomous supervisor assembles a separate, smaller identity brief in `packages/core/src/autonomy/autonomous-supervisor.ts`. It has a narrower observe/research/decide tool policy than an interactive execution turn. Do not assume that an interactive capability is also available in the ambient lane.
-
-## Files and their owners
-
-| File | Purpose | Runtime use |
-|---|---|---|
-| `SOUL.md` | Stable identity, core behavior, and non-negotiable boundaries | Every interactive run; also included in ambient context |
-| `IDENTITY.md` | Name, operating model, and specialist identity profiles | Interactive run; compact ambient context |
-| `TOOLS.md` | Tool-family map and discovery procedure | Interactive run; compact ambient context |
-| `AGENTS.md` | Task loop, tool use, safety, recovery, and verification manual | Interactive run; also included in ambient context |
-| `USER.md` | Explicit owner preferences and safe adaptation rules | Interactive run and ambient context |
-| `agents/*/AGENTS.md` | Optional specialist-specific working preferences | Only when the runtime selects the matching identity ID |
-| `DRIVES.md` | Structured YAML-front-matter drives for autonomous idle decisions | Parsed by the autonomous supervisor |
-| `INTERESTS.md` | Research topics for curiosity cycles | Used only when curiosity is enabled in runtime configuration |
-| `HEARTBEAT.md` | Recurring heartbeat checklist | Parsed by the heartbeat/scheduled-task mechanism when configured |
-
-`README.md` explains the system to maintainers; it is not injected as an instruction on every turn.
+The autonomous supervisor builds a smaller brief from the same files and parses `DRIVES.md`, `INTERESTS.md` and `HEARTBEAT.md`.
 
 ## Authority and safe editing
 

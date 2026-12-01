@@ -1,15 +1,24 @@
 import { describe, expect, it } from "vitest";
-import { isRetryableProviderError, ModelCircuitBreaker, modelRetryDelayMs, retryModelCall, sleepUnlessAborted } from "./model-retry.js";
+import { isRetryableProviderError, ModelCircuitBreaker, MODEL_RETRY_DEFAULT_MAX_RETRIES, modelRetryDelayMs, retryModelCall, sleepUnlessAborted } from "./model-retry.js";
 
 describe("model retry delays", () => {
-  it("uses a fixed three-second delay for every retry index", () => {
-    const delays = Array.from({ length: 12 }, (_, index) => modelRetryDelayMs(index));
-    expect(delays).toEqual(Array.from({ length: 12 }, () => 3_000));
+  it("grows exponentially from three seconds and never exceeds fifteen seconds", () => {
+    const delays = Array.from({ length: 12 }, (_, index) => modelRetryDelayMs(index, () => 0.5));
+    expect(delays[0]).toBe(3_000);
+    expect(delays[1]).toBe(6_000);
+    expect(delays[2]).toBe(12_000);
+    expect(Math.max(...delays)).toBe(15_000);
+    expect(modelRetryDelayMs(30, () => 1)).toBe(15_000);
   });
 
-  it("treats an invalid index as the same fixed retry delay", () => {
-    expect(modelRetryDelayMs(-3)).toBe(3_000);
-    expect(modelRetryDelayMs(Number.NaN)).toBe(3_000);
+  it("applies bounded jitter", () => {
+    expect(modelRetryDelayMs(0, () => 0)).toBe(2_400);
+    expect(modelRetryDelayMs(0, () => 1)).toBe(3_600);
+  });
+
+  it("treats an invalid index as the first retry", () => {
+    expect(modelRetryDelayMs(-3, () => 0.5)).toBe(3_000);
+    expect(modelRetryDelayMs(Number.NaN, () => 0.5)).toBe(3_000);
   });
 
   it("treats HTTP 503 as transient even when its diagnostic text contains billing", async () => {
@@ -63,19 +72,45 @@ describe("retryModelCall", () => {
     expect(waits).toEqual([0, 0, 0, 0, 0]);
   });
 
-  it("continues past the old five-retry default until the provider recovers", async () => {
+  it("keeps retrying up to the short default ceiling until the provider recovers", async () => {
     let calls = 0
     const waits: number[] = []
     const outcome = await retryModelCall({
-      attempt: async () => { calls += 1; return calls < 8 ? "fail" : "ok" },
+      attempt: async () => { calls += 1; return calls < 3 ? "fail" : "ok" },
       shouldRetry: (result) => result === "fail",
       signal: new AbortController().signal,
       delayMs: () => 0,
       sleep: async (ms) => { waits.push(ms) },
     })
     expect(outcome).toEqual({ result: "ok", stopped: false })
-    expect(calls).toBe(8)
-    expect(waits).toHaveLength(7)
+    expect(calls).toBe(3)
+    expect(waits).toHaveLength(2)
+  })
+
+  it("stops at the default ceiling when the provider never recovers (never retries forever)", async () => {
+    let calls = 0
+    const outcome = await retryModelCall({
+      attempt: async () => { calls += 1; return "fail" },
+      shouldRetry: (result) => result === "fail",
+      signal: new AbortController().signal,
+      delayMs: () => 0,
+      sleep: async () => {},
+    })
+    expect(outcome).toEqual({ result: "fail", stopped: false })
+    expect(calls).toBe(MODEL_RETRY_DEFAULT_MAX_RETRIES + 1)
+  })
+
+  it("treats a non-finite maxRetries as the default ceiling", async () => {
+    let calls = 0
+    await retryModelCall({
+      attempt: async () => { calls += 1; return "fail" },
+      shouldRetry: () => true,
+      maxRetries: Number.POSITIVE_INFINITY,
+      signal: new AbortController().signal,
+      delayMs: () => 0,
+      sleep: async () => {},
+    })
+    expect(calls).toBe(MODEL_RETRY_DEFAULT_MAX_RETRIES + 1)
   })
 
   it("supports disabling retries explicitly", async () => {

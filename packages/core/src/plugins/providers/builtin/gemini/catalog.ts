@@ -1,3 +1,4 @@
+import { safeProviderFetch } from "../../safe-fetch.js";
 import type { ProviderTransportConfig } from "../../transport.js";
 
 export interface GeminiDiscoveredModel {
@@ -22,7 +23,7 @@ export async function fetchGeminiModels(
   const allModels: unknown[] = [];
   do {
     const url = `${geminiModelsUrl(provider)}?pageSize=1000${pageToken ? `&pageToken=${encodeURIComponent(pageToken)}` : ""}`;
-    const response = await fetch(url, { headers, signal: AbortSignal.timeout(timeoutMs) });
+    const response = await safeProviderFetch(url, { headers, signal: AbortSignal.timeout(timeoutMs) }, { timeoutMs });
     const text = await response.text();
     let body: unknown = {};
     try { body = text.trim() ? (JSON.parse(text) as unknown) : {}; } catch { body = text; }

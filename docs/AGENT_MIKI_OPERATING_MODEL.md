@@ -32,7 +32,7 @@ Primary implementation entry points:
 The interactive identity prefix is assembled on each model run. The current source order in `identityFilesFor()` is:
 
 1. `identity/SOUL.md` — required stable identity and boundaries.
-2. `identity/IDENTITY.md` — Miki's runtime role and specialist-profile model.
+2. `identity/TOOLS.md` — what each tool group is for.
 3. `identity/TOOLS.md` — informational capability map and discovery procedure.
 4. `identity/AGENTS.md` — global execution and operating manual.
 5. `identity/agents/<specialistId>/AGENTS.md` — optional profile for the identity selected by the runtime.

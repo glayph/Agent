@@ -362,7 +362,15 @@ export class SkillStore {
     name: string,
     relative: string,
     maxBytes = 256 * 1024,
-  ): Promise<{ path: string; content: string; truncated: boolean }> {
+    offsetBytes = 0,
+  ): Promise<{
+    path: string;
+    content: string;
+    truncated: boolean;
+    offsetBytes: number;
+    nextOffsetBytes: number | null;
+    totalBytes: number;
+  }> {
     const record = await this.find(name);
     if (!record) throw new SkillStoreError(404, "Skill not found", "not_found");
     const root = fs.realpathSync(record.path);
@@ -395,20 +403,61 @@ export class SkillStore {
         "Path is outside the skill folder.",
         "outside_skill",
       );
+    if (!Number.isSafeInteger(maxBytes) || maxBytes < 1 || maxBytes > 1024 * 1024)
+      throw new SkillStoreError(400, "Read limit must be between 1 byte and 1 MiB.", "invalid_read_limit");
+    if (!Number.isSafeInteger(offsetBytes) || offsetBytes < 0 || offsetBytes > stat.size)
+      throw new SkillStoreError(400, "File offset is outside the file.", "invalid_read_offset");
     const handle = fs.openSync(target, "r");
     try {
-      const buffer = Buffer.alloc(Math.min(stat.size, maxBytes));
-      fs.readSync(handle, buffer, 0, buffer.length, 0);
-      if (buffer.subarray(0, 4096).includes(0))
+      // Start at a UTF-8 code-point boundary. A caller may persist nextOffsetBytes
+      // and pass it back without splitting a multi-byte character.
+      let start = offsetBytes;
+      const firstByte = Buffer.alloc(1);
+      while (start < stat.size) {
+        fs.readSync(handle, firstByte, 0, 1, start);
+        if ((firstByte[0] & 0xc0) !== 0x80) break;
+        start += 1;
+      }
+      const available = Math.max(0, stat.size - start);
+      const buffer = Buffer.alloc(Math.min(available, maxBytes));
+      fs.readSync(handle, buffer, 0, buffer.length, start);
+      if (buffer.subarray(0, Math.min(buffer.length, 4096)).includes(0))
         throw new SkillStoreError(
           415,
           "Binary files cannot be read as text.",
           "binary_file",
         );
+      // If the page ends in the middle of a UTF-8 sequence, leave those bytes
+      // for the next page rather than returning replacement characters.
+      let consumed = buffer.length;
+      let content = "";
+      let decoded = false;
+      // UTF-8 code points are at most four bytes. Try only the last three
+      // boundary trims instead of repeatedly decoding a megabyte-sized buffer.
+      for (let trim = 0; trim <= 3 && trim <= buffer.length; trim += 1) {
+        try {
+          consumed = buffer.length - trim;
+          content = new TextDecoder("utf-8", { fatal: true }).decode(buffer.subarray(0, consumed));
+          decoded = true;
+          break;
+        } catch {
+          // A short trailing code point may have been split by this page.
+        }
+      }
+      if (!decoded) {
+        // Preserve readable legacy behavior for malformed UTF-8 text files.
+        consumed = buffer.length;
+        content = buffer.toString("utf8");
+      }
+      const nextOffsetBytes = start + consumed;
+      const truncated = nextOffsetBytes < stat.size;
       return {
         path: path.relative(root, target).split(path.sep).join("/"),
-        content: buffer.toString("utf8"),
-        truncated: stat.size > maxBytes,
+        content,
+        truncated,
+        offsetBytes: start,
+        nextOffsetBytes: truncated ? nextOffsetBytes : null,
+        totalBytes: stat.size,
       };
     } finally {
       fs.closeSync(handle);

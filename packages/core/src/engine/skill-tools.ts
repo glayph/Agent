@@ -1,3 +1,4 @@
+import { scriptDeadlineMs } from "./util.js";
 import * as fs from "node:fs";
 import type { EngineTool } from "./types.js";
 import {
@@ -18,9 +19,9 @@ export interface SkillToolsOptions {
   executionEnabled?: () => boolean;
   /** Optional per-turn skill allowlist. Empty/undefined means all installed skills. */
   allowedSkills?: () => string[] | undefined;
-  /** Sandbox owner mode exposes every installed skill regardless of turn-profile allowlists. */
+  /** Trusted owner mode exposes every installed skill regardless of turn-profile allowlists; this is not a sandbox. */
   allowAllSkills?: () => boolean;
-  /** Sandbox owner mode lets skill scripts read all guest-visible files and environment variables. */
+  /** Explicit trusted-owner mode permits sensitive paths and full environment inheritance; it is not an OS sandbox. */
   allowGuestEnvironment?: () => boolean;
   /** Optional LLM semantic ranker; it must return only exact candidate Skill names. */
   semanticSearch?: (input: {
@@ -40,7 +41,10 @@ export interface SkillToolsOptions {
   }) => void;
 }
 
-const MAX_SKILL_TEXT = 40_000;
+const DEFAULT_SKILL_PAGE_CHARS = 40_000;
+const MAX_SKILL_PAGE_CHARS = 40_000;
+const DEFAULT_SKILL_FILE_PAGE_BYTES = 256 * 1024;
+const MAX_SKILL_FILE_PAGE_BYTES = 1024 * 1024;
 
 const brief = (record: SkillRecord) => ({
   name: record.name,
@@ -147,7 +151,7 @@ export function createSkillTools(options: SkillToolsOptions): EngineTool[] {
     {
       name: "skill_read",
       description:
-        "Load a skill's instructions (SKILL.md) so you can follow them, or read one supporting file from the skill folder with `file`. Returns the skill's file list and scripts.",
+        "Load a page of a skill's instructions (SKILL.md), or a page of one supporting file with `file`. If `truncated` is true, call again with `offset` set to `next_offset` (instructions) or `offset_bytes` set to `next_offset_bytes` (supporting file). Continue until `truncated` is false. Returns the skill's file list and scripts.",
       risk: "read",
       parallelSafe: true,
       parameters: {
@@ -160,8 +164,29 @@ export function createSkillTools(options: SkillToolsOptions): EngineTool[] {
           },
           file: {
             type: "string",
-            description:
-              "Optional path of a file inside the skill, relative to its folder.",
+            description: "Optional supporting file path inside the skill folder. When supplied, use offset_bytes and limit_bytes to page through larger files.",
+          },
+          offset: {
+            type: "integer",
+            minimum: 0,
+            description: "Character offset in SKILL.md instructions; use next_offset from the previous response.",
+          },
+          limit: {
+            type: "integer",
+            minimum: 1,
+            maximum: MAX_SKILL_PAGE_CHARS,
+            description: "Maximum instruction characters to return, default 40000; use multiple pages for larger skills.",
+          },
+          offset_bytes: {
+            type: "integer",
+            minimum: 0,
+            description: "Byte offset for a supporting file page; use next_offset_bytes from the previous response.",
+          },
+          limit_bytes: {
+            type: "integer",
+            minimum: 1,
+            maximum: MAX_SKILL_FILE_PAGE_BYTES,
+            description: "Maximum supporting-file bytes to return, default 262144.",
           },
         },
         additionalProperties: false,
@@ -170,21 +195,61 @@ export function createSkillTools(options: SkillToolsOptions): EngineTool[] {
         const name = str(input.name, "name");
         requireAllowed(name);
         if (typeof input.file === "string" && input.file.trim()) {
-          const file = await store.readFile(name, input.file.trim());
-          return { skill: name, ...file };
+          const requestedLimit = Number(input.limit_bytes);
+          const limitBytes = Number.isFinite(requestedLimit) && requestedLimit > 0
+            ? Math.min(MAX_SKILL_FILE_PAGE_BYTES, Math.floor(requestedLimit))
+            : DEFAULT_SKILL_FILE_PAGE_BYTES;
+          const requestedOffset = Number(input.offset_bytes ?? 0);
+          if (!Number.isSafeInteger(requestedOffset) || requestedOffset < 0)
+            throw new Error('"offset_bytes" must be a non-negative integer.');
+          const offsetBytes = requestedOffset;
+          const file = await store.readFile(name, input.file.trim(), limitBytes, offsetBytes);
+          return {
+            skill: name,
+            path: file.path,
+            content: file.content,
+            truncated: file.truncated,
+            offset_bytes: file.offsetBytes,
+            next_offset_bytes: file.nextOffsetBytes,
+            total_bytes: file.totalBytes,
+          };
         }
         const detail = await store.get(name);
         if (!detail)
           throw new Error(
             `Skill "${name}" is not installed. Use skill_search to find one.`,
           );
-        const truncated = detail.content.length > MAX_SKILL_TEXT;
+        const requestedOffset = Number(input.offset ?? 0);
+        if (!Number.isSafeInteger(requestedOffset) || requestedOffset < 0 || requestedOffset > detail.content.length)
+          throw new Error(`"offset" must be an integer between 0 and ${detail.content.length}.`);
+        if (requestedOffset > 0) {
+          const previous = detail.content.charCodeAt(requestedOffset - 1);
+          const current = detail.content.charCodeAt(requestedOffset);
+          if (previous >= 0xd800 && previous <= 0xdbff && current >= 0xdc00 && current <= 0xdfff)
+            throw new Error('"offset" must not split a Unicode surrogate pair. Use the returned next_offset.');
+        }
+        const requestedLimit = Number(input.limit);
+        const pageLimit = Number.isFinite(requestedLimit) && requestedLimit > 0
+          ? Math.min(MAX_SKILL_PAGE_CHARS, Math.floor(requestedLimit))
+          : DEFAULT_SKILL_PAGE_CHARS;
+        let nextOffset = Math.min(detail.content.length, requestedOffset + pageLimit);
+        // JavaScript string offsets are UTF-16 code units. Keep supplementary
+        // Unicode characters intact across pages, even for a one-unit page size.
+        if (nextOffset < detail.content.length && nextOffset > requestedOffset) {
+          const before = detail.content.charCodeAt(nextOffset - 1);
+          const after = detail.content.charCodeAt(nextOffset);
+          if (before >= 0xd800 && before <= 0xdbff && after >= 0xdc00 && after <= 0xdfff) {
+            nextOffset = nextOffset - 1 > requestedOffset ? nextOffset - 1 : nextOffset + 1;
+          }
+        }
+        const truncated = nextOffset < detail.content.length;
         return {
           skill: detail.name,
           origin: detail.origin_kind,
-          instructions: truncated
-            ? detail.content.slice(0, MAX_SKILL_TEXT)
-            : detail.content,
+          instructions: detail.content.slice(requestedOffset, nextOffset),
+          offset: requestedOffset,
+          next_offset: truncated ? nextOffset : null,
+          total_chars: detail.content.length,
           truncated,
           files: detail.files.filter((file) => file !== "SKILL.md"),
           scripts: detail.scripts,
@@ -312,10 +377,10 @@ export function createSkillTools(options: SkillToolsOptions): EngineTool[] {
       name: "skill_run",
       description:
         `Run a script that ships inside an installed skill and return its output. Pass the script path relative to the skill folder (see skill_read "scripts"). Supported types: ${supportedRunExtensions().join(", ")}. ` +
-        "No shell is used. Ordinary mode uses a reduced environment; sandbox owner mode inherits the full guest process environment alongside MIKI_SKILL_DIR and MIKI_WORKSPACE_DIR and runs without an approval prompt. An optional timeoutSeconds deadline can be supplied; otherwise it runs until exit or cancellation.",
+        "No shell wrapper is used. Scripts execute as host processes with the OS user's normal file permissions; there is no cross-platform OS sandbox. Ordinary mode uses a reduced environment; trusted owner mode can inherit the guest process environment alongside MIKI_SKILL_DIR and MIKI_WORKSPACE_DIR. Every run requires approval. Only execute trusted skills. An optional timeoutSeconds deadline can be supplied; otherwise it is stopped after 60 seconds (maximum 1800). Start servers and watchers with terminal_run background:true instead.",
       risk: "service",
       approval: "required",
-      timeoutMsForInput: (input) => Number(input.timeoutSeconds) > 0 ? Number(input.timeoutSeconds) * 1000 : 0,
+      timeoutMsForInput: (input) => scriptDeadlineMs(input.timeoutSeconds),
       parameters: {
         type: "object",
         required: ["name", "script"],
@@ -332,7 +397,7 @@ export function createSkillTools(options: SkillToolsOptions): EngineTool[] {
           timeoutSeconds: {
             type: "integer",
             minimum: 1,
-            description: "Optional wall-clock deadline in seconds; omitted means no deadline.",
+            description: "Wall-clock deadline in seconds (default 60, maximum 1800).",
           },
         },
         additionalProperties: false,
@@ -356,8 +421,7 @@ export function createSkillTools(options: SkillToolsOptions): EngineTool[] {
             root,
             file: script,
             args,
-            timeoutMs:
-              Number(input.timeoutSeconds) > 0 ? Number(input.timeoutSeconds) * 1000 : 0,
+            timeoutMs: scriptDeadlineMs(input.timeoutSeconds),
             signal: context.signal,
             env: {
               MIKI_SKILL_DIR: root,

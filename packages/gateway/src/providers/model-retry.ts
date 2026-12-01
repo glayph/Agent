@@ -1,15 +1,20 @@
 /**
- * Automatic retries for a failed model call. Always-on model calls use a fixed 3-second
- * cadence; a provider Retry-After hint is a minimum and may request a longer wait.
- * Retries continue until recovery, a non-retryable result, or owner cancellation.
+ * Automatic retries for a failed model call. Delays grow exponentially with jitter from 3 s up to a
+ * 15 s ceiling; a provider Retry-After hint is a minimum and may request a longer wait. Retries are
+ * always bounded (default {@link MODEL_RETRY_DEFAULT_MAX_RETRIES}); owner cancellation ends them earlier.
  */
 export const MODEL_RETRY_DELAY_MS = 3_000
-/** @deprecated Kept as an API compatibility alias; retries are no longer exponential. */
-export const MODEL_RETRY_MAX_DELAY_MS = MODEL_RETRY_DELAY_MS
+/** Upper bound for one retry delay. */
+export const MODEL_RETRY_MAX_DELAY_MS = 15_000
+/** Default retry ceiling for one model call when the caller does not pass `maxRetries`. */
+export const MODEL_RETRY_DEFAULT_MAX_RETRIES = 3
 
-/** Delay before a retry. The index remains accepted for API compatibility and has no effect. */
-export function modelRetryDelayMs(_retryIndex: number): number {
-  return MODEL_RETRY_DELAY_MS
+/** Delay before a retry: exponential from 3 s with +/-20% jitter, never above 15 s. */
+export function modelRetryDelayMs(retryIndex: number, random: () => number = Math.random): number {
+  const index = Number.isFinite(retryIndex) ? Math.max(0, Math.min(16, Math.floor(retryIndex))) : 0
+  const exponential = Math.min(MODEL_RETRY_MAX_DELAY_MS, MODEL_RETRY_DELAY_MS * 2 ** index)
+  const factor = 0.8 + Math.min(1, Math.max(0, Number(random()) || 0)) * 0.4
+  return Math.min(MODEL_RETRY_MAX_DELAY_MS, Math.max(1, Math.floor(exponential * factor)))
 }
 
 function retryAfterMsFrom(value: unknown, now = Date.now()): number | undefined {
@@ -65,7 +70,7 @@ export interface RetryModelCallOptions<T> {
   signal: AbortSignal
   /** Delay before each retry, by zero-based retry index. Defaults to `modelRetryDelayMs`. */
   delayMs?: (retryIndex: number) => number
-  /** Optional maximum retries after the initial attempt. Omitted means retry until recovery or cancellation. */
+  /** Maximum retries after the initial attempt. Omitted or non-finite means {@link MODEL_RETRY_DEFAULT_MAX_RETRIES}. */
   maxRetries?: number
   /** Wait implementation. Defaults to `sleepUnlessAborted`. */
   sleep?: (ms: number, signal: AbortSignal) => Promise<void>
@@ -82,10 +87,10 @@ export async function retryModelCall<T>(options: RetryModelCallOptions<T>): Prom
   const delayFor = options.delayMs ?? modelRetryDelayMs
   const sleep = options.sleep ?? sleepUnlessAborted
   let result = await options.attempt()
-  const requestedRetries = options.maxRetries === undefined ? Number.POSITIVE_INFINITY : Number(options.maxRetries)
+  const requestedRetries = options.maxRetries === undefined ? Number.NaN : Number(options.maxRetries)
   const maxRetries = Number.isFinite(requestedRetries)
     ? Math.max(0, Math.floor(requestedRetries))
-    : Number.POSITIVE_INFINITY
+    : MODEL_RETRY_DEFAULT_MAX_RETRIES
   for (let retryIndex = 0; retryIndex < maxRetries && options.shouldRetry(result); retryIndex += 1) {
     if (options.signal.aborted) return { result, stopped: true }
     const requestedDelayMs = Number(delayFor(retryIndex))

@@ -14,12 +14,9 @@ const SLICE_TOOL_TIMEOUT_MS = Math.max(MAX_WAIT_SECONDS + 30, 120) * 1000
 const MAX_OUTPUT_CHARS = 60_000
 
 /**
- * Like a human at a terminal: by default no command blocklist, no approval prompt, any working
- * directory and the user's full environment. The group toggle in Tools is the on/off switch.
- *
- * MIKI_TERMINAL_SAFE=true adds guard rails for an unattended agent: a blocklist of catastrophic
- * commands, a workspace-only starting directory and an environment without secrets. Safe mode never
- * asks for approval (an overnight goal must not stall on a prompt): a command is blocked or it runs.
+ * Terminal commands are high-impact operations and require owner approval by default. The group
+ * toggle in Tools remains the execution on/off switch. MIKI_TERMINAL_SAFE=true adds guard rails:
+ * a best-effort blocklist, a workspace-only starting directory and an environment without secrets.
  * The workspace-only starting directory can also be switched on alone with
  * `agents.defaults.restrict_to_workspace: true`.
  *
@@ -51,13 +48,71 @@ export function blockedReason(command: string, safeModeEnabled = terminalSafeMod
   return BLOCKED_PATTERNS.find((item) => item.re.test(command))?.why
 }
 
-function sanitizedEnv(safeModeEnabled = terminalSafeMode()): NodeJS.ProcessEnv {
-  if (!safeModeEnabled) return { ...process.env }
+/**
+ * Defaults that stop common tools from waiting for a human. The agent's stdin is already closed, but many
+ * programs prompt through /dev/tty or a pager instead. Values already present in the environment win.
+ */
+export const NON_INTERACTIVE_ENV: Readonly<Record<string, string>> = Object.freeze({
+  CI: "1",
+  GIT_TERMINAL_PROMPT: "0",
+  DEBIAN_FRONTEND: "noninteractive",
+  PAGER: "cat",
+  GIT_PAGER: "cat",
+  npm_config_yes: "true",
+  npm_config_fund: "false",
+  npm_config_audit: "false",
+})
+
+export function sanitizedEnv(safeModeEnabled = terminalSafeMode()): NodeJS.ProcessEnv {
   const env: NodeJS.ProcessEnv = {}
   for (const [key, value] of Object.entries(process.env)) {
-    if (!SECRET_ENV.test(key)) env[key] = value
+    if (!safeModeEnabled || !SECRET_ENV.test(key)) env[key] = value
   }
-  return env
+  return { ...NON_INTERACTIVE_ENV, ...env }
+}
+
+/** Foreground commands are stopped after this long (60 s) unless the agent asks for more (or config says otherwise). */
+export const DEFAULT_FOREGROUND_DEADLINE_SECONDS = 60
+/** Longest deadline an agent may request for one foreground command. */
+export const MAX_AGENT_DEADLINE_SECONDS = 1800
+/** A command silent this long, whose last output looks like a question, is treated as waiting for input. */
+export const SILENCE_PROMPT_SECONDS = 30
+
+const INPUT_PROMPT_PATTERNS: RegExp[] = [
+  /\[(?:y\/n|yes\/no)\]\s*[:?]?\s*$/i,
+  /\((?:y\/n|yes\/no)\)\s*[:?]?\s*$/i,
+  /\bpassword(?: for [^\n]*?)?\s*:\s*$/i,
+  /\bpassphrase[^\n]*:\s*$/i,
+  /\bpress (?:any key|enter|return)\b[^\n]*$/i,
+  /\b(?:continue|proceed|overwrite|replace)\?\s*(?:\[[^\]\n]*\])?\s*$/i,
+  /\busername(?: for [^\n]*?)?\s*:\s*$/i,
+  /\benter [^\n]{0,60}:\s*$/i,
+]
+
+/** True when the end of the output reads like a prompt that expects typed input. */
+export function looksLikeInputPrompt(output: string): boolean {
+  const tail = output.slice(-400).replace(/\s+$/, (m) => (m.includes("\n") ? "" : m))
+  return INPUT_PROMPT_PATTERNS.some((re) => re.test(tail))
+}
+
+/**
+ * Deadline for one command in ms, or undefined for none.
+ * - background commands have no deadline unless the agent set one;
+ * - an agent-requested deadline is clamped to 1..max(1800, configured); default is 60 s;
+ * - config `0` is an explicit owner opt-out ("no limit"); config unset uses the 120 s default;
+ * - config > 0 replaces the default.
+ */
+export function resolveCommandDeadlineMs(input: { background: boolean; requestedSeconds?: unknown; configuredSeconds?: number | undefined }): number | undefined {
+  const configured = input.configuredSeconds
+  const cap = Math.max(MAX_AGENT_DEADLINE_SECONDS, Number.isFinite(configured) && configured! > 0 ? configured! : 0)
+  const requested = Number(input.requestedSeconds)
+  if (input.requestedSeconds !== undefined && Number.isFinite(requested) && requested > 0) {
+    return Math.min(cap, Math.max(1, Math.floor(requested))) * 1000
+  }
+  if (input.background) return undefined
+  if (configured === 0) return undefined
+  const seconds = Number.isFinite(configured) && configured! > 0 ? Math.floor(configured!) : DEFAULT_FOREGROUND_DEADLINE_SECONDS
+  return seconds * 1000
 }
 
 
@@ -179,7 +234,8 @@ export interface TerminalToolOptions {
   enableDenyPatterns?: () => boolean
   allowPatterns?: () => string[]
   denyPatterns?: () => string[]
-  timeoutSeconds?: () => number
+  /** Owner-configured default deadline in seconds: unset = 120 s default, 0 = no limit, >0 = that many seconds. */
+  timeoutSeconds?: () => number | undefined
   /** Shared registry of running/finished commands. One per gateway; a private one is created when omitted. */
   processes: ProcessManagerPort
 }
@@ -308,7 +364,7 @@ export function testCommandPatterns(
  */
 export function createTerminalTools(options: TerminalToolOptions): EngineTool[] {
   const processes = options.processes
-  const approvalMode = () => "auto" as const
+  const approvalMode = () => "required" as const
   const safeMode = () => options.safeMode?.() ?? terminalSafeMode()
   const assertExecutionAllowed = (runId: string) => {
     if (options.executionEnabled?.() === false) {
@@ -319,14 +375,58 @@ export function createTerminalTools(options: TerminalToolOptions): EngineTool[] 
     }
   }
 
+  /** Last time each running command produced output, observed at poll time. */
+  const outputSeen = new Map<string, { total: number; at: number }>()
+  /**
+   * A foreground command that has been silent for SILENCE_PROMPT_SECONDS and ends on a question is waiting for
+   * input that will never come (stdin is closed). Stop it and say why, so the agent can pick another approach.
+   */
+  const stopIfWaitingForInput = (proc: ManagedProcessPort): { silentSeconds: number; stopped: boolean } | undefined => {
+    if (proc.status !== "running") { outputSeen.delete(proc.id); return undefined }
+    const now = Date.now()
+    const total = proc.stdout.total + proc.stderr.total
+    const seen = outputSeen.get(proc.id)
+    if (!seen || seen.total !== total) {
+      outputSeen.set(proc.id, { total, at: seen ? now : Math.max(proc.startedAt, now - (total === 0 ? now - proc.startedAt : 0)) })
+      if (!seen || total !== 0) return undefined
+    }
+    const silentSeconds = Math.round((now - (outputSeen.get(proc.id)?.at ?? now)) / 1000)
+    if (silentSeconds < SILENCE_PROMPT_SECONDS || proc.detached) return { silentSeconds, stopped: false }
+    const text = `${proc.stdout.tail(400)}\n${proc.stderr.tail(400)}`
+    if (!looksLikeInputPrompt(proc.stderr.total > 0 && proc.stdout.total === 0 ? proc.stderr.tail(400) : proc.stdout.tail(400)) && !looksLikeInputPrompt(text)) {
+      return { silentSeconds, stopped: false }
+    }
+    processes.kill(proc.id)
+    return { silentSeconds, stopped: true }
+  }
+  const withSilenceReport = async (proc: ManagedProcessPort): Promise<Record<string, unknown>> => {
+    const silence = stopIfWaitingForInput(proc)
+    if (silence?.stopped) await processes.waitForExit(proc.id, 2000)
+    const described = describeProcess(proc, processes)
+    if (!silence) return described
+    if (silence.stopped) {
+      return {
+        ...described,
+        waiting_for_input: true,
+        silent_seconds: silence.silentSeconds,
+        message: `The command was waiting for interactive input (no output for ${silence.silentSeconds}s and the last output looks like a prompt) and was stopped, because the terminal has no stdin. ` +
+          "Re-run it non-interactively: pass the answer as a flag (-y, --yes, --force), pipe it in (echo y | cmd), or set credentials through the environment.",
+      }
+    }
+    return silence.silentSeconds >= 10 ? { ...described, silent_seconds: silence.silentSeconds } : described
+  }
+
   const run: EngineTool = {
     name: "terminal_run",
     description:
       "Run any shell command like a human at a terminal (builds, tests, git, package managers, scripts, installs, system inspection). " +
       `This machine runs ${process.platform === "win32" ? "Windows: commands run in cmd.exe, so use Windows commands (or powershell -Command) and Windows paths" : process.platform === "darwin" ? "macOS: commands run in sh (zsh-compatible), so use POSIX commands" : "Linux: commands run in sh (POSIX)"}. ` +
       `It waits up to wait_seconds (default ${MAX_WAIT_SECONDS}) for the command to finish and returns stdout, stderr and the exit code. ` +
-      "A command that is still running is NOT killed: you get status \"running\" with a process_id and the output so far; then use terminal_status to wait again, " +
-      "or terminal_kill to stop it. Use background:true for servers or very long jobs you do not need to wait for.",
+      "A foreground command that is still running after wait_seconds is not killed yet: you get status \"running\" with a process_id and the output so far; then use terminal_status to wait again, " +
+      `or terminal_kill to stop it. Foreground commands are stopped automatically after ${DEFAULT_FOREGROUND_DEADLINE_SECONDS}s unless you pass timeout_seconds (up to ${MAX_AGENT_DEADLINE_SECONDS}s). ` +
+      "Use background:true for servers, watchers and very long jobs: they have no deadline. " +
+      "stdin is closed and prompts are disabled (CI=1, GIT_TERMINAL_PROMPT=0, DEBIAN_FRONTEND=noninteractive): pass -y/--yes style flags instead of expecting to answer questions. " +
+      "A command that sits silent on a prompt is stopped and reported as waiting_for_input.",
     risk: "destructive",
     get approval() { return approvalMode() },
     timeoutMs: SLICE_TOOL_TIMEOUT_MS,
@@ -337,7 +437,7 @@ export function createTerminalTools(options: TerminalToolOptions): EngineTool[] 
         cwd: { type: "string", description: "Working directory (relative to the workspace, or absolute). Default: workspace root." },
         wait_seconds: { type: "integer", minimum: 1, maximum: MAX_WAIT_SECONDS, description: `How long to wait for the command before reporting that it is still running (default ${MAX_WAIT_SECONDS}).` },
         background: { type: "boolean", description: "Start the command and return immediately; it keeps running after this run ends. Use for dev servers and long jobs." },
-        timeout_seconds: { type: "integer", minimum: 1, description: "OPTIONAL hard limit: stop the command after this many seconds. Leave unset unless you want it stopped automatically." },
+        timeout_seconds: { type: "integer", minimum: 1, description: `Hard limit: stop the command after this many seconds (default ${DEFAULT_FOREGROUND_DEADLINE_SECONDS} for foreground, none for background; maximum ${MAX_AGENT_DEADLINE_SECONDS}).` },
       },
       required: ["command"],
       additionalProperties: false,
@@ -360,11 +460,8 @@ export function createTerminalTools(options: TerminalToolOptions): EngineTool[] 
       if (blocked) throw new Error(`Command blocked by terminal policy (${blocked}).`)
       const cwd = resolveCwd(options.root(), input.cwd, options.restrictToWorkspace(), safeModeEnabled)
       const background = input.background === true
-      const configuredTimeout = Number(options.timeoutSeconds?.() ?? 0)
-      const requestedTimeout = input.timeout_seconds === undefined ? configuredTimeout : Number(input.timeout_seconds)
-      const hardLimit = Number.isFinite(requestedTimeout) && requestedTimeout > 0
-        ? clampSeconds(requestedTimeout, 0, 1, Number.MAX_SAFE_INTEGER) * 1000
-        : undefined
+      const configuredTimeout = options.timeoutSeconds?.()
+      const hardLimit = resolveCommandDeadlineMs({ background, requestedSeconds: input.timeout_seconds, configuredSeconds: configuredTimeout })
       const proc = processes.start({
         command,
         cwd,
@@ -382,7 +479,7 @@ export function createTerminalTools(options: TerminalToolOptions): EngineTool[] 
         processes.kill(proc.id)
         await processes.waitForExit(proc.id, 2000)
       }
-      return describeProcess(proc, processes)
+      return background ? describeProcess(proc, processes) : await withSilenceReport(proc)
     },
   }
 
@@ -420,7 +517,7 @@ export function createTerminalTools(options: TerminalToolOptions): EngineTool[] 
       if (!proc) throw new Error(`Unknown process_id "${id}". Call terminal_status without process_id to list commands.`)
       const wait = input.wait_seconds === 0 ? 0 : clampSeconds(input.wait_seconds, MAX_WAIT_SECONDS, 0, MAX_WAIT_SECONDS)
       if (wait > 0) await processes.waitForExit(id, wait * 1000, context.signal)
-      return describeProcess(proc, processes)
+      return await withSilenceReport(proc)
     },
   }
 
@@ -489,10 +586,9 @@ export function createTerminalTools(options: TerminalToolOptions): EngineTool[] 
         cleanup()
         throw new Error(`Command blocked by configured deny pattern (${configuredPatterns.matchedBlacklist}).`)
       }
-      const configuredTimeout = Number(options.timeoutSeconds?.() ?? 0)
-      const hardLimit = Number.isFinite(configuredTimeout) && configuredTimeout > 0
-        ? clampSeconds(configuredTimeout, 0, 1, Number.MAX_SAFE_INTEGER) * 1000
-        : undefined
+      // A delegated coding agent legitimately runs for a long time: no default deadline, only an owner-configured one.
+      const delegateTimeout = options.timeoutSeconds?.()
+      const hardLimit = Number.isFinite(delegateTimeout) && delegateTimeout! > 0 ? Math.floor(delegateTimeout!) * 1000 : undefined
       let proc: ManagedProcessPort
       try {
         proc = processes.start({

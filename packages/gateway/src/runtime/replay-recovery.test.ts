@@ -90,8 +90,8 @@ describe("replay sweeper", () => {
     expect(given).toHaveLength(1) // the user is told once
   })
 
-  it("keeps retrying a transient replay beyond the former default attempt ceiling", async () => {
-    const { db, order, sweeper } = build({ replay: async () => { const error = new Error("provider connection reset"); Object.assign(error, { code: "ECONNRESET" }); throw error } })
+  it("quarantines a persistently failing replay after the bounded default attempt budget", async () => {
+    const { db, order, given, sweeper } = build({ replay: async () => { const error = new Error("provider connection reset"); Object.assign(error, { code: "ECONNRESET" }); throw error } })
     add(db, "recovering", "c1", "queued", "2026-10-27T11:00:00.000Z")
     for (let i = 0; i < 6; i += 1) {
       const result = await sweeper.sweep("provider outage")
@@ -99,13 +99,18 @@ describe("replay sweeper", () => {
     }
     expect(order).toEqual([])
     expect(db.prepare("SELECT replay_attempts a, replay_state s FROM chat_messages WHERE id='recovering'").get()).toEqual({ a: 6, s: null })
+    const final = await sweeper.sweep("provider outage")
+    expect(final.quarantined).toBe(1)
+    expect(given).toEqual(["recovering:quarantined"])
   })
 
-  it("does not expire an abandoned message under the persistent default", async () => {
-    const { db, order, sweeper } = build()
+  it("expires abandoned replay messages after the bounded default retention period", async () => {
+    const { db, order, sweeper, given } = build()
     add(db, "old-default", "c1", "queued", "2020-01-01T00:00:00.000Z")
-    await sweeper.sweep("restart recovery")
-    expect(order).toEqual(["old-default"])
+    const result = await sweeper.sweep("restart recovery")
+    expect(order).toEqual([])
+    expect(result.expired).toBe(1)
+    expect(given).toEqual(["old-default:expired"])
   })
 
   it("does not replay messages older than the time limit, and reports them once", async () => {

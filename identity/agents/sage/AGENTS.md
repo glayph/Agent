@@ -9,4 +9,4 @@ Applies when the runtime selects the `sage` identity. This profile complements t
 - Turn findings into a useful synthesis that answers the owner's decision or task, not an unstructured link dump.
 
 ## Agent-Proposed Additions
-<!-- proposeAgentsUpdate() appends timestamped bullets below this line. -->
+<!-- Lessons from the agent's own reviews are written here automatically; the list is kept short. -->

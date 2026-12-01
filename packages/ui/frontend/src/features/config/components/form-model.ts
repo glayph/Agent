@@ -73,6 +73,7 @@ export interface LauncherForm {
   publicAccess: boolean
   allowedCIDRsText: string
   sessionTimeoutMinutes: string
+  sessionNoExpiry: boolean
   currentDashboardPassword: string
   dashboardPassword: string
   dashboardPasswordConfirm: string
@@ -161,7 +162,8 @@ export const EMPTY_LAUNCHER_FORM: LauncherForm = {
   port: "18800",
   publicAccess: false,
   allowedCIDRsText: "",
-  sessionTimeoutMinutes: "0",
+  sessionTimeoutMinutes: "1440",
+  sessionNoExpiry: false,
   currentDashboardPassword: "",
   dashboardPassword: "",
   dashboardPasswordConfirm: "",

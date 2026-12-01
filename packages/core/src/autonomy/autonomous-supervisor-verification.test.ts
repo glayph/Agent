@@ -78,7 +78,7 @@ describe("AutonomousSupervisor second check, next-step goals and user-request au
       expect(db.prepare("SELECT COUNT(*) c FROM pursue_goals WHERE source='next_step'").get()).toEqual({ c: 0 });
     });
 
-    it("runs the re-check as a tool-less call at the fixed 3 s retry that also waits out quota/key blocks", async () => {
+    it("runs the re-check without retrying permanent quota/key failures by default", async () => {
       goals.create({ title: "Write notes", replaceExisting: false });
       run.mockResolvedValueOnce(makeResult("Notes written."));
       run.mockResolvedValueOnce(makeResult(SATISFIED));
@@ -88,7 +88,10 @@ describe("AutonomousSupervisor second check, next-step goals and user-request au
       expect(String(audit.runId)).toMatch(/^autonomy-audit-/);
       expect(audit.allowTools).toBe(false);
       expect(audit.tools.names()).toEqual([]);
-      expect(audit.retryTransient).toMatchObject({ continueRetryingEveryMs: 3000, maxRetries: 0, jitter: false, retryPermanentFailures: true });
+      // Bounded: a finite per-turn and per-run ceiling and no unbounded continuation cadence.
+      expect(audit.retryTransient).toMatchObject({ baseDelayMs: 3000, maxDelayMs: 15_000, maxRetriesPerRun: 10, jitter: true, retryPermanentFailures: false });
+      expect(Number.isFinite(audit.retryTransient.maxRetries)).toBe(true);
+      expect(audit.retryTransient.continueRetryingEveryMs).toBeUndefined();
       expect(String(audit.goal)).toContain("Write notes");
     });
 

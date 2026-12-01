@@ -845,6 +845,7 @@ interface SendChatMessageInput {
   voice?: ChatVoiceMetadata
   audio?: EphemeralAudioPayload
   thinkingMode?: "auto" | "off" | "low" | "medium" | "high"
+  allowCloudFallbackForRun?: boolean
 }
 
 interface EditChatMessageInput {
@@ -870,6 +871,7 @@ function sendmikiMessage(
   voice?: ChatVoiceMetadata,
   audio?: EphemeralAudioPayload,
   thinkingMode?: "auto" | "off" | "low" | "medium" | "high",
+  allowCloudFallbackForRun = false,
 ): string {
   return JSON.stringify({
     type: "message.send",
@@ -898,6 +900,7 @@ function sendmikiMessage(
       ...(voice ? { voice } : {}),
       ...(audio ? { audio } : {}),
       ...(thinkingMode ? { thinking_mode: thinkingMode } : {}),
+      ...(allowCloudFallbackForRun ? { allow_cloud_fallback_for_run: true } : {}),
     },
   })
 }
@@ -909,6 +912,7 @@ export async function sendChatMessage({
   voice,
   audio,
   thinkingMode = "auto",
+  allowCloudFallbackForRun = false,
 }: SendChatMessageInput): Promise<boolean> {
   if (!wsRef || wsRef.readyState !== WebSocket.OPEN) {
     console.warn("WebSocket not connected")
@@ -975,6 +979,7 @@ export async function sendChatMessage({
       voice,
       audio,
       thinkingMode,
+      allowCloudFallbackForRun,
     )
     pendingOutgoing.set(id, { sessionId: activeSessionIdRef, frame })
     socket.send(frame)

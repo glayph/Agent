@@ -243,6 +243,106 @@ describe("ProviderPluginRegistry", () => {
     ).toThrow(/duplicate/);
   });
 
+  it("prefers the longest matching model prefix regardless of registration order", () => {
+    const registry = new ProviderPluginRegistry({
+      workspaceDir: "/tmp",
+      configDir: "/tmp",
+    });
+    registry.register(plugin("generic-gpt", ["gpt"]));
+    registry.register(plugin("specific-gpt4", ["gpt-4"]));
+
+    expect(registry.resolve("gpt-4/turbo")?.manifest.id).toBe("specific-gpt4");
+    expect(registry.resolve("gpt-3.5-turbo")?.manifest.id).toBe("generic-gpt");
+  });
+
+  it("caches provider catalogs across completions and invalidates on unregister", async () => {
+    const registry = new ProviderPluginRegistry({
+      workspaceDir: "/tmp",
+      configDir: "/tmp",
+    });
+    let catalogCalls = 0;
+    const cachedPlugin = plugin("cached-provider", ["cached"]);
+    cachedPlugin.catalog = async function () {
+      catalogCalls += 1;
+      return {
+        baseUrl: "http://127.0.0.1",
+        api: "local",
+        auth: this.auth,
+        models: [],
+      };
+    };
+    registry.register(cachedPlugin);
+
+    await registry.complete("cached/auto", [{ role: "user", content: "one" }]);
+    await registry.complete("cached/auto", [{ role: "user", content: "two" }]);
+    expect(catalogCalls).toBe(1);
+
+    await registry.unregister("cached-provider");
+    const replacement = plugin("cached-provider", ["cached"]);
+    replacement.catalog = async function () {
+      catalogCalls += 1;
+      return {
+        baseUrl: "http://127.0.0.1",
+        api: "local",
+        auth: this.auth,
+        models: [],
+      };
+    };
+    registry.register(replacement);
+    await registry.complete("cached/auto", [{ role: "user", content: "three" }]);
+    expect(catalogCalls).toBe(2);
+  });
+
+  it("prefers an explicit request base URL, then the catalog URL over the manifest default", async () => {
+    const registry = new ProviderPluginRegistry({
+      workspaceDir: "/tmp",
+      configDir: "/tmp",
+    });
+    const provider = plugin("base-url-precedence-provider", []);
+    provider.manifest.ui = { defaultApiBase: "http://127.0.0.1:7000/v1" };
+    const observed: string[] = [];
+    provider.catalog = async function () {
+      return { baseUrl: "http://127.0.0.1:8000/v1", api: "local", auth: this.auth, models: [] };
+    };
+    provider.complete = async (request) => {
+      observed.push(request.provider.baseUrl);
+      return { choices: [{ message: { role: "assistant", content: "ok" } }] } as never;
+    };
+    registry.register(provider);
+
+    await registry.complete("base-url-precedence-provider/auto", []);
+    await registry.complete("base-url-precedence-provider/auto", [], {
+      baseUrl: "http://127.0.0.1:9000/v1",
+    });
+    expect(observed).toEqual([
+      "http://127.0.0.1:8000/v1",
+      "http://127.0.0.1:9000/v1",
+    ]);
+  });
+
+  it("uses the manifest API base when the catalog does not provide one", async () => {
+    const registry = new ProviderPluginRegistry({
+      workspaceDir: "/tmp",
+      configDir: "/tmp",
+    });
+    const provider = plugin("ui-default-provider", []);
+    provider.manifest.ui = { defaultApiBase: "http://127.0.0.1:8123/v1" };
+    let observedBaseUrl = "";
+    provider.catalog = async function () {
+      return { baseUrl: "", api: "local", auth: this.auth, models: [] };
+    };
+    provider.complete = async (request) => {
+      observedBaseUrl = request.provider.baseUrl;
+      return { choices: [{ message: { role: "assistant", content: "ok" } }] } as never;
+    };
+    registry.register(provider);
+
+    await registry.complete("ui-default-provider/auto", [
+      { role: "user", content: "test" },
+    ]);
+    expect(observedBaseUrl).toBe("http://127.0.0.1:8123/v1");
+  });
+
   it("exposes the configured built-in provider gateway plugins", () => {
     expect(
       builtinProviderPlugins.map((provider) => provider.manifest.id),

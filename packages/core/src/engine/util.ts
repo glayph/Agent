@@ -134,3 +134,16 @@ export function validateArguments(
   }
   return null;
 }
+
+/** Default and maximum wall-clock deadline for file_run / skill_run scripts. */
+export const DEFAULT_SCRIPT_DEADLINE_SECONDS = 60;
+export const MAX_SCRIPT_DEADLINE_SECONDS = 1800;
+
+/** Deadline in ms for a script run: the requested seconds clamped to 1..1800, or the 60 s default. Never 0 (unbounded). */
+export function scriptDeadlineMs(requestedSeconds: unknown): number {
+  const requested = Number(requestedSeconds);
+  const seconds = Number.isFinite(requested) && requested > 0
+    ? Math.min(MAX_SCRIPT_DEADLINE_SECONDS, Math.max(1, Math.floor(requested)))
+    : DEFAULT_SCRIPT_DEADLINE_SECONDS;
+  return seconds * 1000;
+}

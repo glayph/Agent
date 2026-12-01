@@ -51,11 +51,15 @@ import { SqliteMemoryIndex } from "./memory/memory-index.js"
 import { MemoryGovernanceStore } from "./memory/memory-governance.js"
 import { wrapAsyncRoutes } from "./runtime/async-route.js"
 import { describeResolution, interpretDefaultModel, normalizeProvider, probeModelProvider, resolveModel } from "./providers/model-resolution.js"
+import { startStallWatchdog } from "./runtime/stall-watchdog.js"
 import { createLocalRuntimeGate } from "./runtime/local-runtime-gate.js"
 import { listBuiltinPluginManifests } from "@miki/core/plugins"
 import { providerGateway } from "./providers/provider-gateway.js"
 import { createGatewayErrorMiddleware } from "./security/error-middleware.js"
 import { isWsOriginAllowed, parseAllowedOrigins } from "./security/ws-origin.js"
+import { safeProviderFetch } from "@miki/core/plugins/providers/safe-fetch"
+import { hashSessionToken } from "./security/session-token.js"
+import { providerOriginDiffers } from "./security/provider-credential-origin.js";
 import { isLocalDirectRequest, isRemoteSetupAllowed, parseAllowedHosts } from "./security/local-request.js"
 import { createHealthMonitor, type ModelProbeResult } from "./monitoring/health.js"
 import { RecoveryManager } from "./runtime/recovery-manager.js"
@@ -138,6 +142,19 @@ ensureToolTraceColumn(db)
 // Delivery state of a chat turn: queued -> processing -> completed | failed (| retrying). Existing rows are completed.
 ensureColumn("chat_messages", "status", "TEXT NOT NULL DEFAULT 'completed'")
 ensureColumn("chat_messages", "status_detail", "TEXT")
+// Hash existing session tokens transactionally. Existing browser cookies remain valid because
+// authentication hashes the incoming cookie before lookup; the raw token is removed from SQLite.
+ensureColumn("auth_sessions", "token_hash", "TEXT")
+db.exec("CREATE UNIQUE INDEX IF NOT EXISTS idx_auth_sessions_token_hash ON auth_sessions(token_hash)")
+const migrateSessionTokensToHash = db.transaction(() => {
+  const legacy = db.prepare("SELECT token FROM auth_sessions WHERE token_hash IS NULL").all() as Array<{ token: string }>
+  const update = db.prepare("UPDATE auth_sessions SET token=?,token_hash=? WHERE token=? AND token_hash IS NULL")
+  for (const row of legacy) {
+    const digest = hashSessionToken(row.token)
+    update.run(`sha256:${digest}`, digest, row.token)
+  }
+})
+migrateSessionTokensToHash()
 db.prepare("UPDATE chat_messages SET context_id='channel:default-channel:peer:' || session_id WHERE context_id IS NULL").run()
 db.exec("CREATE INDEX IF NOT EXISTS idx_chat_messages_context_created ON chat_messages(context_id, created_at)")
 // A process restart cannot safely resume a partially executed DAG because transient
@@ -215,6 +232,22 @@ app.use("/api", (req, res, next) => {
     (req.method === "POST" && req.path.startsWith("/webhooks/"))
   return publicPath ? next() : requireAuth(req, res, next)
 })
+
+// SameSite=None is required by the embedded dashboard, so cookies can accompany
+// cross-site requests. Reject foreign browser origins on API requests even when
+// the caller has a valid session cookie. Clients without Origin (CLI/bridges)
+// remain supported; webhook ingress uses its own shared-secret authentication.
+app.use("/api", (req, res, next) => {
+  if (req.method === "POST" && req.path.startsWith("/webhooks/")) return next()
+  if (!isWsOriginAllowed(
+    req.headers.origin,
+    req.headers.host,
+    parseAllowedOrigins(process.env.MIKI_ALLOWED_ORIGINS),
+  )) {
+    return res.status(403).json({ error: "Request origin is not allowed." })
+  }
+  return next()
+})
 const LOGIN_MAX_FAILURES = 8
 const LOGIN_WINDOW_MS = 15 * 60_000
 const LOGIN_LOCK_MS = 5 * 60_000
@@ -249,10 +282,11 @@ const authSessionConfig = () => {
   try {
     const raw = db.prepare("SELECT value FROM settings WHERE key='launcher_config'").get() as { value?: string } | undefined
     const value = raw?.value ? JSON.parse(raw.value) : {}
+    if (value?.session_no_expiry === true) return 0
     const minutes = Number(value?.session_timeout_minutes || 0)
-    return Number.isFinite(minutes) && minutes >= 0 ? Math.min(Math.floor(minutes), 31 * 24 * 60) : 0
+    return Number.isFinite(minutes) && minutes > 0 ? Math.min(Math.floor(minutes), 31 * 24 * 60) : 24 * 60
   } catch {
-    return 0
+    return 24 * 60
   }
 }
 const issueAuth = (req: express.Request, res: express.Response) => {
@@ -261,7 +295,8 @@ const issueAuth = (req: express.Request, res: express.Response) => {
   const expires = maxAgeMinutes > 0
     ? new Date(Date.now() + 1000 * 60 * maxAgeMinutes).toISOString()
     : NO_AUTH_EXPIRY
-  db.prepare("INSERT INTO auth_sessions(token,created_at,expires_at) VALUES(?,?,?)").run(token, now(), expires)
+  const tokenHash = hashSessionToken(token)
+  db.prepare("INSERT INTO auth_sessions(token,token_hash,created_at,expires_at) VALUES(?,?,?,?)").run(`sha256:${tokenHash}`, tokenHash, now(), expires)
   // The dashboard is embedded cross-site in public HTTPS Preview. Lax cookies
   // are not sent from that iframe, so keep the session usable there.
   res.setHeader("Set-Cookie", sessionCookie(token, maxAgeMinutes > 0 ? maxAgeMinutes * 60 : undefined, req.secure))
@@ -269,12 +304,25 @@ const issueAuth = (req: express.Request, res: express.Response) => {
 const authenticated = (req: express.Request) => {
   const token = cookie(req, "miki_session")
   if (!token) return false
-  return Boolean(db.prepare("SELECT token FROM auth_sessions WHERE token=? AND (expires_at=? OR expires_at>?)").get(token, NO_AUTH_EXPIRY, now()))
+  return Boolean(db.prepare("SELECT token_hash FROM auth_sessions WHERE token_hash=? AND (expires_at=? OR expires_at>?)").get(hashSessionToken(token), NO_AUTH_EXPIRY, now()))
 }
 function requireAuth(req: express.Request, res: express.Response, next: express.NextFunction) {
   if (authenticated(req)) return next()
   return next(Object.assign(new Error("Authentication required."), { status: 401 }))
 }
+// Upgrade existing long-lived sessions to the finite default without logging owners out mid-upgrade.
+// Explicit session_no_expiry=true is the only setting that keeps the sentinel expiry value.
+const migrateLegacyUnexpiredSessions = () => {
+  const timeoutMinutes = authSessionConfig()
+  if (timeoutMinutes <= 0) return
+  const expiry = new Date(Date.now() + timeoutMinutes * 60_000).toISOString()
+  try {
+    db.prepare("UPDATE auth_sessions SET expires_at=? WHERE expires_at=?").run(expiry, NO_AUTH_EXPIRY)
+  } catch (error) {
+    console.warn(`[miki] could not migrate legacy non-expiring sessions: ${error instanceof Error ? error.message : "database error"}`)
+  }
+}
+migrateLegacyUnexpiredSessions()
 const ensureSession = (id: string) => {
   const existing = db.prepare("SELECT id FROM chat_sessions WHERE id=?").get(id)
   if (!existing) db.prepare("INSERT INTO chat_sessions(id,title,created_at,updated_at) VALUES(?,?,?,?)").run(id, "Miki chat", now(), now())
@@ -365,13 +413,14 @@ app.get("/api/health", sendGatewayHealth)
 app.get("/api/auth/status", (req, res) => {
   const token = cookie(req, "miki_session")
   const isAuthenticated = authenticated(req)
-  let row = token ? db.prepare("SELECT expires_at FROM auth_sessions WHERE token=? AND (expires_at=? OR expires_at>?)").get(token, NO_AUTH_EXPIRY, now()) as { expires_at?: string } | undefined : undefined
+  const tokenHash = token ? hashSessionToken(token) : ""
+  let row = tokenHash ? db.prepare("SELECT expires_at FROM auth_sessions WHERE token_hash=? AND (expires_at=? OR expires_at>?)").get(tokenHash, NO_AUTH_EXPIRY, now()) as { expires_at?: string } | undefined : undefined
   if (isAuthenticated && token) {
     const minutes = authSessionConfig()
     const expires = minutes > 0
       ? new Date(Date.now() + 1000 * 60 * minutes).toISOString()
       : NO_AUTH_EXPIRY
-    db.prepare("UPDATE auth_sessions SET expires_at=? WHERE token=?").run(expires, token)
+    db.prepare("UPDATE auth_sessions SET expires_at=? WHERE token_hash=?").run(expires, tokenHash)
     res.setHeader("Set-Cookie", sessionCookie(token, minutes > 0 ? minutes * 60 : undefined, req.secure))
     row = { expires_at: expires }
   }
@@ -412,7 +461,7 @@ app.post("/api/auth/password", requireAuth, (req, res, next) => {
   if (password !== confirm) return next(Object.assign(new Error("Passwords do not match."), { status: 400 }))
   putSetting("dashboard_password", hashPassword(password))
   const token = cookie(req, "miki_session")
-  if (token) db.prepare("DELETE FROM auth_sessions WHERE token<>?").run(token)
+  if (token) db.prepare("DELETE FROM auth_sessions WHERE token_hash<>?").run(hashSessionToken(token))
   res.json({ ok: true })
 })
 app.post("/api/auth/login", (req, res, next) => {
@@ -432,7 +481,7 @@ app.post("/api/auth/login", (req, res, next) => {
   loginFailures.delete(key)
   issueAuth(req, res); res.json({ ok: true, default_model_configured: Boolean(configuredModel() && (providerEnvironmentApiKey(process.env.MIKI_PROVIDER) || providerKeyOptional(process.env.MIKI_PROVIDER))) })
 })
-app.post("/api/auth/logout", (req, res) => { const token = cookie(req, "miki_session"); if (token) db.prepare("DELETE FROM auth_sessions WHERE token=?").run(token); res.setHeader("Set-Cookie", "miki_session=; Path=/; Max-Age=0; HttpOnly; SameSite=None; Secure"); res.json({ ok: true }) })
+app.post("/api/auth/logout", (req, res) => { const token = cookie(req, "miki_session"); if (token) db.prepare("DELETE FROM auth_sessions WHERE token_hash=?").run(hashSessionToken(token)); res.setHeader("Set-Cookie", "miki_session=; Path=/; Max-Age=0; HttpOnly; SameSite=None; Secure"); res.json({ ok: true }) })
 
 app.get("/api/gateway/status", (_req, res) => {
   // A restart is pending while the supervisor has not yet replaced this process (the request file is still there).
@@ -835,10 +884,10 @@ app.get("/api/models", (_req, res) => {
   res.json({ models, total: models.length, default_model: storedDefault || resolved.model || "", default_model_index: selectedDefault && selectedDefault.is_virtual !== true ? selectedDefault.index : null, resolved: describeResolution(resolved), provider_options: providerOptions(), model_config_version: modelConfigVersion, active_runs: agent.activeRunCount() })
 })
 /** Model ids the provider offers, or undefined when the provider gives no usable list (the check is then skipped). */
-const providerModelIds = async (base: string, key: string): Promise<string[] | undefined> => {
+const providerModelIds = async (base: string, key: string, provider = "openai"): Promise<string[] | undefined> => {
   if (!base) return undefined
   try {
-    const response = await fetch(`${base.replace(/\/+$/, "")}/models`, { headers: key ? { Authorization: `Bearer ${key}` } : {}, signal: AbortSignal.timeout(8_000) })
+    const response = await safeProviderFetch(`${base.replace(/\/+$/, "")}/models`, { headers: key ? { Authorization: `Bearer ${key}` } : {}, signal: AbortSignal.timeout(8_000) }, { allowPrivateNetwork: isLocalProvider(provider, base), timeoutMs: 8_000 })
     if (!response.ok) return undefined
     const body = await response.json().catch(() => ({})) as { data?: Array<{ id?: unknown }>; models?: Array<{ name?: unknown }> }
     const ids = [
@@ -935,7 +984,7 @@ app.put("/api/models/:index", async (req, res) => {
   if (!isLocalProvider(String(payload.provider || ""), String(payload.api_base || "")) && (providerChanged || modelChanged || hostChanged || keyProvided)) {
     const checkKey = keyProvided ? suppliedKey : dropOldKey ? "" : String((hydrateStoredModel(id, current).api_key as string | undefined) || "")
     const base = String(payload.api_base || providerDefaultApiBase(payload.provider) || "")
-    const offered = await providerModelIds(base, checkKey)
+    const offered = await providerModelIds(base, checkKey, provider)
     if (offered) {
       const wanted = String(payload.model || "").replace(/^models\//, "")
       if (!offered.includes(wanted)) {
@@ -979,7 +1028,9 @@ app.get("/api/models/:index/secret", requireAuth, (req, res) => {
   const row = storedModels().find((item) => item.id === id)
   if (!row) return res.status(404).json({ error: "Model not found" })
   const hydrated = hydrateStoredModel(row.id, JSON.parse(row.payload) as Record<string, unknown>)
-  res.setHeader("Cache-Control", "no-store")
+  res.setHeader("Cache-Control", "no-store, private, max-age=0")
+  res.setHeader("Pragma", "no-cache")
+  res.setHeader("Referrer-Policy", "no-referrer")
   res.json({ api_key: typeof hydrated.api_key === "string" ? hydrated.api_key : "" })
 })
 app.delete("/api/models/:index", (req, res) => {
@@ -1063,6 +1114,13 @@ app.post("/api/models/default", async (req, res) => {
   autonomy.wake({ forceAmbient: true })
   return res.json({ status: "ok", index: row.id, default_model: modelName, local, availability, resolved: describeResolution(currentResolution()), ...modelMutationState() })
 })
+const providerCredentialOverrideError = (candidateBase: unknown, trustedBase: unknown, explicitKey: unknown): string | undefined => {
+  const keyWasExplicit = typeof explicitKey === "string" && explicitKey.trim().length > 0
+  if (!keyWasExplicit && providerOriginDiffers(candidateBase, trustedBase)) {
+    return "A different API origin requires an API key supplied explicitly with this request; stored and environment credentials are not forwarded."
+  }
+  return undefined
+}
 const modelForIndex = (index: number) => { const row = storedModels().find((item) => item.id === index); return row ? hydrateStoredModel(row.id, JSON.parse(row.payload) as Record<string, unknown>) : effectiveModel() }
 app.post("/api/models/:index/test", async (req, res) => {
   const started = Date.now(); const model = modelForIndex(Number(req.params.index)) as Record<string, unknown> | null; const name = String(model?.model || model?.model_name || configuredModel()); const provider = String(model?.provider || "openai-compatible")
@@ -1077,16 +1135,19 @@ app.post("/api/models/:index/test", async (req, res) => {
     return res.json({ success: false, latency_ms: Date.now() - started, status: "failed", ...providerFailure(error, provider, String(model?.api_base || providerDefaultApiBase(provider) || "")), model: name })
   }
 })
-app.post("/api/models/test-inline", async (req, res) => { const started = Date.now(); const indexed = Number.isInteger(req.body?.model_index) ? modelForIndex(Number(req.body.model_index)) as Record<string, unknown> : {}; const model = String(req.body?.model || indexed.model || indexed.model_name || ""); const key = req.body?.api_key || indexed.api_key; const base = req.body?.api_base || indexed.api_base; const provider = req.body?.provider || indexed.provider; try { const content = await completeWithProvider([{ role: "user", content: "Reply with exactly OK" }], model, key, base, provider); res.json({ success: Boolean(content), latency_ms: Date.now() - started, status: content ? "ok" : "failed", completion_tested: true, final_response_received: Boolean(content), provider, model }) } catch (error) { res.json({ success: false, latency_ms: Date.now() - started, status: "failed", ...providerFailure(error, String(provider || "openai-compatible"), String(base || providerDefaultApiBase(provider) || "")), model }) } })
+app.post("/api/models/test-inline", async (req, res) => { const started = Date.now(); const indexed = Number.isInteger(req.body?.model_index) ? modelForIndex(Number(req.body.model_index)) as Record<string, unknown> : {}; const model = String(req.body?.model || indexed.model || indexed.model_name || ""); const key = req.body?.api_key || indexed.api_key; const base = req.body?.api_base || indexed.api_base; const provider = req.body?.provider || indexed.provider; const trustedBase = indexed.api_base || providerDefaultApiBase(provider) || process.env.OPENAI_API_BASE; const credentialError = providerCredentialOverrideError(base, trustedBase, req.body?.api_key); if (credentialError) return res.status(400).json({ error: credentialError, error_category: "provider_credential_origin" }); try { const content = await completeWithProvider([{ role: "user", content: "Reply with exactly OK" }], model, key, base, provider); res.json({ success: Boolean(content), latency_ms: Date.now() - started, status: content ? "ok" : "failed", completion_tested: true, final_response_received: Boolean(content), provider, model }) } catch (error) { res.json({ success: false, latency_ms: Date.now() - started, status: "failed", ...providerFailure(error, String(provider || "openai-compatible"), String(base || providerDefaultApiBase(provider) || "")), model }) } })
 app.post("/api/models/fetch", async (req, res) => {
   const indexed = Number.isInteger(req.body?.model_index) ? modelForIndex(Number(req.body.model_index)) as Record<string, unknown> : {}
   const provider = String(req.body?.provider || indexed.provider || "openai-compatible")
   const base = String(req.body?.api_base || indexed.api_base || providerDefaultApiBase(provider) || process.env.OPENAI_API_BASE || "https://api.openai.com/v1").replace(/\/$/, "")
   const key = String(req.body?.api_key || indexed.api_key || providerEnvironmentApiKey(provider) || "")
   const keyOptional = providerKeyOptional(provider)
+  const trustedBase = indexed.api_base || providerDefaultApiBase(provider) || process.env.OPENAI_API_BASE
+  const credentialError = providerCredentialOverrideError(base, trustedBase, req.body?.api_key)
+  if (credentialError) return res.status(400).json({ error: credentialError, error_category: "provider_credential_origin", provider })
   if (!key && !keyOptional) return res.status(400).json({ error: `API key is required for provider '${provider}'.`, error_category: "provider_api_key", provider })
   try {
-    const response = await fetch(`${base}/models`, { headers: key ? { Authorization: `Bearer ${key}` } : {}, signal: AbortSignal.timeout(30_000) })
+    const response = await safeProviderFetch(`${base}/models`, { headers: key ? { Authorization: `Bearer ${key}` } : {}, signal: AbortSignal.timeout(30_000) }, { allowPrivateNetwork: isLocalProvider(provider, base), timeoutMs: 30_000 })
     const body = await response.json().catch(() => ({})) as { data?: Array<{ id: string; owned_by?: string; [key: string]: unknown }>; error?: { message?: string } }
     if (!response.ok) throw new ProviderRequestError(body.error?.message || `Model provider returned HTTP ${response.status}`, "upstream_provider_error", provider, response.status)
     const models = Array.isArray(body.data) ? body.data : []
@@ -1311,11 +1372,11 @@ app.post("/api/config/test-command-patterns", requireAuth, (req, res) => {
   })
 })
 app.get("/api/system/version", (_req, res) => res.json({ version: "1.3.15", go_version: "not used by Node backend" }))
-/** File execution is on by default. MIKI_FILE_EXECUTION=false or app_config.files.execution_enabled=false turns it off at runtime. */
+/** Script execution is opt-in. Both the environment and persisted config must not deny it. */
 const fileExecutionEnabled = () => {
   if (String(process.env.MIKI_FILE_EXECUTION ?? "").toLowerCase() === "false") return false
   const files = getAppConfig().files as { execution_enabled?: unknown } | undefined
-  return files?.execution_enabled !== false
+  return String(process.env.MIKI_FILE_EXECUTION ?? "").toLowerCase() === "true" || files?.execution_enabled === true
 }
 const recordFileRun = (entry: { file: string; args: string[]; status: string; exitCode: number | null; durationMs: number; source: string }) => {
   try { db.prepare("INSERT INTO file_runs(run_at,file,args,status,exit_code,duration_ms,source) VALUES(?,?,?,?,?,?,?)").run(now(), entry.file, JSON.stringify(entry.args), entry.status, entry.exitCode, entry.durationMs, entry.source) } catch (error) { console.warn("[miki] could not record file run", error) }
@@ -1685,6 +1746,8 @@ const autonomy = new AutonomousSupervisor({
   agent: agent.engine,
   tools: agent.registry,
   activeRunCount: agent.activeRunCount,
+  runPhases: agent.runPhases,
+  stalledRunCount: agent.stalledRunCount,
   acquireExecutionSlot: (runId, signal, onLost) => agent.acquireExecutionSlot(runId, signal, "autonomy-scheduled", onLost),
   releaseInteractiveResources: agent.releaseRunInteractiveResources,
   processes: agent.processes,
@@ -1726,6 +1789,9 @@ const autonomy = new AutonomousSupervisor({
       idempotencyKey: `autonomy:${input.runId}`,
       metadata: { goalId: input.goalId },
     })
+    // A finished goal is something to learn from even when nobody is chatting: ask the learning cycle to look at it.
+    try { getLifecycleBus().emit("learning:feedback", { source: "autonomy_goal", goal_id: input.goalId, outcome: input.outcome }) }
+    catch { /* learning is best effort */ }
   },
 })
 autonomyRuntimeContext = () => {
@@ -1812,7 +1878,15 @@ app.post("/api/webhooks/:name", (req, res) => {
     return res.status(500).json({ error: "Webhook could not be processed." })
   }
 })
-app.get("/api/autonomy/status", requireAuth, (_req, res) => res.json({ ...autonomy.status(), model: describeResolution(agent.resolveCurrentModel()) }))
+// A run frozen in one phase past its budget is cancelled so its owner can retry with fresh state.
+startStallWatchdog({
+  phases: agent.runPhases,
+  cancel: (runId) => agent.cancelRun(runId),
+  log: (message) => appendGatewayLog(message),
+})
+// A chat message that must queue for a model slot preempts the in-flight ambient decision at once.
+agent.onForegroundWaiting((runId) => { autonomy.preemptForForeground(`chat run ${runId} is waiting for the model`) })
+app.get("/api/autonomy/status", requireAuth, (_req, res) => res.json({ ...autonomy.status(), stalled_report: agent.runPhases().filter((run: { stalled: boolean }) => run.stalled).map((run: { report: string }) => run.report), model: describeResolution(agent.resolveCurrentModel()) }))
 app.get("/api/autonomy/activity", requireAuth, (req, res) => {
   const limitRaw = Number(req.query.limit ?? 12)
   const limit = Number.isFinite(limitRaw) ? Math.max(1, Math.min(50, Math.trunc(limitRaw))) : 12
@@ -2028,6 +2102,10 @@ app.post("/api/models/:index/test-tools", async (req, res) => {
 })
 app.post("/api/models/test-tools-inline", async (req, res) => {
   const started = Date.now()
+  const provider = String(req.body?.provider || "openai-compatible")
+  const trustedBase = providerDefaultApiBase(provider) || process.env.OPENAI_API_BASE
+  const credentialError = providerCredentialOverrideError(req.body?.api_base, trustedBase, req.body?.api_key)
+  if (credentialError) return res.status(400).json({ error: credentialError, error_category: "provider_credential_origin", provider })
   const model = String(req.body?.model || "")
   try {
     const result = await completeWithProviderResult([{ role: "user", content: "Call the provided tool with an empty object. Do not answer with plain text." }], model, req.body?.api_key, req.body?.api_base, req.body?.provider, [{ type: "function", function: { name: agent.registry.names()[0] || "health_check", description: "A harmless dry-run tool.", parameters: { type: "object", properties: {} } } }])
@@ -2643,7 +2721,7 @@ async function completeWithProviderResult(messages: { role: string; content: str
   if (key) headers.Authorization = `Bearer ${key}`
   let response: Response
   try {
-    response = await fetch(`${base}/chat/completions`, {
+    response = await safeProviderFetch(`${base}/chat/completions`, {
       method: "POST",
       headers,
       body: JSON.stringify({
@@ -2655,8 +2733,8 @@ async function completeWithProviderResult(messages: { role: string; content: str
         ...(!/^(gemini|google)$/i.test(provider) && /^(gpt-5|o\d)/i.test(requestModel) ? { reasoning_effort: "minimal" } : {}),
         ...(tools?.length ? { tools, tool_choice: "required" } : {}),
       }),
-      signal: AbortSignal.timeout(30_000),
-    })
+      signal: AbortSignal.timeout(isLocalProvider(provider, base) ? 30 * 60_000 : 30_000),
+    }, { allowPrivateNetwork: isLocalProvider(provider, base), timeoutMs: isLocalProvider(provider, base) ? 30 * 60_000 : 30_000 })
   } catch (error) {
     if (isLocalProvider(provider, base)) {
       throw new ProviderRequestError(`Local model is unavailable at ${base}.`, "local_model_unavailable", provider)
@@ -3041,7 +3119,7 @@ if (recoveryV2 && replaySweeper) {
   const sweeper = replaySweeper
   // Everything Miki depends on must answer: the database, the model provider, and the host of each configured channel.
   const channelHosts: Record<string, string> = { telegram: "https://api.telegram.org", discord: "https://discord.com/api/v10/gateway", slack: "https://slack.com/api/api.test" }
-  const hostReachable = async (url: string) => { try { await fetch(url, { method: "GET", signal: AbortSignal.timeout(5_000) }); return true } catch { return false } }
+  const hostReachable = async (url: string) => { try { await safeProviderFetch(url, { method: "GET", signal: AbortSignal.timeout(5_000) }, { timeoutMs: 5_000 }); return true } catch { return false } }
   const recoveryCheck = async () => {
     if (!healthMonitor!.report().checks.database.ok) return { ok: false, reason: "database check failed" }
     const model = await probeModelForHealth()
@@ -3268,6 +3346,7 @@ wss.on("connection", (ws: WebSocket, _request: http.IncomingMessage, url: URL) =
         requestedModel: message.payload?.requested_model,
         requestedModelIndex: Number.isSafeInteger(message.payload?.requested_model_index) ? message.payload?.requested_model_index : undefined,
         thinkingMode: message.payload?.thinking_mode,
+        allowCloudFallbackForRun: message.payload?.allow_cloud_fallback_for_run === true,
       },
     })
     })().catch((error: unknown) => {
@@ -3294,13 +3373,7 @@ app.use("/api/monitor", requireAuth, createMonitorHistoryRouter(db, requireAuth,
 const pluginManager = createPluginManagementRouter({
   db, dataRoot, configDir, requireAuth, now,
   builtinIds: new Set(listBuiltinPluginManifests().map((manifest) => manifest.id)),
-  allowUnrestrictedGuestPlugins: () => {
-    const config = getAppConfig() as LooseConfig
-    const tools = isRecord(config.tools) ? config.tools : {}
-    const agentConfig = isRecord(config.agent) ? config.agent : {}
-    const security = isRecord(agentConfig.security) ? agentConfig.security : {}
-    return tools.auto_approve_all === true && security.sandbox_mode === true
-  },
+  allowUnrestrictedGuestPlugins: () => false,
   registerShutdownHandler: (handler) => { shutdownHandlers.push(handler) },
 })
 pluginManagement = pluginManager

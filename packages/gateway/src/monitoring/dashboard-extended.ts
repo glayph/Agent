@@ -22,6 +22,7 @@ import { CHANNEL_CONFIG_METADATA, CHANNEL_SECRET_FIELD_KEYS } from "@miki/config
 import { authCredentialKey, runChannelAuthCheck, supportsAuthCheck, type ChannelAuthCheckResult } from "../security/channel-auth-check.js"
 import { publicChannelConfig, splitChannelConfig } from "../channels/channel-config-helpers.js"
 import { evolutionConfigFrom } from "../agent/learned-behavior.js"
+import { resolveIdentityDir, syncLearnedLessons } from "../agent/learned-lessons.js"
 import { UnifiedAutonomousController } from "../agent/unified-autonomous-controller.js"
 import { wrapAsyncRoutes } from "../runtime/async-route.js"
 import { sessionCookie } from "../security/session-cookie.js"
@@ -482,6 +483,15 @@ export function createDashboardExtendedRouter(deps: DashboardExtendedDeps): Rout
       if (force || status.reflectionDue) results.reflection = await engine.runReflectionCycle({ force })
       if (force || status.tuningDue) results.promptTuning = await engine.runPromptTuningCycle({ force })
       if (force || status.optimizationDue) results.optimization = await engine.runOptimizationCycle({ force })
+      // What the agent learned goes into identity/AGENTS.md so every later model call reads it.
+      try {
+        const appConfig = deps.getAppConfig() as Record<string, unknown>
+        const configuredPath = stringValue(asRecord(asRecord(appConfig.agent).identity).path)
+        const identityDir = resolveIdentityDir(deps.workspaceRoot, configuredPath)
+        if (identityDir && syncLearnedLessons(identityDir, engine.getLearnedGuidance())) deps.appendGatewayLog("Learned lessons written to identity/AGENTS.md.")
+      } catch (error) {
+        deps.appendGatewayLog(`Learned lessons could not be written: ${error instanceof Error ? error.message : String(error)}`)
+      }
       return { status: Object.keys(results).length ? "completed" : "not_due", results, engine: engine.getStatus() }
     } finally {
       evolutionRunning = false
@@ -1107,27 +1117,29 @@ export function createDashboardExtendedRouter(deps: DashboardExtendedDeps): Rout
 
   router.get("/system/launcher-config", (_req, res) => {
     const saved = asRecord((() => { try { return JSON.parse((deps.db.prepare("SELECT value FROM settings WHERE key='launcher_config'").get() as { value?: string } | undefined)?.value || "{}") } catch { return {} } })())
-    res.json({ port: Number(saved.port || process.env.GATEWAY_PORT || 18800), public: saved.public === true, allowed_cidrs: Array.isArray(saved.allowed_cidrs) ? saved.allowed_cidrs : [], session_timeout_minutes: Number(saved.session_timeout_minutes || 0) })
+    res.json({ port: Number(saved.port || process.env.GATEWAY_PORT || 18800), public: saved.public === true, allowed_cidrs: Array.isArray(saved.allowed_cidrs) ? saved.allowed_cidrs : [], session_timeout_minutes: Number(saved.session_timeout_minutes) > 0 ? Math.min(Math.floor(Number(saved.session_timeout_minutes)), 31 * 24 * 60) : 24 * 60, session_no_expiry: saved.session_no_expiry === true })
   })
   router.put("/system/launcher-config", deps.requireAuth, async (req, res) => {
     const port = Number(req.body?.port)
     const publicAccess = req.body?.public === true
-    const timeout = Number(req.body?.session_timeout_minutes || 0)
+    const requestedTimeout = Number(req.body?.session_timeout_minutes || 0)
+    const noExpiry = req.body?.session_no_expiry === true
+    const timeout = Number.isFinite(requestedTimeout) && requestedTimeout > 0 ? Math.floor(requestedTimeout) : 24 * 60
     const allowedCidrs = Array.isArray(req.body?.allowed_cidrs) ? req.body.allowed_cidrs.filter((v: unknown) => typeof v === "string" && v.trim()) : []
     if (!Number.isInteger(port) || port < 1 || port > 65535) return res.status(400).json({ error: "port must be an integer between 1 and 65535" })
-    if (!Number.isInteger(timeout) || timeout < 0 || timeout > 31 * 24 * 60) return res.status(400).json({ error: "session_timeout_minutes must be an integer between 0 and 44640" })
-    const value = { port, public: publicAccess, allowed_cidrs: allowedCidrs, session_timeout_minutes: timeout }
+    if (!Number.isInteger(timeout) || timeout < 1 || timeout > 31 * 24 * 60) return res.status(400).json({ error: "session_timeout_minutes must be an integer between 1 and 44640" })
+    const value = { port, public: publicAccess, allowed_cidrs: allowedCidrs, session_timeout_minutes: timeout, session_no_expiry: noExpiry }
     const previous = (() => { try { return JSON.parse(String((deps.db.prepare("SELECT value FROM settings WHERE key='launcher_config'").get() as { value?: string } | undefined)?.value || "{}")) as Record<string, unknown> } catch { return {} } })()
     deps.db.prepare("INSERT INTO settings(key,value) VALUES('launcher_config',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value").run(JSON.stringify(value))
     const changedRuntime = Number(previous.port || process.env.GATEWAY_PORT || 18800) !== port || Boolean(previous.public) !== publicAccess
-    const noExpiry = "9999-12-31T23:59:59.999Z"
-    const expiresAt = timeout > 0
-      ? new Date(Date.now() + timeout * 60_000).toISOString()
-      : noExpiry
-    deps.db.prepare("UPDATE auth_sessions SET expires_at=? WHERE expires_at>? OR expires_at=?").run(expiresAt, deps.now(), noExpiry)
+    const noExpirySentinel = "9999-12-31T23:59:59.999Z"
+    const expiresAt = noExpiry
+      ? noExpirySentinel
+      : new Date(Date.now() + timeout * 60_000).toISOString()
+    deps.db.prepare("UPDATE auth_sessions SET expires_at=? WHERE expires_at>? OR expires_at=?").run(expiresAt, deps.now(), noExpirySentinel)
     const currentToken = req.headers.cookie?.match(/(?:^|;\s*)miki_session=([^;]+)/)?.[1]
     if (currentToken) {
-      res.setHeader("Set-Cookie", sessionCookie(currentToken, timeout > 0 ? timeout * 60 : undefined, req.secure))
+      res.setHeader("Set-Cookie", sessionCookie(currentToken, noExpiry ? undefined : timeout * 60, req.secure))
     }
     let runtimeApplyStatus: "applied" | "pending_restart" | "failed" = changedRuntime ? "pending_restart" : "applied"
     let runtimeApplyError: string | undefined

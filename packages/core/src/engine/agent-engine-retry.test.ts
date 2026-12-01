@@ -151,8 +151,8 @@ describe("in-place retry of transient model failures", () => {
     expect(events.filter((event) => event.type === "model.resumed")).toEqual([expect.objectContaining({ retries: 3 })]);
   });
 
-  it("does not impose a small default retry ceiling when a caller requests transient retries", async () => {
-    const failures = Array.from({ length: 25 }, (_, index) => index + 1);
+  it("recovers from an outage that fits inside the default per-turn retry ceiling", async () => {
+    const failures = Array.from({ length: 3 }, (_, index) => index + 1);
     const llm = flaky(failures, [reply("recovered after a prolonged outage")]);
     const engine = new AgentEngine({ llm: llm.client, tools: new ToolRegistry() });
     const events: EngineEvent[] = [];
@@ -161,10 +161,99 @@ describe("in-place retry of transient model failures", () => {
 
     expect(result.status).toBe("completed");
     expect(result.finalText).toBe("recovered after a prolonged outage");
-    expect(llm.calls()).toBe(26);
-    expect(events.filter((event) => event.type === "model.retrying")).toHaveLength(25);
+    expect(llm.calls()).toBe(4);
+    expect(events.filter((event) => event.type === "model.retrying")).toHaveLength(3);
   });
 
+  it("fails with model.retry_exhausted once the default ceiling is spent instead of retrying forever", async () => {
+    let calls = 0;
+    const client: EngineLLMClient = { model: "always-down", async complete() { calls += 1; throw unavailable(); } };
+    const engine = new AgentEngine({ llm: client, tools: new ToolRegistry() });
+    const events: EngineEvent[] = [];
+
+    const result = await engine.run({ history: user("hi"), retryTransient: { baseDelayMs: 1, maxDelayMs: 1 }, onEvent: (event) => events.push(event) });
+
+    expect(result.status).toBe("failed");
+    expect(result.error).toMatch(/retry budget exhausted/i);
+    expect(calls).toBe(4);
+    expect(events.filter((event) => event.type === "model.retrying")).toHaveLength(3);
+    expect(events).toContainEqual(expect.objectContaining({ type: "model.retry_exhausted" }));
+  });
+
+  it("treats the legacy maxRetries 0 + continueRetryingEveryMs encoding as the default ceiling, not unbounded", async () => {
+    let calls = 0;
+    const client: EngineLLMClient = { model: "always-down", async complete() { calls += 1; throw unavailable(); } };
+    const engine = new AgentEngine({ llm: client, tools: new ToolRegistry() });
+
+    const result = await engine.run({ history: user("hi"), retryTransient: { baseDelayMs: 1, maxDelayMs: 1, maxRetries: 0, continueRetryingEveryMs: 1 } });
+
+    expect(result.status).toBe("failed");
+    expect(calls).toBe(4);
+  });
+
+  it("stops at the run-wide ceiling even when each turn stays under its own ceiling", async () => {
+    const registry = new ToolRegistry();
+    registry.register({
+      name: "probe", description: "probe", risk: "read",
+      parameters: { type: "object", properties: {}, additionalProperties: true },
+      execute: () => ({ ok: true }),
+    } as EngineTool);
+    // Every turn: one failure, then a tool call, so the per-turn count never exceeds 1.
+    let call = 0;
+    const client: EngineLLMClient = {
+      model: "flappy",
+      async complete() {
+        call += 1;
+        if (call % 2 === 1) throw unavailable();
+        return reply(null, [{ name: "probe", id: `c${call}` }]) as never;
+      },
+    };
+    const engine = new AgentEngine({ llm: client, tools: registry });
+    const result = await engine.run({ history: user("loop"), retryTransient: { baseDelayMs: 1, maxDelayMs: 1, maxRetries: 3, maxRetriesPerRun: 2 } });
+    expect(result.status).toBe("failed");
+    expect(result.error).toMatch(/run ceiling of 2/);
+  });
+
+  it("changes strategy after a repeated timeout and gives up as model_unavailable on the third", async () => {
+    const timeouts: Array<number | undefined> = [];
+    let calls = 0;
+    const client: EngineLLMClient = {
+      model: "slow-local",
+      async complete(_messages, options) {
+        calls += 1;
+        timeouts.push(options?.timeoutScale);
+        throw Object.assign(new Error("Model stream idle timeout after 90000 ms"), { name: "LLMTimeoutError", status: 408 });
+      },
+    };
+    const engine = new AgentEngine({ llm: client, tools: new ToolRegistry() });
+    const events: EngineEvent[] = [];
+
+    const result = await engine.run({ history: user("big prompt"), retryTransient: { baseDelayMs: 1, maxDelayMs: 1 }, onEvent: (event) => events.push(event) });
+
+    expect(result.status).toBe("failed");
+    expect(result.failureKind).toBe("model_unavailable");
+    expect(calls).toBe(3);
+    // First attempt and first retry use the normal timeout; the retry after the strategy change is widened.
+    expect(timeouts).toEqual([undefined, undefined, 2]);
+    expect(events).toContainEqual(expect.objectContaining({ type: "model.retry_exhausted" }));
+  });
+
+  it("recovers when the widened timeout lets a slow model answer", async () => {
+    let calls = 0;
+    const client: EngineLLMClient = {
+      model: "slow-local",
+      async complete(_messages, options) {
+        calls += 1;
+        if ((options?.timeoutScale ?? 1) < 2) throw Object.assign(new Error("Provider request timed out after 90000 ms"), { name: "LLMTimeoutError", status: 408 });
+        return reply("answered slowly") as never;
+      },
+    };
+    const engine = new AgentEngine({ llm: client, tools: new ToolRegistry() });
+    const result = await engine.run({ history: user("big prompt"), retryTransient: { baseDelayMs: 1, maxDelayMs: 1 } });
+    expect(result.status).toBe("completed");
+    expect(result.finalText).toBe("answered slowly");
+    expect(calls).toBe(3);
+  });
 
   it("waits at least as long as a provider Retry-After hint", async () => {
     let calls = 0
@@ -207,29 +296,29 @@ describe("in-place retry of transient model failures", () => {
     expect(executed).toBe(1);
   });
 
-  it("uses three fixed initial retries, then continues at the configured interval until recovery", async () => {
+  it("uses the configured number of retries, then fails with model.retry_exhausted", async () => {
     const llm = flaky([1, 2, 3, 4], [reply("back online")]);
     const engine = new AgentEngine({ llm: llm.client, tools: new ToolRegistry() });
     const events: EngineEvent[] = [];
     const result = await engine.run({
       history: user("hi"),
-      retryTransient: { baseDelayMs: 5, maxDelayMs: 5, maxRetries: 3, continueRetryingEveryMs: 15 },
+      retryTransient: { baseDelayMs: 5, maxDelayMs: 5, maxRetries: 3, jitter: false },
       onEvent: (event) => events.push(event),
     });
-    expect(result.status).toBe("completed");
-    expect(llm.calls()).toBe(5);
-    expect(events.filter((event) => event.type === "model.retrying").map((event) => (event as { delayMs: number }).delayMs)).toEqual([5, 5, 5, 15]);
-    expect(events.some((event) => event.type === "model.retry_exhausted")).toBe(false);
+    expect(result.status).toBe("failed");
+    expect(llm.calls()).toBe(4);
+    expect(events.filter((event) => event.type === "model.retrying").map((event) => (event as { delayMs: number }).delayMs)).toEqual([5, 5, 5]);
+    expect(events.some((event) => event.type === "model.retry_exhausted")).toBe(true);
   });
 
-  it("can still be cancelled after entering the continuing retry phase", async () => {
+  it("can still be cancelled while waiting inside the bounded retry window", async () => {
     const controller = new AbortController();
     let calls = 0;
     const client: EngineLLMClient = { model: "always-down", async complete() { calls += 1; throw unavailable(); } };
     const engine = new AgentEngine({ llm: client, tools: new ToolRegistry() });
     const result = await engine.run({
       history: user("hi"),
-      retryTransient: { baseDelayMs: 1, maxDelayMs: 1, maxRetries: 1, continueRetryingEveryMs: 15 },
+      retryTransient: { baseDelayMs: 1, maxDelayMs: 1, maxRetries: 5 },
       signal: controller.signal,
       onEvent: (event) => { if (event.type === "model.retrying" && event.retry === 2) controller.abort(); },
     });
@@ -237,7 +326,7 @@ describe("in-place retry of transient model failures", () => {
     expect(calls).toBe(2);
   });
 
-  it("continues retrying beyond the historical default ceiling until the owner cancels", async () => {
+  it("keeps retrying up to the default ceiling and still honours owner cancellation", async () => {
     let calls = 0
     const controller = new AbortController()
     const failing: EngineLLMClient = {
@@ -252,11 +341,11 @@ describe("in-place retry of transient model failures", () => {
       signal: controller.signal,
       onEvent: (event) => {
         events.push(event)
-        if (event.type === "model.retrying" && event.retry === 8) controller.abort()
+        if (event.type === "model.retrying" && event.retry === 2) controller.abort()
       },
     })
     expect(result.status).toBe("cancelled")
-    expect(calls).toBe(8)
+    expect(calls).toBe(2)
     expect(events).not.toContainEqual(expect.objectContaining({ type: "model.retry_exhausted" }))
   })
 
@@ -637,6 +726,68 @@ describe("model failover versus waiting for the primary model", () => {
   });
 });
 
+describe("per-run cloud fallback consent", () => {
+  it("does not resolve a remote fallback unless the current run explicitly allows it", async () => {
+    let cloudCalls = 0;
+    const local: EngineLLMClient = {
+      model: "llama.cpp/local-model",
+      providerId: "llama.cpp",
+      async complete() { throw unavailable(); },
+    };
+    const cloud: EngineLLMClient = {
+      model: "cloud-model",
+      providerId: "openai-compatible",
+      async complete() { cloudCalls += 1; return reply("used the explicitly permitted cloud fallback"); },
+    };
+    const engine = new AgentEngine({
+      llm: (model) => model === "cloud-model" ? cloud : local,
+      fallbackRoutes: (_primary, run) => run?.allowCloudFallbackForRun === true
+        ? [{ model: "cloud-model" }]
+        : [],
+      tools: new ToolRegistry(),
+    });
+    const denied = await engine.run({ history: user("keep this local"), retryTransient: false });
+    expect(denied.status).toBe("failed");
+    expect(cloudCalls).toBe(0);
+    const allowed = await engine.run({ history: user("cloud fallback consented"), retryTransient: false, allowCloudFallbackForRun: true });
+    expect(allowed.status).toBe("completed");
+    expect(cloudCalls).toBe(1);
+  });
+});
+
+describe("unified per-run recovery budget", () => {
+  it("counts provider/model fallbacks and same-model retries against the same run ceiling", async () => {
+    const calls = { primary: 0, firstFallback: 0, secondFallback: 0 };
+    const primary: EngineLLMClient = {
+      model: "primary-model",
+      async complete() { calls.primary += 1; throw unavailable(); },
+    };
+    const firstFallback: EngineLLMClient = {
+      model: "backup-one",
+      async complete() { calls.firstFallback += 1; throw unavailable(); },
+    };
+    const secondFallback: EngineLLMClient = {
+      model: "backup-two",
+      async complete() { calls.secondFallback += 1; return reply("should not be reached"); },
+    };
+    const events: EngineEvent[] = [];
+    const engine = new AgentEngine({
+      llm: (model) => model === "backup-one" ? firstFallback : model === "backup-two" ? secondFallback : primary,
+      fallbackModels: ["backup-one", "backup-two"],
+      tools: new ToolRegistry(),
+    });
+    const result = await engine.run({
+      history: user("use the shared recovery budget"),
+      retryTransient: { baseDelayMs: 1, maxDelayMs: 1, maxRetries: 2, maxRetriesPerRun: 1, jitter: false },
+      onEvent: (event) => events.push(event),
+    });
+    expect(result.status).toBe("failed");
+    expect(calls).toEqual({ primary: 1, firstFallback: 1, secondFallback: 0 });
+    expect(events.some((event) => event.type === "model.retry_exhausted")).toBe(true);
+    expect(result.error).toContain("Unified model recovery budget exhausted");
+  });
+});
+
 describe("retryPermanentFailures (always-on callers wait out key/quota blocks)", () => {
   const neverStop = { baseDelayMs: 5, maxDelayMs: 5, maxRetries: 0, continueRetryingEveryMs: 5, jitter: false, retryPermanentFailures: true };
   const quotaBlock = () => Object.assign(new Error("Provider requires credits before completion."), { name: "LLMEntitlementError", retryable: false, status: 402 });
@@ -657,15 +808,15 @@ describe("retryPermanentFailures (always-on callers wait out key/quota blocks)",
   }
 
   it("keeps retrying an exhausted quota / billing block at the fixed delay and resumes when it clears", async () => {
-    const llm = blockedThenOk(quotaBlock, 6);
+    const llm = blockedThenOk(quotaBlock, 3);
     const engine = new AgentEngine({ llm: llm.client, tools: new ToolRegistry() });
     const events: EngineEvent[] = [];
     const result = await engine.run({ history: user("hi"), retryTransient: neverStop, onEvent: (event) => events.push(event) });
     expect(result.status).toBe("completed");
     expect(result.finalText).toBe("back after the block");
-    expect(llm.calls()).toBe(7);
+    expect(llm.calls()).toBe(4);
     const retries = events.filter((event) => event.type === "model.retrying") as Array<{ delayMs: number; failureKind?: string }>;
-    expect(retries).toHaveLength(6);
+    expect(retries).toHaveLength(3);
     expect(new Set(retries.map((event) => event.delayMs))).toEqual(new Set([5]));
     expect(retries.every((event) => event.failureKind === "entitlement")).toBe(true);
   });

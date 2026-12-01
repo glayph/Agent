@@ -1,6 +1,16 @@
 import { randomUUID } from "node:crypto";
 import type { LLMResponse } from "@miki/config";
 import type { ProviderTransportConfig } from "./transport.js";
+import { safeProviderFetch } from "./safe-fetch.js";
+import {
+  estimateTokensFromBytes,
+  isLocalProvider,
+  probeConnect,
+  readChunkWithTimeout,
+  recordPrefillSample,
+  resolveProviderTimeouts,
+  type ProviderTimeoutProfile,
+} from "./provider-timeouts.js";
 import {
   LLMAPIError,
   LLMRateLimitError,
@@ -15,17 +25,13 @@ import type {
   ProviderCompletionRequest,
 } from "./contracts.js";
 
+/**
+ * Default inactivity timeout for a provider (the idle window between streamed chunks; also the whole-request
+ * limit for remote non-stream calls). Local providers use the idle timeout from `provider-timeouts.ts`;
+ * the first-token (prefill) window is separate and much longer.
+ */
 export function defaultTimeoutMs(provider: ProviderTransportConfig): number {
-  if (provider.local) {
-    const configured = Number.parseInt(
-      process.env.MIKI_LOCAL_LLM_TIMEOUT_MS || "90000",
-      10,
-    );
-    return Number.isFinite(configured) && configured >= 60_000
-      ? configured
-      : 90_000;
-  }
-  return 120_000;
+  return resolveProviderTimeouts({ local: isLocalProvider(provider) }).idleMs;
 }
 
 const NETWORK_ERROR_CODES = new Set([
@@ -201,6 +207,21 @@ function sanitizeDetail(message: string, knownSecrets: readonly string[] = []): 
   return safe.slice(0, 240);
 }
 
+/** The timeout phase message (first-token / idle / total / connect) carried by the original error, if any. */
+function timeoutPhaseDetail(error: unknown): string {
+  const pending: unknown[] = [error];
+  const seen = new Set<unknown>();
+  while (pending.length && seen.size < 8) {
+    const current = pending.shift();
+    if (!current || typeof current !== "object" || seen.has(current)) continue;
+    seen.add(current);
+    const value = current as { message?: unknown; cause?: unknown };
+    if (typeof value.message === "string" && /timeout after|timed out after/i.test(value.message)) return value.message.slice(0, 200);
+    if (value.cause) pending.push(value.cause);
+  }
+  return "";
+}
+
 export function classifyError(
   error: unknown,
   providerId: string,
@@ -268,7 +289,8 @@ export function classifyError(
   }
 
   if (status === 408 || errorCodes.some((code) => TIMEOUT_ERROR_CODES.has(code)) || errorCodes.includes("TIMEOUTERROR")) {
-    throw new LLMTimeoutError(`Provider ${providerId} request timed out.`, {
+    const phaseDetail = timeoutPhaseDetail(error);
+    throw new LLMTimeoutError(`Provider ${providerId} request timed out.${phaseDetail ? ` ${phaseDetail}` : ""}`, {
       providerId,
       status,
       cause: error,
@@ -363,15 +385,22 @@ async function requestNonStreamingCompletion(
   request: ProviderCompletionRequest,
 ): Promise<LLMResponse> {
   const effectiveKey = apiKey || (provider.emptyApiKeyAllowed ? "local-no-auth-required" : apiKey);
-  const timeout = AbortSignal.timeout(request.timeoutMs ?? defaultTimeoutMs(provider));
+  const body = JSON.stringify(requestBody);
+  const profile = resolveProviderTimeouts({
+    local: isLocalProvider(provider),
+    timeoutMs: request.timeoutMs,
+    timeoutScale: request.timeoutScale,
+  });
+  if (isLocalProvider(provider)) await probeConnect(provider.baseUrl, profile.connectMs, request.signal);
+  const timeout = AbortSignal.timeout(profile.totalMs);
   const signal = request.signal ? AbortSignal.any([request.signal, timeout]) : timeout;
   const endpoint = `${provider.baseUrl.replace(/\/+$/, "")}/chat/completions`;
-  const response = await fetch(endpoint, {
+  const response = await safeProviderFetch(endpoint, {
     method: "POST",
     headers: { authorization: `Bearer ${effectiveKey}`, "content-type": "application/json", accept: "application/json" },
-    body: JSON.stringify(requestBody),
+    body,
     signal,
-  });
+  }, { allowPrivateNetwork: isLocalProvider(provider), timeoutMs: profile.totalMs });
   if (!response.ok) {
     const raw = await response.text().catch(() => "");
     const parsed = providerResponseMessage(raw, response.status);
@@ -382,26 +411,26 @@ async function requestNonStreamingCompletion(
 
 async function* parseSseStream(
   body: ReadableStream<Uint8Array>,
-  idleTimeoutMs: number,
+  profile: ProviderTimeoutProfile,
   requestController: AbortController,
+  onFirstChunk?: () => void,
 ): AsyncGenerator<StreamChunk> {
   const reader = body.getReader();
   const decoder = new TextDecoder();
   let pending = "";
+  let sawFirstDataEvent = false;
+  const firstTokenDeadline = profile.firstTokenMs > 0 ? Date.now() + profile.firstTokenMs : 0;
   try {
     while (true) {
-      let idleTimer: ReturnType<typeof setTimeout> | undefined;
-      const idleRead = reader.read();
-      const timedRead = new Promise<Awaited<ReturnType<typeof reader.read>>>((_resolve, reject) => {
-        idleTimer = setTimeout(() => {
-          const timeoutError = new DOMException(`Model stream idle timeout after ${idleTimeoutMs} ms.`, "TimeoutError");
-          requestController.abort(timeoutError);
-          reject(timeoutError);
-        }, idleTimeoutMs);
-      });
-      let chunk: Awaited<ReturnType<typeof reader.read>>;
-      try { chunk = await Promise.race([idleRead, timedRead]); }
-      finally { if (idleTimer) clearTimeout(idleTimer); }
+      // SSE comments/heartbeats are transport liveness, not model output. Keep one absolute
+      // first-token deadline until a real data event arrives; heartbeats never extend the cap.
+      const firstTokenRemaining = firstTokenDeadline > 0 ? Math.max(1, firstTokenDeadline - Date.now()) : 0;
+      const chunk = await readChunkWithTimeout(
+        reader,
+        sawFirstDataEvent ? "idle" : "first-token",
+        sawFirstDataEvent ? profile.idleMs : firstTokenRemaining,
+        requestController,
+      );
       const { done, value } = chunk;
       pending += decoder.decode(value, { stream: !done });
       let boundary = pending.search(/\r?\n\r?\n/);
@@ -411,6 +440,7 @@ async function* parseSseStream(
         pending = pending.slice(boundary + separator.length);
         const data = block.split(/\r?\n/).filter((line) => line.startsWith("data:")).map((line) => line.slice(5).trimStart()).join("\n");
         if (data && data !== "[DONE]") {
+          if (!sawFirstDataEvent) { sawFirstDataEvent = true; onFirstChunk?.(); }
           try { yield JSON.parse(data) as StreamChunk; }
           catch { throw new Error("Provider returned malformed server-sent event data."); }
         }
@@ -420,6 +450,7 @@ async function* parseSseStream(
     }
     const tail = pending.trim();
     if (tail.startsWith("data:") && tail.slice(5).trim() !== "[DONE]") {
+      if (!sawFirstDataEvent) { sawFirstDataEvent = true; onFirstChunk?.(); }
       try { yield JSON.parse(tail.slice(5).trim()) as StreamChunk; }
       catch { throw new Error("Provider returned malformed server-sent event data."); }
     }
@@ -436,28 +467,42 @@ async function requestStreamingCompletion(
   model: string,
 ): Promise<LLMResponse> {
   const effectiveKey = apiKey || (provider.emptyApiKeyAllowed ? "local-no-auth-required" : apiKey);
-  const timeoutMs = request.timeoutMs ?? defaultTimeoutMs(provider);
+  const local = isLocalProvider(provider);
+  const bodyText = JSON.stringify(requestBody);
+  const estimatedPromptTokens = estimateTokensFromBytes(Buffer.byteLength(bodyText));
+  const prefillKey = `${provider.id}|${model}`;
+  const profile = resolveProviderTimeouts({
+    local,
+    timeoutMs: request.timeoutMs,
+    timeoutScale: request.timeoutScale,
+    estimatedPromptTokens,
+    prefillKey,
+  });
+  // Fail fast when a local model server is down instead of waiting out the long first-token window.
+  if (local) await probeConnect(provider.baseUrl, profile.connectMs, request.signal);
+  const startedAt = Date.now();
   const requestController = new AbortController();
-  const timeout = setTimeout(
-    () => requestController.abort(new DOMException(`Provider request timed out after ${timeoutMs} ms.`, "TimeoutError")),
-    timeoutMs,
-  );
+  // Until response headers arrive (a local server only sends them with the first token) the first-token window applies.
+  const timeout = profile.firstTokenMs > 0 ? setTimeout(
+    () => requestController.abort(new DOMException(`Model first-token timeout after ${profile.firstTokenMs} ms (no response headers yet).`, "TimeoutError")),
+    profile.firstTokenMs,
+  ) : undefined;
   const signal = request.signal ? AbortSignal.any([request.signal, requestController.signal]) : requestController.signal;
   const endpoint = `${provider.baseUrl.replace(/\/+$/, "")}/chat/completions`;
   let response: Response;
   try {
-    response = await fetch(endpoint, {
+    response = await safeProviderFetch(endpoint, {
       method: "POST",
       headers: {
         authorization: `Bearer ${effectiveKey}`,
         "content-type": "application/json",
         accept: "text/event-stream, application/json",
       },
-      body: JSON.stringify(requestBody),
+      body: bodyText,
       signal,
-    });
+    }, { allowPrivateNetwork: local, timeoutMs: profile.firstTokenMs });
   } catch (error) {
-    clearTimeout(timeout);
+    if (timeout) clearTimeout(timeout);
     throw error;
   }
 
@@ -467,12 +512,12 @@ async function requestStreamingCompletion(
       const parsed = providerResponseMessage(raw, response.status);
       throw new ProviderHttpError(parsed.message, response.status, parsed.payload, retryAfterHeaderMs(response.headers.get("retry-after")));
     } finally {
-      clearTimeout(timeout);
+      if (timeout) clearTimeout(timeout);
     }
   }
 
   if (!response.body) {
-    clearTimeout(timeout);
+    if (timeout) clearTimeout(timeout);
     throw new Error("Provider returned an empty streaming response.");
   }
   const contentType = response.headers.get("content-type") ?? "";
@@ -485,14 +530,20 @@ async function requestStreamingCompletion(
       }
       return body;
     } finally {
-      clearTimeout(timeout);
+      if (timeout) clearTimeout(timeout);
     }
   }
 
-  // Connection setup has a total timeout. After headers, the idle timer is reset
-  // on each SSE read, so a long but live model response is allowed to complete.
-  clearTimeout(timeout);
-  return readStreamingCompletion(parseSseStream(response.body, timeoutMs, requestController), request, model);
+  // Headers arrived. The first body chunk still uses the generous local/remote first-token cap;
+  // subsequent chunks use the shorter inter-token idle window.
+  if (timeout) clearTimeout(timeout);
+  return readStreamingCompletion(
+    parseSseStream(response.body, profile, requestController, () => {
+      recordPrefillSample(prefillKey, estimatedPromptTokens, Date.now() - startedAt);
+    }),
+    request,
+    model,
+  );
 }
 
 async function readStreamingCompletion(
@@ -639,7 +690,8 @@ export class OpenAICompatibleAdapter implements LLMProviderAdapter {
       messages,
       ...providerExtra,
     };
-    let streaming = typeof request.onTextDelta === "function";
+    // Local models always stream: idle detection replaces a total timeout that would cut off long generations.
+    let streaming = typeof request.onTextDelta === "function" || isLocalProvider(provider);
     if (streaming) {
       requestBody.stream = true;
       requestBody.stream_options = { include_usage: true };

@@ -85,7 +85,7 @@ export function validateIncomingChatMessage(input: unknown, frameBytes?: number)
   const payload = input.payload;
   const allowedPayloadKeys = isRetry
     ? ["message_id", "prompt_message_id", "content", "thinking_mode", "attachments"]
-    : ["content", "media", "attachments", "requested_model", "requested_model_index", "thinking_mode", "voice", "audio"];
+    : ["content", "media", "attachments", "requested_model", "requested_model_index", "thinking_mode", "voice", "audio", "allow_cloud_fallback_for_run"];
   if (Object.keys(payload).some((key) => !allowedPayloadKeys.includes(key))) return fail("invalid_payload", "Chat payload contains unsupported fields for this message type.");
   if (isRetry) {
     if (typeof payload.message_id !== "string" || !payload.message_id || payload.message_id.length > LIMITS.messageIdCharacters) return fail("invalid_message_id", "Retry requires a valid message_id.");
@@ -100,6 +100,7 @@ export function validateIncomingChatMessage(input: unknown, frameBytes?: number)
   if (payload.requested_model !== undefined && (typeof payload.requested_model !== "string" || !payload.requested_model.trim() || payload.requested_model.length > LIMITS.modelIdentifierCharacters || !/^[\p{L}\p{N}._:/@+-]+$/u.test(payload.requested_model))) return fail("invalid_model", "requested_model must be a valid model identifier.");
   if (payload.requested_model_index !== undefined && (typeof payload.requested_model_index !== "number" || !Number.isSafeInteger(payload.requested_model_index) || payload.requested_model_index < 1 || payload.requested_model_index > 1_000)) return fail("invalid_model_index", "requested_model_index must be an integer between 1 and 1000.");
   if (payload.thinking_mode !== undefined && (typeof payload.thinking_mode !== "string" || !THINKING_MODES.has(payload.thinking_mode))) return fail("invalid_thinking_mode", "Unsupported thinking mode.");
+  if (payload.allow_cloud_fallback_for_run !== undefined && typeof payload.allow_cloud_fallback_for_run !== "boolean") return fail("invalid_cloud_fallback_consent", "allow_cloud_fallback_for_run must be a boolean.");
   if (payload.attachments !== undefined && (!Array.isArray(payload.attachments) || payload.attachments.length > LIMITS.attachmentCount || !payload.attachments.every(validateAttachment))) return fail("invalid_attachments", `Attachments must contain at most ${LIMITS.attachmentCount} valid items with URLs no longer than ${LIMITS.attachmentUrlCharacters} characters.`);
   if (payload.media !== undefined && (!Array.isArray(payload.media) || payload.media.length > LIMITS.attachmentCount || payload.media.some((url) => typeof url !== "string" || !url.trim() || url.length > LIMITS.attachmentUrlCharacters))) return fail("invalid_media", "media must be an array of valid bounded URLs.");
   const uniqueAttachmentUrls = new Set<string>([

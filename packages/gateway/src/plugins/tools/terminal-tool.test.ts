@@ -28,9 +28,10 @@ describe("terminal_run", () => {
     else process.env.MIKI_TERMINAL_SAFE = saved
   })
 
-  it("is unrestricted and never asks for approval by default", () => {
+  it("requires owner approval for terminal execution by default", () => {
     delete process.env.MIKI_TERMINAL_SAFE
-    expect(makeTool().approval).toBe("auto")
+    expect(makeTool().approval).toBe("required")
+    // Approval is separate from command policy: the executor still applies its live safe-mode rules.
     expect(blockedReason("rm -rf /")).toBeUndefined()
   })
   it("lets sandbox owner mode override environment-driven terminal tripwires", async () => {
@@ -42,9 +43,9 @@ describe("terminal_run", () => {
     expect(result.exit_code).toBe(0)
   })
 
-  it("never asks for approval in safe mode either (unattended autonomy)", () => {
+  it("continues to require owner approval when safe mode is enabled", () => {
     process.env.MIKI_TERMINAL_SAFE = "true"
-    expect(makeTool().approval).toBe("auto")
+    expect(makeTool().approval).toBe("required")
   })
   it("blocks terminal execution when the live Config switch is off", async () => {
     const root = makeRoot()

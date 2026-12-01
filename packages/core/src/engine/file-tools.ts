@@ -1,3 +1,4 @@
+import { scriptDeadlineMs } from "./util.js";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import type { EngineTool } from "./types.js";
@@ -299,24 +300,24 @@ export function createFileManagementTools(options: FileToolsOptions): EngineTool
       name: "file_run",
       description:
         `Run a script from the workspace and return its output (stdout, stderr, exit code). Supported types: ${supportedRunExtensions().join(", ")}. ` +
-        "No shell is used. Ordinary mode uses a reduced environment; sandbox owner mode inherits the full guest process environment and runs without an approval prompt. An optional timeoutSeconds deadline can be supplied; otherwise it runs until exit or cancellation.",
+        "No shell wrapper is used. Scripts execute as host processes with the OS user's normal file permissions; there is no cross-platform OS sandbox. Ordinary mode uses a reduced environment; trusted owner mode can inherit the guest process environment. Every run requires approval. Only execute trusted scripts. An optional timeoutSeconds deadline can be supplied; otherwise it is stopped after 60 seconds (maximum 1800). Start servers and watchers with terminal_run background:true instead.",
       risk: "service",
       approval: "required",
-      timeoutMsForInput: (input) => Number(input.timeoutSeconds) > 0 ? Number(input.timeoutSeconds) * 1000 : 0,
+      timeoutMsForInput: (input) => scriptDeadlineMs(input.timeoutSeconds),
       parameters: {
         type: "object",
         required: ["path"],
         properties: {
           path: { type: "string" },
           args: { type: "array", description: "Command-line arguments (strings)." },
-          timeoutSeconds: { type: "integer", minimum: 1, description: "Optional wall-clock deadline in seconds; omitted means no deadline." },
+          timeoutSeconds: { type: "integer", minimum: 1, description: "Wall-clock deadline in seconds (default 60, maximum 1800)." },
         },
         additionalProperties: false,
       },
       async execute(input, context) {
         if (!executionOn()) throw new Error("File execution is disabled by the workspace policy.");
         const args = Array.isArray(input.args) ? input.args.map((item) => String(item)) : [];
-        const timeoutSeconds = Number(input.timeoutSeconds) > 0 ? Number(input.timeoutSeconds) : 0;
+        const timeoutSeconds = scriptDeadlineMs(input.timeoutSeconds) / 1000;
         try {
           const result = await runWorkspaceFile({
             root: getRoot(),

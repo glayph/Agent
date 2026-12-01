@@ -11,8 +11,10 @@ export interface LauncherConfig {
   port: number
   public: boolean
   allowed_cidrs: string[]
-  /** 0 disables the countdown; positive values are minutes. */
+  /** Positive values are minutes. Defaults to 24 hours. */
   session_timeout_minutes?: number
+  /** Explicit owner opt-in to a session with no server-side expiry. */
+  session_no_expiry?: boolean
 }
 
 export interface SystemVersionInfo {

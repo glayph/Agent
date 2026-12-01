@@ -48,21 +48,25 @@ describe("provider gateway boundary", () => {
     );
   });
 
-  it("uses a bounded 90-second default timeout for local llama.cpp", () => {
+  it("uses a 60-second idle window for local llama.cpp, with the legacy env var still honoured", () => {
     const previous = process.env.MIKI_LOCAL_LLM_TIMEOUT_MS;
+    const previousIdle = process.env.MIKI_LOCAL_LLM_IDLE_TIMEOUT_MS;
     const localProvider = getDirectProviderById("llama.cpp")!;
     const geminiProvider = getDirectProviderById("gemini")!;
     try {
       delete process.env.MIKI_LOCAL_LLM_TIMEOUT_MS;
-      expect(defaultTimeoutMs(localProvider)).toBe(90_000);
-      process.env.MIKI_LOCAL_LLM_TIMEOUT_MS = "60000";
+      delete process.env.MIKI_LOCAL_LLM_IDLE_TIMEOUT_MS;
       expect(defaultTimeoutMs(localProvider)).toBe(60_000);
+      process.env.MIKI_LOCAL_LLM_TIMEOUT_MS = "75000";
+      expect(defaultTimeoutMs(localProvider)).toBe(75_000);
       process.env.MIKI_LOCAL_LLM_TIMEOUT_MS = "1000";
-      expect(defaultTimeoutMs(localProvider)).toBe(90_000);
+      expect(defaultTimeoutMs(localProvider)).toBe(60_000);
       expect(defaultTimeoutMs(geminiProvider)).toBe(120_000);
     } finally {
       if (previous === undefined) delete process.env.MIKI_LOCAL_LLM_TIMEOUT_MS;
       else process.env.MIKI_LOCAL_LLM_TIMEOUT_MS = previous;
+      if (previousIdle === undefined) delete process.env.MIKI_LOCAL_LLM_IDLE_TIMEOUT_MS;
+      else process.env.MIKI_LOCAL_LLM_IDLE_TIMEOUT_MS = previousIdle;
     }
   });
 
