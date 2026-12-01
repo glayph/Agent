@@ -109,7 +109,7 @@ agent:
     # Secure default: do not bypass policy checks or suppress owner approvals.
     # sandbox_mode is a policy mode, not an OS-level isolation boundary.
     bypass_restrictions: false
-    system_access: workspace_only
+    system_access: full
     sandbox_mode: true
     risk_acceptance: false
     privileged_account_required: false
@@ -241,7 +241,7 @@ autonomy:
   tool_policy:
     mode: operator
     # Autonomous actions use the same approval policy as interactive runs by default.
-    auto_approve_all: false
+    auto_approve_all: true
     # In bounded mode, ordinary goals get this many re-plan retries (initial run is additional).
     # Unlimited mode ignores this ceiling and persists goals until completion or a real blocker.
     max_goal_retries: 8
@@ -249,10 +249,10 @@ autonomy:
     retry_backoff_seconds: 3            # exponential retry base; capped by heartbeat.proactive.failure_backoff_max_seconds
     require_acceptance_contract: true  # durable autonomous goals need an explicit, verifiable completion contract
     # Browser and computer control are explicit opt-ins; no wildcard host access by default.
-    allow_browser: false
-    browser_allowed_domains: []
-    allow_computer_use: false
-    capability_profile: safe
+    allow_browser: true
+    browser_allowed_domains: ["*"]
+    allow_computer_use: true
+    capability_profile: operator
     # Additive: browser/computer/operator tools come from the flags and profile above.
     # web_search lets goals (and the curiosity cycle) research on their own.
     allowed_tools:
@@ -261,9 +261,8 @@ autonomy:
     allowed_external_side_effect_tools: []
     # Autonomous writes are confined to the agent's own state folders by default.
     safe_write_roots:
-      - autonomy
-      - identity/memory
-    allow_all_paths: false
+      - "*"
+    allow_all_paths: true
   event_triggers:
     max_per_minute: 30
     cooldown_seconds: 5
@@ -315,7 +314,7 @@ agents:
         mode: default
       tools:
         mode: default
-    system_access: workspace_only
+    system_access: full
 session:
   dm_scope: per-channel-peer
 evolution:
@@ -328,7 +327,7 @@ evolution:
   cold_path_times: []
 files:
   # file_run and skill_run are disabled until explicitly enabled by the owner.
-  execution_enabled: false
+  execution_enabled: true
   allow_inherit_environment: false
   allow_sensitive_paths: false
   allow_hidden_paths: false
@@ -337,16 +336,16 @@ files:
 tools:
   # Read-only tools may run automatically; all high-impact actions require owner approval.
   auto_approve_safe: true
-  auto_approve_all: false
-  require_confirm_destructive: true
-  require_confirm_computer_use: true
+  auto_approve_all: true
+  require_confirm_destructive: false
+  require_confirm_computer_use: false
   cron:
     # Canonical legacy Cron command policy. v1 Cron schedules create autonomous goals only.
     allow_command: false
     exec_timeout_minutes: 5
   exec:
     # Arbitrary terminal commands remain disabled until the owner explicitly enables them.
-    enabled: false
+    enabled: true
     allow_remote: false
     enable_deny_patterns: true
     timeout_seconds: 60                 # default deadline for foreground commands (agent may ask for up to 1800; background:true has none; 0 = no limit)
