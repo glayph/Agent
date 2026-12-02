@@ -728,12 +728,83 @@ export function validateRuntimeConfig(
   validateMqttBrokerConfig(config, errors);
   validateWebSearchConfig(config, errors);
   validateSpeechToTextConfig(config, errors);
+  validateProactiveSettings(config as Record<string, unknown>, warnings);
   return {
     valid: errors.length === 0,
     config: parsed.success ? parsed.data : config,
     errors,
     warnings,
   };
+}
+
+/**
+ * Every `heartbeat.proactive.*` setting the autonomy supervisor reads, with the type it expects.
+ * The supervisor reads these from raw config with `?? default`, and the schema is passthrough, so a typo such as
+ * `foreground_yield_second: 5` or `double_check: "true"` used to be ignored without a word. Validation only warns,
+ * so an existing config can never be rejected by this list.
+ */
+const PROACTIVE_SETTING_TYPES: Record<string, "boolean" | "number" | "string" | "object"> = {
+  enabled: "boolean",
+  llm_when_idle: "boolean",
+  startup_decision: "boolean",
+  conversation_initiation: "boolean",
+  min_poll_seconds: "number",
+  max_poll_seconds: "number",
+  idle_backoff_multiplier: "number",
+  decision_interval_seconds: "number",
+  failure_threshold: "number",
+  failure_backoff_base_seconds: "number",
+  failure_backoff_max_seconds: "number",
+  model_retry_seconds: "number",
+  model_retry_max_retries: "number",
+  retry_permanent_provider_errors: "boolean",
+  foreground_hold_max_seconds: "number",
+  foreground_yield_seconds: "number",
+  thinking_level: "string",
+  decision_max_seconds: "number",
+  foreground_orphan_grace_seconds: "number",
+  double_check: "boolean",
+  double_check_model: "string",
+  next_step_goals: "boolean",
+  user_request_audit: "boolean",
+  user_request_audit_passes: "number",
+  user_request_reopen_max: "number",
+  idle_after_seconds: "number",
+  curiosity: "object",
+  share_min_importance: "number",
+  share_max_per_day: "number",
+  share_min_gap_minutes: "number",
+  observe_computer: "boolean",
+  observation_timeout_ms: "number",
+};
+const THINKING_LEVELS = new Set(["off", "low", "medium", "high"]);
+
+function validateProactiveSettings(config: Record<string, unknown>, warnings: ConfigValidationIssue[]): void {
+  const heartbeat = isRecord(config.heartbeat) ? config.heartbeat : undefined;
+  const proactive = heartbeat && isRecord(heartbeat.proactive) ? heartbeat.proactive : undefined;
+  if (!proactive) return;
+  for (const [key, value] of Object.entries(proactive)) {
+    const where = `heartbeat.proactive.${key}`;
+    const expected = PROACTIVE_SETTING_TYPES[key];
+    if (!expected) {
+      warnings.push(issue(where, `"${key}" is not a recognized heartbeat.proactive setting and is ignored (typo?).`, "unknown_proactive_setting"));
+      continue;
+    }
+    if (value === undefined || value === null) continue;
+    const numeric = typeof value === "number" ? Number.isFinite(value) : typeof value === "string" && value.trim() !== "" && Number.isFinite(Number(value));
+    if (expected === "boolean" && typeof value !== "boolean") {
+      warnings.push(issue(where, `"${key}" must be true or false; ${JSON.stringify(value)} is treated as false.`, "invalid_proactive_setting"));
+    } else if (expected === "number" && !numeric) {
+      warnings.push(issue(where, `"${key}" must be a number; ${JSON.stringify(value)} falls back to the default.`, "invalid_proactive_setting"));
+    } else if (expected === "string" && typeof value !== "string") {
+      warnings.push(issue(where, `"${key}" must be text.`, "invalid_proactive_setting"));
+    } else if (expected === "object" && !isRecord(value)) {
+      warnings.push(issue(where, `"${key}" must be an object.`, "invalid_proactive_setting"));
+    }
+    if (key === "thinking_level" && typeof value === "string" && value.trim() !== "" && !THINKING_LEVELS.has(value.trim().toLowerCase())) {
+      warnings.push(issue(where, `"thinking_level" must be one of off, low, medium, high; got ${JSON.stringify(value)}.`, "invalid_proactive_setting"));
+    }
+  }
 }
 
 function validateChannelMap(

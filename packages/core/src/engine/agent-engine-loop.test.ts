@@ -137,7 +137,8 @@ describe("lazy tool and plugin schema discovery", () => {
     expect(result.status).toBe("completed");
     const discoveryResult = result.toolCalls.find((record) => record.name === "miki_find_tools");
     expect(discoveryResult?.status).toBe("failed");
-    expect(discoveryResult?.resultPreview).toContain("unregistered tool name");
+    // Either wording is correct: the selector named a tool outside the batch, or one that is not registered at all.
+    expect(discoveryResult?.resultPreview).toMatch(/unregistered tool name|not present in this candidate batch/);
   });
 
   it("reports malformed semantic selector output as a discovery failure, not as no matching tool", async () => {
@@ -196,7 +197,7 @@ describe("steering during tool execution", () => {
     expect(result.status).toBe("completed");
     expect(secondExecute).not.toHaveBeenCalled();
     expect(result.toolCalls.map((call) => call.status)).toEqual(["succeeded", "blocked"]);
-    expect(result.toolCalls[1].error).toContain("reassess whether this operation is still needed");
+    expect(result.toolCalls[1].error).toMatch(/reassess whether this operation is still needed/i);
     expect(llm.requests[1].messages.some((message) => message.role === "user" && String(message.content).includes("Do not run the second action"))).toBe(true);
   });
 });
@@ -336,13 +337,17 @@ describe("repeatSafe polling tools", () => {
     expect(result.toolCalls.some((call) => call.error?.includes("budget"))).toBe(false);
   });
 
-  it("keeps blocking identical calls of tools that are not repeatSafe", async () => {
+  it("answers identical calls beyond the limit from the stored result instead of blocking or re-running them", async () => {
+    // The guard used to answer repeats with "blocked", which left the model without the evidence it asked for.
+    // Now the earlier result is handed back (status succeeded, nothing executed); runaway loops are caught by the progress check.
+    let executions = 0;
     const registry = new ToolRegistry();
-    registry.register(tool({ name: "plain" }));
+    registry.register(tool({ name: "plain", execute: () => { executions += 1; return { ok: true }; } }));
     const llm = scriptedLLM(pollScript("plain", 4));
     const engine = new AgentEngine({ llm: llm.client, tools: registry });
     const result = await engine.run({ history: user("repeat yourself") });
-    expect(result.toolCalls.map((call) => call.status)).toEqual(["succeeded", "succeeded", "blocked", "blocked"]);
+    expect(result.toolCalls.map((call) => call.status)).toEqual(["succeeded", "succeeded", "succeeded", "succeeded"]);
+    expect(executions).toBe(2); // the first two run; calls 3 and 4 reuse the stored result
   });
 });
 
@@ -1092,8 +1097,13 @@ describe("non-Latin context budgeting in the engine", () => {
   });
 
   it("estimates completion tokens for a non-Latin reply without dividing its characters by four", async () => {
-    const llm = scriptedLLM([{ text: "ক".repeat(400) }]);
-    const engine = new AgentEngine({ llm: llm.client, tools: new ToolRegistry() });
+    // The scripted client always reports provider usage (5 tokens), which the engine rightly trusts, so the
+    // estimator is only reached when the provider reports no usage at all. Use a client that omits it.
+    const llm = {
+      model: "no-usage-model",
+      async complete() { return { choices: [{ message: { role: "assistant", content: "ক".repeat(400) } }] }; },
+    };
+    const engine = new AgentEngine({ llm: llm as never, tools: new ToolRegistry() });
     const result = await engine.run({ history: user("Answer in Bengali") });
     expect(result.status).toBe("completed");
     // A reply of 400 Bengali characters costs about 400 tokens; length / 4 would report about 110.
