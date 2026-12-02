@@ -1752,7 +1752,9 @@ export class AgentEngine {
           // deciding whether to fail over or wait. This catches newly selected local
           // or cloud models and newly rotated credentials without restarting the run.
           triedRoutes.add(llm.routeKey ?? llm.model);
-          refreshFallbackClients(llm.model);
+          // fallbackRoutes is keyed on the run's primary model. After a hop `llm` is the fallback itself, and asking
+          // for ITS fallbacks dropped the rotated credentials configured for the primary.
+          refreshFallbackClients(primaryLlm?.model ?? llm.model);
           // An explicitly identified unavailable/unsupported model is permanent for
           // this route but may be recoverable through a different configured model.
           const modelUnavailableFailure = failureKind === "model_not_found";
