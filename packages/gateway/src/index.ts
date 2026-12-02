@@ -1885,7 +1885,21 @@ startStallWatchdog({
   log: (message) => appendGatewayLog(message),
 })
 // A chat message that must queue for a model slot preempts the in-flight ambient decision at once.
-agent.onForegroundWaiting((runId) => { autonomy.preemptForForeground(`chat run ${runId} is waiting for the model`) })
+agent.onForegroundWaiting((runId) => {
+  autonomy.preemptForForeground(`chat run ${runId} is waiting for the model`)
+  // Ambient decisions are cheap to drop, but a goal run holds its slot for its whole life. If the chat message still has
+  // no slot after a short grace period, pause the goal(s) gracefully; they resume right after the reply.
+  const yieldMs = autonomy.foregroundYieldMs()
+  if (yieldMs > 0) {
+    const timer = setTimeout(() => {
+      try {
+        const phase = (agent.runPhases() as Array<{ run_id: string; phase: string }>).find((run) => run.run_id === runId)?.phase
+        if (phase === "waiting_slot") autonomy.yieldGoalsForForeground(`chat run ${runId} has been waiting for an execution slot`)
+      } catch { /* yielding is best effort */ }
+    }, yieldMs)
+    timer.unref?.()
+  }
+})
 app.get("/api/autonomy/status", requireAuth, (_req, res) => res.json({ ...autonomy.status(), stalled_report: agent.runPhases().filter((run: { stalled: boolean }) => run.stalled).map((run: { report: string }) => run.report), model: describeResolution(agent.resolveCurrentModel()) }))
 app.get("/api/autonomy/activity", requireAuth, (req, res) => {
   const limitRaw = Number(req.query.limit ?? 12)

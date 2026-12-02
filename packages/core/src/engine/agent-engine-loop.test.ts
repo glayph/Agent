@@ -1100,3 +1100,34 @@ describe("non-Latin context budgeting in the engine", () => {
     expect(result.usage.completionTokens).toBeGreaterThanOrEqual(400);
   });
 });
+
+describe("core tools stay available when the full registry does not fit the context window", () => {
+  it("exposes terminal, file and discovery tools on the first request instead of nothing", async () => {
+    const registry = new ToolRegistry();
+    const fillerDescription = "A plugin integration tool with many detailed configuration options. ".repeat(30);
+    for (let index = 0; index < 24; index += 1) registry.register(tool({ name: `plugin_tool_${index}`, description: fillerDescription }));
+    registry.register(tool({ name: "terminal_run", description: "Run a terminal command." }));
+    registry.register(tool({ name: "file_read", description: "Read a file." }));
+    const llm = scriptedLLM([{ text: "Done." }]);
+    const engine = new AgentEngine({ llm: llm.client, tools: registry, contextWindowTokens: 4096 });
+    const result = await engine.run({ history: user("List the files in the workspace") });
+    expect(result.status).toBe("completed");
+    const names = (llm.requests[0].options?.tools ?? []).map((schema) => schema.function.name);
+    expect(names).toContain("miki_find_tools");
+    expect(names).toContain("terminal_run");
+    expect(names).toContain("file_read");
+    expect(names.some((name) => name.startsWith("plugin_tool_"))).toBe(false);
+  });
+
+  it("sends every tool when the compacted schemas fit", async () => {
+    const registry = new ToolRegistry();
+    registry.register(tool({ name: "terminal_run" }));
+    registry.register(tool({ name: "plugin_small" }));
+    const llm = scriptedLLM([{ text: "Done." }]);
+    const engine = new AgentEngine({ llm: llm.client, tools: registry, contextWindowTokens: 32_000 });
+    await engine.run({ history: user("hello") });
+    const names = (llm.requests[0].options?.tools ?? []).map((schema) => schema.function.name);
+    expect(names).toEqual(expect.arrayContaining(["terminal_run", "plugin_small"]));
+    expect(names).not.toContain("miki_find_tools");
+  });
+});
