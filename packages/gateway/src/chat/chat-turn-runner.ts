@@ -1083,7 +1083,10 @@ export function createChatTurnRunner(deps: ChatTurnRunnerDeps): ChatTurnRunner {
         setMessageStatus(persistedUserMessageId, "processing")
         emitMessageStatus("processing")
         const thinkingMode = trigger.thinkingMode || "auto"
-        const thinkingLevel = thinkingMode !== "auto" ? thinkingMode : undefined
+        // "auto" used to mean "send nothing", so reasoning was only on when the user picked it by hand.
+        // agent.thinking_level (off|low|medium|high) is now the default; an unsupported provider drops it harmlessly.
+        const configuredThinking = String(((getAppConfig() as LooseConfig)?.agent as Record<string, unknown> | undefined)?.thinking_level ?? "").trim().toLowerCase()
+        const thinkingLevel = thinkingMode !== "auto" ? thinkingMode : (["off", "low", "medium", "high"].includes(configuredThinking) ? configuredThinking : undefined)
         // Conversation history for the model: persisted normal messages only. An assistant answer carries a compact, redacted
         // record of the tools its turn ran (tool_trace_json) so later turns have real evidence of what Miki did.
         const storedHistory = (db.prepare("SELECT role,content,image_urls,attachments_json,tool_trace_json FROM chat_messages WHERE context_id=? AND kind='normal' AND created_at<=? AND (status IS NULL OR status<>'queued' OR id=?) ORDER BY created_at ASC").all(contextId, historyCutoff ?? now(), persistedUserMessageId ?? "") as Array<{ role: string; content: string; image_urls?: string | null; attachments_json?: string | null; tool_trace_json?: string | null }>)

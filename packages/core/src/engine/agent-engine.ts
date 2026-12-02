@@ -49,6 +49,18 @@ import {
 
 
 const TOOL_DISCOVERY_NAME = "miki_find_tools";
+/**
+ * Tools every agent run needs (terminal, files, web/browser, skills, memory). When the full registry does not fit the
+ * context window they are exposed up front, within a budget, next to the discovery tool. Before this, a constrained
+ * run started with no tools at all and had to spend an extra model call just to find "terminal_run" or "browser_navigate".
+ */
+const CORE_TOOL_NAMES: readonly string[] = [
+  "terminal_run", "terminal_status", "terminal_kill",
+  "file_read", "file_write", "workspace_list", "workspace_search",
+  "web_search", "browser_navigate", "browser_extract",
+  "skill_search", "skill_list", "skill_read", "skill_run",
+  "memory_search", "memory_note", "goal_status",
+];
 
 const TOOL_DISCOVERY_SCHEMA: EngineToolSchema = {
   type: "function",
@@ -1041,14 +1053,15 @@ export class AgentEngine {
     const schemaBudget = contextWindowTokens
       ? Math.max(96, Math.floor(contextWindowTokens * 0.4))
       : Number.POSITIVE_INFINITY;
-    const allToolSchemasFit = !contextWindowTokens || estimateContext([], configuredSchemas) <= schemaBudget;
+    // Judge fit on the compacted schemas that are actually sent, not on the larger originals.
+    const allToolSchemasFit = !contextWindowTokens || estimateContext([], compactSchemas) <= schemaBudget;
     const runToolsEnabled = toolsEnabled;
     let schemas: EngineToolSchema[] = [];
     let lazyToolDiscovery = false;
     const baseToolSchemaNames = new Set<string>();
     const discoveredToolSchemaNames: string[] = [];
     if (runToolsEnabled && allToolSchemasFit) {
-      schemas = configuredSchemas;
+      schemas = compactSchemas;
       for (const schema of schemas) baseToolSchemaNames.add(schema.function.name);
     } else if (runToolsEnabled) {
       lazyToolDiscovery = true;
@@ -1056,12 +1069,25 @@ export class AgentEngine {
       // constrained context, expose the language-neutral discovery tool and
       // let the active LLM select from live capability metadata on demand.
       schemas = [TOOL_DISCOVERY_SCHEMA];
+      // Pre-expose the core tools that fit in at most 60% of the schema budget, so the model can use the
+      // terminal, files, web, browser and skills immediately instead of discovering them first.
+      let usedTokens = estimateContext([], schemas);
+      const compactByName = new Map(compactSchemas.map((schema) => [schema.function.name, schema]));
+      for (const name of CORE_TOOL_NAMES) {
+        const schema = compactByName.get(name);
+        if (!schema) continue;
+        const cost = estimateContext([], [schema]);
+        if (usedTokens + cost > schemaBudget * 0.6) continue;
+        schemas.push(schema);
+        baseToolSchemaNames.add(name);
+        usedTokens += cost;
+      }
       this.options.logger?.("context_window.tool_discovery_enabled", {
         contextWindowTokens,
         schemaBudget,
         fullSchemaTokens: estimateContext([], compactSchemas),
         registeredToolCount: configuredSchemas.length,
-        initiallyExposedToolCount: 0,
+        initiallyExposedToolCount: baseToolSchemaNames.size,
       });
     }
     const refreshDiscoveredSchemas = (): void => {

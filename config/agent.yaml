@@ -4,6 +4,8 @@ agent:
   project: Miki
   # Who the agent is lives in identity/*.md (SOUL, TOOLS, AGENTS, USER). Leave this empty so nothing is sent twice.
   persona: ""
+  # Default reasoning level for chat when the UI thinking mode is "auto": off | low | medium | high.
+  thinking_level: medium
   language: bn
   timezone: Asia/Dhaka
   # Every successful tool action receives an independent semantic verification pass.
@@ -190,6 +192,11 @@ heartbeat:
     retry_permanent_provider_errors: false
     # A user message that never gets a linked reply holds background work at most this long once no run is alive (0 = forever).
     foreground_hold_max_seconds: 300
+    # A chat message still waiting for an execution slot after this many seconds pauses the running goal(s); they
+    # resume right after the reply with no failure or re-plan (0 = never pause goals for chat).
+    foreground_yield_seconds: 15
+    # Reasoning level for background runs: off | low | medium | high. A provider without support ignores it.
+    thinking_level: medium
     # One background decision may run at most this long; a hung one is aborted and replaced (never freeze).
     decision_max_seconds: 300
     # A chat message whose turn is gone stops holding background work after this many seconds.

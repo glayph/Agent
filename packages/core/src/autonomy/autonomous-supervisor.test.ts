@@ -2119,6 +2119,46 @@ describe("AutonomousSupervisor.preemptForForeground", () => {
   });
 });
 
+describe("AutonomousSupervisor.yieldGoalsForForeground", () => {
+  function make(runs: Array<{ id: string; requested?: boolean }>) {
+    const logs: string[] = [];
+    const supervisor = Object.create(AutonomousSupervisor.prototype) as any;
+    supervisor.goalYield = new Map(runs.map((run) => [run.id, { controller: new AbortController(), requested: run.requested ?? false }]));
+    supervisor.options = { log: (line: string) => logs.push(line) };
+    return { supervisor, logs };
+  }
+
+  it("does nothing when no goal run is in flight", () => {
+    const { supervisor } = make([]);
+    expect(supervisor.yieldGoalsForForeground("test")).toBe(0);
+  });
+
+  it("pauses each running goal once and marks it as a yield, not a failure", () => {
+    const { supervisor, logs } = make([{ id: "r1" }, { id: "r2" }]);
+    expect(supervisor.yieldGoalsForForeground("chat run c1 is waiting")).toBe(2);
+    for (const entry of supervisor.goalYield.values()) {
+      expect(entry.requested).toBe(true);
+      expect(entry.controller.signal.aborted).toBe(true);
+      expect(String(entry.controller.signal.reason)).toMatch(/Goal paused: chat run c1 is waiting/);
+    }
+    expect(supervisor.yieldGoalsForForeground("again")).toBe(0);
+    expect(logs).toHaveLength(1);
+  });
+
+  it("skips runs that were already asked to yield", () => {
+    const { supervisor } = make([{ id: "r1", requested: true }, { id: "r2" }]);
+    expect(supervisor.yieldGoalsForForeground("x")).toBe(1);
+  });
+
+  it("reads the grace period and thinking level from heartbeat.proactive with safe defaults", () => {
+    const supervisor = Object.create(AutonomousSupervisor.prototype) as any;
+    supervisor.config = () => ({ foregroundYieldSeconds: 15 });
+    expect(supervisor.foregroundYieldMs()).toBe(15_000);
+    supervisor.config = () => { throw new Error("boom"); };
+    expect(supervisor.foregroundYieldMs()).toBe(15_000);
+  });
+});
+
 describe("AutonomousSupervisor never freezes between model calls", () => {
   function make(extra: Record<string, unknown> = {}) {
     const db = new Database(":memory:");
