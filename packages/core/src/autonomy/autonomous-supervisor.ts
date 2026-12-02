@@ -236,9 +236,14 @@ function isOwnerActionFailure(kind: FailureKind): boolean {
   return kind === "auth" || kind === "no_provider" || kind === "owner_action";
 }
 
-/** Only explicit policy/side-effect blockers are terminal; provider readiness must keep retrying. */
-function isTerminalGoalFailure(kind: FailureKind): boolean {
-  return kind === "owner_action";
+/**
+ * Terminal goal failures: explicit policy/side-effect blockers, and (unless the owner opted in with
+ * heartbeat.proactive.retry_permanent_provider_errors) a rejected credential or a missing model. Those cannot fix
+ * themselves, so retrying only hammers the provider with a bad key. The goal is blocked, the owner is told once,
+ * and reactivating the goal resumes it. This is the same rule the ambient loop already followed; goals used to ignore it.
+ */
+function isTerminalGoalFailure(kind: FailureKind, retryPermanentProviderErrors = false): boolean {
+  return kind === "owner_action" || (!retryPermanentProviderErrors && isOwnerActionFailure(kind));
 }
 
 /** One minute: minimum goal-level wait after the in-run model retry ceiling was exhausted. The goal itself never gives up. */
@@ -374,6 +379,8 @@ export class AutonomousSupervisor {
   private readonly replanner = new AutonomyReplanner();
   /** Goals currently being executed. Up to concurrency.maxConcurrentTasks run side by side. */
   private inFlightGoals = new Set<number>();
+  /** Running goal runs by run id, so a waiting chat message can pause them without counting it as a failure. */
+  private goalYield = new Map<string, { controller: AbortController; requested: boolean }>();
   private backgroundTicks = new Set<Promise<unknown>>();
   private get inFlight(): boolean { return this.inFlightGoals.size > 0; }
   private lastTickAt: string | null = null;
@@ -747,6 +754,11 @@ export class AutonomousSupervisor {
     // A user message with no linked reply holds background work only this long once no run is alive
     // (a crashed or lost turn must not silence the agent forever). 0 = hold indefinitely.
     const foregroundHoldMaxSeconds = Math.max(0, Math.min(86_400, Number(proactive.foreground_hold_max_seconds ?? 300) || 0));
+    // A chat message that still has no execution slot after this many seconds pauses the running goal(s) (0 = never).
+    const foregroundYieldSeconds = Math.max(0, Math.min(3_600, Number(proactive.foreground_yield_seconds ?? 15) || 0));
+    // Reasoning level for background runs (ambient decisions and goals). Empty leaves the provider default.
+    const thinkingLevelRaw = String(proactive.thinking_level ?? "medium").trim().toLowerCase();
+    const thinkingLevel = ["off", "low", "medium", "high"].includes(thinkingLevelRaw) ? thinkingLevelRaw : "";
     // One ambient decision may take at most this long; a hung one (slot wait, planner, notification) is aborted and replaced.
     const decisionMaxSeconds = Math.max(30, Math.min(3_600, Number(proactive.decision_max_seconds ?? 300) || 300));
     // A chat message whose turn is no longer alive stops holding background work after this grace (seconds).
@@ -862,6 +874,8 @@ export class AutonomousSupervisor {
       userRequestAuditPasses,
       userRequestReopenMax,
       foregroundHoldMaxSeconds,
+      foregroundYieldSeconds,
+      thinkingLevel,
       decisionMaxSeconds,
       foregroundOrphanGraceSeconds,
       failureBackoffBaseSeconds,
@@ -3203,6 +3217,7 @@ ${recentChat.map((row) => `${row.role}: ${truncate(row.content, 800)}`).join("\n
         ...(plan ? { plan } : {}),
         retryTransient: this.modelRetryOptions(config),
         allowTools: true,
+        ...(config.thinkingLevel ? { thinkingLevel: config.thinkingLevel } : {}),
         ...(!config.unlimitedBudgetsRequested ? {
           maxToolCalls: Math.min(config.maxActions, config.maxToolCallsPerGoalCycle),
           maxTotalTokens: config.maxTokensPerCycle,
@@ -3300,6 +3315,27 @@ ${recentChat.map((row) => `${row.role}: ${truncate(row.content, 800)}`).join("\n
     controller.abort(new Error(`Ambient decision preempted: ${reason}.`));
     this.options.log(`Ambient decision preempted: ${reason}.`);
     return true;
+  }
+
+  /** How long a chat message may wait for an execution slot before running goals are asked to pause (0 = never). */
+  foregroundYieldMs(): number {
+    try { return this.config().foregroundYieldSeconds * 1000; } catch { return 15_000; }
+  }
+
+  /**
+   * A chat message has waited too long for a slot that a goal run is holding. Pause the running goal(s): they are
+   * re-queued without a failure, re-plan or attempt penalty, and resume behind the chat turn. Returns how many paused.
+   */
+  yieldGoalsForForeground(reason = "foreground chat is waiting"): number {
+    let paused = 0;
+    for (const entry of this.goalYield.values()) {
+      if (entry.requested || entry.controller.signal.aborted) continue;
+      entry.requested = true;
+      entry.controller.abort(new Error(`Goal paused: ${reason}.`));
+      paused += 1;
+    }
+    if (paused) this.options.log(`Paused ${paused} goal run(s) so a waiting chat message can be answered: ${reason}.`);
+    return paused;
   }
 
   /** Pause new autonomous work without cancelling a currently running tool call. */
@@ -3762,6 +3798,8 @@ ${recentChat.map((row) => `${row.role}: ${truncate(row.content, 800)}`).join("\n
 
       const toolEvidence: Array<{ id: string; name: string; status?: string; confirmed?: boolean }> = [];
       const runController = new AbortController();
+      const yieldEntry = { controller: runController, requested: false };
+      this.goalYield.set(runId, yieldEntry);
       let rejectRunAbort!: (reason: Error) => void;
       const runAbortPromise = new Promise<never>((_resolve, reject) => { rejectRunAbort = reject; });
       const abortWithLoop = () => {
@@ -3798,6 +3836,7 @@ ${recentChat.map((row) => `${row.role}: ${truncate(row.content, 800)}`).join("\n
         ...(bgModel ? { model: bgModel } : {}),
         ...(plan ? { plan } : {}),
         allowTools: true,
+        ...(config.thinkingLevel ? { thinkingLevel: config.thinkingLevel } : {}),
         ...(!config.unlimitedBudgetsRequested ? {
           maxToolCalls: Math.min(config.maxActions, config.maxToolCallsPerGoalCycle),
           maxTotalTokens: config.maxTokensPerCycle,
@@ -3861,6 +3900,16 @@ ${recentChat.map((row) => `${row.role}: ${truncate(row.content, 800)}`).join("\n
         if (leaseHeartbeat) clearInterval(leaseHeartbeat);
         this.loopAbort?.signal.removeEventListener("abort", abortWithLoop);
         releaseExecutionSlot?.();
+      }
+      if (yieldEntry.requested && !this.loopAbort?.signal.aborted) {
+        // Paused for a waiting chat message: not a failure. No re-plan, no retry backoff, no attempt penalty;
+        // the status "yielded" keeps the next run from being told to pick a "materially different plan".
+        const note = "Paused so a chat message could be answered; resumes automatically.";
+        this.options.db.prepare("UPDATE autonomy_goal_runs SET status='yielded',finished_at=?,error=?,next_retry_at=NULL WHERE run_id=?").run(this.now(), note, runId);
+        this.goals.update(goal.id, { status: "pending", statusReason: note });
+        this.markTaskForGoal(goal.id, "queued", { error: note, retryAt: null });
+        this.options.log(`Goal #${goal.id} yielded to a waiting chat message; it will resume after the reply.`);
+        return (this.lastOutcome = { status: "idle", goalId: goal.id, runId, reason: note });
       }
       const effectiveRunError = result.error ?? "";
       this.options.db.prepare("UPDATE autonomy_goal_runs SET budget_tool_calls=?,budget_tokens=?,last_progress_at=? WHERE run_id=?")
@@ -3927,12 +3976,10 @@ ${recentChat.map((row) => `${row.role}: ${truncate(row.content, 800)}`).join("\n
       if (infraFailure) this.recordProviderFailure(config, failureKind!, result.error ?? "model run failed");
       else if (result.status === "completed" || Number(result.turns ?? 0) > 0) this.recordProviderSuccess();
       // A model-described blocker remains eligible for strategy change and retry.
-      // Only structured provider/owner-action failures pause the durable goal.
-      // A missing model, credential, or provider is not a terminal goal failure:
-      // the autonomous lane must keep issuing run attempts and recover when the
-      // provider becomes available. Only an explicit owner-side policy/action
-      // blocker is terminal.
-      const exhausted = failureKind !== null && isTerminalGoalFailure(failureKind);
+      // Only structured provider/owner-action failures pause the durable goal. A rejected credential or a missing
+      // model blocks it (once, with a notice) unless retry_permanent_provider_errors is on; transient provider
+      // trouble (network, rate limit, overload) keeps retrying with backoff.
+      const exhausted = failureKind !== null && isTerminalGoalFailure(failureKind, config.retryPermanentProviderErrors);
       const finalStatus = succeeded ? "completed" : exhausted ? "blocked" : "retry_wait";
       const nextRetryAt = !succeeded && !exhausted
         ? new Date(Date.parse(this.now()) + (infraFailure ? this.infraRetrySeconds(config, isRetryExhaustedRun(result)) : this.logicRetrySeconds(config, attempt)) * 1000).toISOString()
@@ -4027,10 +4074,8 @@ MANDATORY: The prior retry produced the same plan digest. Change the decompositi
       const infraFailure = isInfraFailure(thrownKind);
       if (infraFailure) this.recordProviderFailure(config, thrownKind, reason);
       // A timed-out tool may not have confirmed cancellation; do not automatically replay side effects.
-      // Provider configuration failures remain retryable even when no model is
-      // currently configured. This keeps the autonomous LLM attempt loop alive;
-      // only an explicit owner-side action/policy failure is terminal.
-      const exhausted = isTerminalGoalFailure(thrownKind);
+      // A rejected credential or missing model is terminal for the goal unless the owner opted into retrying them.
+      const exhausted = isTerminalGoalFailure(thrownKind, config.retryPermanentProviderErrors);
       const nextRetryAt = exhausted ? null : new Date(Date.now() + (infraFailure ? this.infraRetrySeconds(config) : this.logicRetrySeconds(config, attempt)) * 1000).toISOString();
       const replanContext = this.replanner.build({
         goalId: goal.id,
@@ -4079,6 +4124,7 @@ MANDATORY: The prior retry produced the same plan digest. Change the decompositi
       });
       return (this.lastOutcome = { status: exhausted ? "blocked" : "idle", goalId: goal.id, runId, reason });
     } finally {
+      this.goalYield.delete(runId);
       this.releaseGoalClaim(goal.id, runId);
       this.inFlightGoals.delete(runningGoalId);
       // A completed/settled goal is a meaningful state transition: immediately

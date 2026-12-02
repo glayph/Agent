@@ -18,6 +18,7 @@ import { isIP } from "node:net"
 import Database from "better-sqlite3"
 import { WebSocketServer, type WebSocket } from "ws"
 import * as yaml from "js-yaml"
+import { createLastGoodFileReader } from "./config/last-good-file-reader.js"
 import { createAgentRuntime, createWsEventMapper } from "./agent/agent-runtime.js"
 import { testCommandPatterns } from "@miki/core/plugins/tools"
 import { createFileManagerRouter, FileManagerError } from "@miki/core/file-manager"
@@ -1162,15 +1163,17 @@ app.post("/api/models/fetch", async (req, res) => {
 })
 const isRecord = (value: unknown): value is Record<string, unknown> => Boolean(value && typeof value === "object" && !Array.isArray(value))
 const deepMerge = (base: Record<string, unknown>, incoming: Record<string, unknown>): Record<string, unknown> => { const out: Record<string, unknown> = { ...base }; for (const [key, value] of Object.entries(incoming)) { const current = out[key]; if (isRecord(current) && isRecord(value)) out[key] = deepMerge(current, value); else out[key] = value } return out }
-const fileRuntimeConfig = (): Record<string, unknown> => {
-  try {
-    const parsed = yaml.load(readFileSync(path.join(configDir, "agent.yaml"), "utf8"))
-    return isRecord(parsed) ? migrateRuntimeConfig(parsed) as unknown as Record<string, unknown> : {}
-  } catch (error) {
-    console.warn(`[miki] could not load agent.yaml: ${error instanceof Error ? error.message : String(error)}`)
-    return {}
-  }
-}
+// Re-parsed only when agent.yaml changes, and a broken edit keeps the last config that loaded instead of
+// returning {} (which silently reverted every safety setting to its code default).
+const fileRuntimeConfig = createLastGoodFileReader<Record<string, unknown>>(path.join(configDir, "agent.yaml"), {
+  parse: (text) => {
+    const parsed = yaml.load(text)
+    if (!isRecord(parsed)) throw new Error("agent.yaml must contain a mapping at the top level")
+    return migrateRuntimeConfig(parsed) as unknown as Record<string, unknown>
+  },
+  fallback: () => ({}),
+  warn: (message) => console.warn(`[miki] ${message}`),
+})
 // agent.yaml is the human-authored baseline; dashboard edits are an overlay.
 // Previously only SQLite was read, so autonomy silently fell back to defaults.
 const channelSecretVault = () => createWorkspaceSecretVault(configDir)
@@ -1885,7 +1888,21 @@ startStallWatchdog({
   log: (message) => appendGatewayLog(message),
 })
 // A chat message that must queue for a model slot preempts the in-flight ambient decision at once.
-agent.onForegroundWaiting((runId) => { autonomy.preemptForForeground(`chat run ${runId} is waiting for the model`) })
+agent.onForegroundWaiting((runId) => {
+  autonomy.preemptForForeground(`chat run ${runId} is waiting for the model`)
+  // Ambient decisions are cheap to drop, but a goal run holds its slot for its whole life. If the chat message still has
+  // no slot after a short grace period, pause the goal(s) gracefully; they resume right after the reply.
+  const yieldMs = autonomy.foregroundYieldMs()
+  if (yieldMs > 0) {
+    const timer = setTimeout(() => {
+      try {
+        const phase = (agent.runPhases() as Array<{ run_id: string; phase: string }>).find((run) => run.run_id === runId)?.phase
+        if (phase === "waiting_slot") autonomy.yieldGoalsForForeground(`chat run ${runId} has been waiting for an execution slot`)
+      } catch { /* yielding is best effort */ }
+    }, yieldMs)
+    timer.unref?.()
+  }
+})
 app.get("/api/autonomy/status", requireAuth, (_req, res) => res.json({ ...autonomy.status(), stalled_report: agent.runPhases().filter((run: { stalled: boolean }) => run.stalled).map((run: { report: string }) => run.report), model: describeResolution(agent.resolveCurrentModel()) }))
 app.get("/api/autonomy/activity", requireAuth, (req, res) => {
   const limitRaw = Number(req.query.limit ?? 12)

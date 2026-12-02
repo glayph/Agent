@@ -252,10 +252,10 @@ describe("AutonomousSupervisor", () => {
     // Goal runs permit configured fallback routes during provider outages. `undefined`
     // is intentional: only `true` disables the engine's configured fallback chain.
     expect(run.mock.calls[0][0].disableModelFallback).toBeUndefined();
-    // Autonomous goal cycles do not impose per-cycle tool-call or completion-token budgets.
-    expect(run.mock.calls[0][0].maxToolCalls).toBeUndefined();
+    // Goal cycles carry finite per-cycle defaults unless unlimited budgets are explicitly requested (see TODO Stage 3).
+    expect(run.mock.calls[0][0].maxToolCalls).toEqual(expect.any(Number));
     expect(run.mock.calls[0][0].maxCompletionTokens).toBeUndefined();
-    expect(run.mock.calls[0][0].maxTotalTokens).toBeUndefined();
+    expect(run.mock.calls[0][0].maxTotalTokens).toEqual(expect.any(Number));
     expect(goals.get(goal.id)?.status).toBe("completed");
     expect(db.prepare("SELECT status FROM autonomy_goal_runs WHERE run_id=?").get(result.runId)).toEqual({ status: "completed" });
   });
@@ -1051,8 +1051,9 @@ describe("AutonomousSupervisor", () => {
       await decide("startup");
       const prompt = String((run.mock.calls[0][0] as { goal: string }).goal);
       expect(prompt).not.toMatch(/NO_ACTION/);
-      expect(prompt).toMatch(/If there is genuinely no useful work/);
-      expect(prompt).toMatch(/wait for the next environment\/event observation/);
+      // Doing nothing is an allowed outcome; the model is never told to invent work.
+      expect(prompt).toMatch(/or do nothing/);
+      expect(prompt).toMatch(/Do not wait for a new user turn/);
     });
 
     it("treats the literal text NO_ACTION as ordinary inline work, not as a special outcome", async () => {
@@ -1359,9 +1360,11 @@ describe("AutonomousSupervisor", () => {
         const scheduled = mk("Due cron task", 5, "cron");
         goals.update(running, { status: "completed", statusReason: "done" });
         await supervisor.tick("schedule");
-        const status = (id: number) => (db.prepare("SELECT status FROM pursue_goals WHERE id=?").get(id) as { status: string }).status;
-        expect(status(scheduled)).not.toBe("pending");
-        expect(status(selfProposed)).toBe("pending");
+        // "Picked up" means a run was started. The fixture's acceptance file is never created, so a started goal
+        // correctly goes back to pending for a retry; the old assertion on status alone confused that with "not started".
+        const runsOf = (id: number) => (db.prepare("SELECT COUNT(*) c FROM autonomy_goal_runs WHERE goal_id=?").get(id) as { c: number }).c;
+        expect(runsOf(scheduled)).toBeGreaterThan(0);
+        expect(runsOf(selfProposed)).toBe(0);
       });
 
       it("starts self-directed goals without an inactivity countdown by default", async () => {
@@ -1372,7 +1375,7 @@ describe("AutonomousSupervisor", () => {
           .run("recent-assistant", "s", "assistant", "hello back", new Date(nowMs + 1).toISOString());
         const goalId = goals.create({ title: "Explore now", description: "d", priority: 9, source: "curiosity", acceptance: { mode: "all", checks: [{ type: "file_exists", path: "identity/memory/x.md" }] }, replaceExisting: false } as never).id;
         await supervisor.tick("always-active-idle");
-        expect((db.prepare("SELECT status FROM pursue_goals WHERE id=?").get(goalId) as { status: string }).status).not.toBe("pending");
+        expect((db.prepare("SELECT COUNT(*) c FROM autonomy_goal_runs WHERE goal_id=?").get(goalId) as { c: number }).c).toBeGreaterThan(0);
       });
 
       describe("legacy inactivity override (idle_after_seconds)", () => {
@@ -1401,7 +1404,7 @@ describe("AutonomousSupervisor", () => {
           addChat(1);
           const userGoal = mk("user", "Do what the user asked");
           await supervisor.tick("schedule");
-          expect(goalStatus(userGoal)).not.toBe("pending");
+          expect((db.prepare("SELECT COUNT(*) c FROM autonomy_goal_runs WHERE goal_id=?").get(userGoal) as { c: number }).c).toBeGreaterThan(0);
         });
       });
     });
@@ -1814,6 +1817,8 @@ describe("AutonomousSupervisor", () => {
       });
 
       it("holds a finding back inside the minimum gap and sends it when the gap has passed", async () => {
+        // The shipped default is no gap at all (0), so this behaviour must be switched on explicitly.
+        config = { ...config, heartbeat: { ...(config.heartbeat as object), proactive: { enabled: true, decision_interval_seconds: 15, share_min_gap_minutes: 30 } } };
         await share({ ...base, title: "First finding" });
         const held = await share({ ...base, title: "Second finding" });
         expect(held).toMatchObject({ notified: false, queued: true });
@@ -1826,7 +1831,7 @@ describe("AutonomousSupervisor", () => {
       });
 
       it("sends the most important held finding first", async () => {
-        config = { ...config, heartbeat: { ...(config.heartbeat as object), proactive: { enabled: true, decision_interval_seconds: 15 } } };
+        config = { ...config, heartbeat: { ...(config.heartbeat as object), proactive: { enabled: true, decision_interval_seconds: 15, share_min_gap_minutes: 30 } } };
         await share({ ...base, title: "Opening finding" }, 20_000);
         await share({ ...base, title: "Medium finding", importance: 3 }, 20_000);
         await share({ ...base, title: "Top finding", importance: 5 }, 20_000);
@@ -2116,6 +2121,46 @@ describe("AutonomousSupervisor.preemptForForeground", () => {
     expect(supervisor.ambientPreempt).toBeNull();
     expect(supervisor.preemptForForeground("again")).toBe(false);
     expect(logs).toHaveLength(1);
+  });
+});
+
+describe("AutonomousSupervisor.yieldGoalsForForeground", () => {
+  function make(runs: Array<{ id: string; requested?: boolean }>) {
+    const logs: string[] = [];
+    const supervisor = Object.create(AutonomousSupervisor.prototype) as any;
+    supervisor.goalYield = new Map(runs.map((run) => [run.id, { controller: new AbortController(), requested: run.requested ?? false }]));
+    supervisor.options = { log: (line: string) => logs.push(line) };
+    return { supervisor, logs };
+  }
+
+  it("does nothing when no goal run is in flight", () => {
+    const { supervisor } = make([]);
+    expect(supervisor.yieldGoalsForForeground("test")).toBe(0);
+  });
+
+  it("pauses each running goal once and marks it as a yield, not a failure", () => {
+    const { supervisor, logs } = make([{ id: "r1" }, { id: "r2" }]);
+    expect(supervisor.yieldGoalsForForeground("chat run c1 is waiting")).toBe(2);
+    for (const entry of supervisor.goalYield.values()) {
+      expect(entry.requested).toBe(true);
+      expect(entry.controller.signal.aborted).toBe(true);
+      expect(String(entry.controller.signal.reason)).toMatch(/Goal paused: chat run c1 is waiting/);
+    }
+    expect(supervisor.yieldGoalsForForeground("again")).toBe(0);
+    expect(logs).toHaveLength(1);
+  });
+
+  it("skips runs that were already asked to yield", () => {
+    const { supervisor } = make([{ id: "r1", requested: true }, { id: "r2" }]);
+    expect(supervisor.yieldGoalsForForeground("x")).toBe(1);
+  });
+
+  it("reads the grace period and thinking level from heartbeat.proactive with safe defaults", () => {
+    const supervisor = Object.create(AutonomousSupervisor.prototype) as any;
+    supervisor.config = () => ({ foregroundYieldSeconds: 15 });
+    expect(supervisor.foregroundYieldMs()).toBe(15_000);
+    supervisor.config = () => { throw new Error("boom"); };
+    expect(supervisor.foregroundYieldMs()).toBe(15_000);
   });
 });
 

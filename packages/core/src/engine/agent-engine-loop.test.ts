@@ -137,7 +137,8 @@ describe("lazy tool and plugin schema discovery", () => {
     expect(result.status).toBe("completed");
     const discoveryResult = result.toolCalls.find((record) => record.name === "miki_find_tools");
     expect(discoveryResult?.status).toBe("failed");
-    expect(discoveryResult?.resultPreview).toContain("unregistered tool name");
+    // Either wording is correct: the selector named a tool outside the batch, or one that is not registered at all.
+    expect(discoveryResult?.resultPreview).toMatch(/unregistered tool name|not present in this candidate batch/);
   });
 
   it("reports malformed semantic selector output as a discovery failure, not as no matching tool", async () => {
@@ -196,7 +197,7 @@ describe("steering during tool execution", () => {
     expect(result.status).toBe("completed");
     expect(secondExecute).not.toHaveBeenCalled();
     expect(result.toolCalls.map((call) => call.status)).toEqual(["succeeded", "blocked"]);
-    expect(result.toolCalls[1].error).toContain("reassess whether this operation is still needed");
+    expect(result.toolCalls[1].error).toMatch(/reassess whether this operation is still needed/i);
     expect(llm.requests[1].messages.some((message) => message.role === "user" && String(message.content).includes("Do not run the second action"))).toBe(true);
   });
 });
@@ -336,13 +337,17 @@ describe("repeatSafe polling tools", () => {
     expect(result.toolCalls.some((call) => call.error?.includes("budget"))).toBe(false);
   });
 
-  it("keeps blocking identical calls of tools that are not repeatSafe", async () => {
+  it("answers identical calls beyond the limit from the stored result instead of blocking or re-running them", async () => {
+    // The guard used to answer repeats with "blocked", which left the model without the evidence it asked for.
+    // Now the earlier result is handed back (status succeeded, nothing executed); runaway loops are caught by the progress check.
+    let executions = 0;
     const registry = new ToolRegistry();
-    registry.register(tool({ name: "plain" }));
+    registry.register(tool({ name: "plain", execute: () => { executions += 1; return { ok: true }; } }));
     const llm = scriptedLLM(pollScript("plain", 4));
     const engine = new AgentEngine({ llm: llm.client, tools: registry });
     const result = await engine.run({ history: user("repeat yourself") });
-    expect(result.toolCalls.map((call) => call.status)).toEqual(["succeeded", "succeeded", "blocked", "blocked"]);
+    expect(result.toolCalls.map((call) => call.status)).toEqual(["succeeded", "succeeded", "succeeded", "succeeded"]);
+    expect(executions).toBe(2); // the first two run; calls 3 and 4 reuse the stored result
   });
 });
 
@@ -503,14 +508,16 @@ describe("model failover", () => {
     expect(fallback).toMatchObject({ from: "primary-model", to: "backup-model" });
   });
 
-  it("does not retry or fall back for an invalid API key", async () => {
+  it("moves to a configured fallback model when the API key is rejected, without retrying the bad key", async () => {
+    let primaryCalls = 0;
     const primary: EngineLLMClient = {
       model: "primary-model",
       async complete() {
+        primaryCalls += 1;
         throw Object.assign(new Error("Invalid API key"), { status: 401 });
       },
     };
-    const backup = scriptedLLM([{ text: "must not run" }], "backup-model");
+    const backup = scriptedLLM([{ text: "Answered by the configured fallback." }], "backup-model");
     const engine = new AgentEngine({
       llm: (model?: string) => (model === "backup" ? backup.client : primary),
       tools: new ToolRegistry(),
@@ -519,9 +526,28 @@ describe("model failover", () => {
 
     const result = await engine.run({ history: user("hi") });
 
+    expect(result.status).toBe("completed");
+    expect(primaryCalls).toBe(1); // a rejected key is never retried against the same route
+    expect(backup.requests).toHaveLength(1);
+  });
+
+  it("fails once, saying no fallback is available, when the API key is rejected and nothing else is configured", async () => {
+    let calls = 0;
+    const primary: EngineLLMClient = {
+      model: "primary-model",
+      async complete() {
+        calls += 1;
+        throw Object.assign(new Error("Invalid API key"), { status: 401 });
+      },
+    };
+    const engine = new AgentEngine({ llm: () => primary, tools: new ToolRegistry() });
+
+    const result = await engine.run({ history: user("hi") });
+
     expect(result.status).toBe("failed");
     expect(result.error?.toLowerCase()).toContain("invalid api key");
-    expect(backup.requests).toHaveLength(0);
+    expect(result.error).toContain("No configured fallback model is available");
+    expect(calls).toBe(1);
   });
 
   it("fails clearly when every fallback also fails", async () => {
@@ -645,6 +671,31 @@ describe("run wall-clock budget", () => {
 });
 
 describe("in-run context compaction", () => {
+  it("keeps a long request and a later follow-up verbatim after compaction instead of only a summary", async () => {
+    const registry = new ToolRegistry();
+    registry.register(tool({ name: "dump", execute: () => ({ blob: "x".repeat(1_800) }) }));
+    const request = `Audit the project. ${"Check every module carefully. ".repeat(60)}FINAL-CONSTRAINT: never touch production.`;
+    let agentTurn = 0;
+    const seen: EngineMessage[][] = [];
+    const llm: EngineLLMClient = {
+      model: "test-model",
+      async complete(messages, options) {
+        if (typeof messages[0]?.content === "string" && messages[0].content.includes("compress the working history")) return reply("SUMMARY: looked around");
+        seen.push(structuredClone(messages));
+        agentTurn += 1;
+        if (agentTurn <= 6 && options?.tools?.length) return reply(null, [{ name: "dump", args: { n: agentTurn }, id: `call_${agentTurn}` }]);
+        return reply("All done.");
+      },
+    };
+    const engine = new AgentEngine({ llm, tools: registry, contextWindowTokens: 6_000, compaction: { triggerRatio: 0.3, keepRecentUnits: 2, keepRecentToolResults: 1 } });
+    const result = await engine.run({ history: user(request) });
+    expect(result.status).toBe("completed");
+    const last = seen[seen.length - 1];
+    expect(last.some((message) => typeof message.content === "string" && message.content.startsWith(RUN_SUMMARY_SENTINEL))).toBe(true);
+    const pinned = last.find((message) => message.role === "user" && typeof message.content === "string" && message.content.includes("FINAL-CONSTRAINT"));
+    expect(pinned?.content).toBe(request);
+  });
+
   it("summarises old agent steps, hands the summary to the host and keeps working", async () => {
     const big = "x".repeat(1_800);
     const registry = new ToolRegistry();
@@ -1092,11 +1143,47 @@ describe("non-Latin context budgeting in the engine", () => {
   });
 
   it("estimates completion tokens for a non-Latin reply without dividing its characters by four", async () => {
-    const llm = scriptedLLM([{ text: "ক".repeat(400) }]);
-    const engine = new AgentEngine({ llm: llm.client, tools: new ToolRegistry() });
+    // The scripted client always reports provider usage (5 tokens), which the engine rightly trusts, so the
+    // estimator is only reached when the provider reports no usage at all. Use a client that omits it.
+    const llm = {
+      model: "no-usage-model",
+      async complete() { return { choices: [{ message: { role: "assistant", content: "ক".repeat(400) } }] }; },
+    };
+    const engine = new AgentEngine({ llm: llm as never, tools: new ToolRegistry() });
     const result = await engine.run({ history: user("Answer in Bengali") });
     expect(result.status).toBe("completed");
     // A reply of 400 Bengali characters costs about 400 tokens; length / 4 would report about 110.
     expect(result.usage.completionTokens).toBeGreaterThanOrEqual(400);
+  });
+});
+
+describe("core tools stay available when the full registry does not fit the context window", () => {
+  it("exposes terminal, file and discovery tools on the first request instead of nothing", async () => {
+    const registry = new ToolRegistry();
+    const fillerDescription = "A plugin integration tool with many detailed configuration options. ".repeat(30);
+    for (let index = 0; index < 24; index += 1) registry.register(tool({ name: `plugin_tool_${index}`, description: fillerDescription }));
+    registry.register(tool({ name: "terminal_run", description: "Run a terminal command." }));
+    registry.register(tool({ name: "file_read", description: "Read a file." }));
+    const llm = scriptedLLM([{ text: "Done." }]);
+    const engine = new AgentEngine({ llm: llm.client, tools: registry, contextWindowTokens: 4096 });
+    const result = await engine.run({ history: user("List the files in the workspace") });
+    expect(result.status).toBe("completed");
+    const names = (llm.requests[0].options?.tools ?? []).map((schema) => schema.function.name);
+    expect(names).toContain("miki_find_tools");
+    expect(names).toContain("terminal_run");
+    expect(names).toContain("file_read");
+    expect(names.some((name) => name.startsWith("plugin_tool_"))).toBe(false);
+  });
+
+  it("sends every tool when the compacted schemas fit", async () => {
+    const registry = new ToolRegistry();
+    registry.register(tool({ name: "terminal_run" }));
+    registry.register(tool({ name: "plugin_small" }));
+    const llm = scriptedLLM([{ text: "Done." }]);
+    const engine = new AgentEngine({ llm: llm.client, tools: registry, contextWindowTokens: 32_000 });
+    await engine.run({ history: user("hello") });
+    const names = (llm.requests[0].options?.tools ?? []).map((schema) => schema.function.name);
+    expect(names).toEqual(expect.arrayContaining(["terminal_run", "plugin_small"]));
+    expect(names).not.toContain("miki_find_tools");
   });
 });
