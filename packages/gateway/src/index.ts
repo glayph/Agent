@@ -18,6 +18,7 @@ import { isIP } from "node:net"
 import Database from "better-sqlite3"
 import { WebSocketServer, type WebSocket } from "ws"
 import * as yaml from "js-yaml"
+import { createLastGoodFileReader } from "./config/last-good-file-reader.js"
 import { createAgentRuntime, createWsEventMapper } from "./agent/agent-runtime.js"
 import { testCommandPatterns } from "@miki/core/plugins/tools"
 import { createFileManagerRouter, FileManagerError } from "@miki/core/file-manager"
@@ -1162,15 +1163,17 @@ app.post("/api/models/fetch", async (req, res) => {
 })
 const isRecord = (value: unknown): value is Record<string, unknown> => Boolean(value && typeof value === "object" && !Array.isArray(value))
 const deepMerge = (base: Record<string, unknown>, incoming: Record<string, unknown>): Record<string, unknown> => { const out: Record<string, unknown> = { ...base }; for (const [key, value] of Object.entries(incoming)) { const current = out[key]; if (isRecord(current) && isRecord(value)) out[key] = deepMerge(current, value); else out[key] = value } return out }
-const fileRuntimeConfig = (): Record<string, unknown> => {
-  try {
-    const parsed = yaml.load(readFileSync(path.join(configDir, "agent.yaml"), "utf8"))
-    return isRecord(parsed) ? migrateRuntimeConfig(parsed) as unknown as Record<string, unknown> : {}
-  } catch (error) {
-    console.warn(`[miki] could not load agent.yaml: ${error instanceof Error ? error.message : String(error)}`)
-    return {}
-  }
-}
+// Re-parsed only when agent.yaml changes, and a broken edit keeps the last config that loaded instead of
+// returning {} (which silently reverted every safety setting to its code default).
+const fileRuntimeConfig = createLastGoodFileReader<Record<string, unknown>>(path.join(configDir, "agent.yaml"), {
+  parse: (text) => {
+    const parsed = yaml.load(text)
+    if (!isRecord(parsed)) throw new Error("agent.yaml must contain a mapping at the top level")
+    return migrateRuntimeConfig(parsed) as unknown as Record<string, unknown>
+  },
+  fallback: () => ({}),
+  warn: (message) => console.warn(`[miki] ${message}`),
+})
 // agent.yaml is the human-authored baseline; dashboard edits are an overlay.
 // Previously only SQLite was read, so autonomy silently fell back to defaults.
 const channelSecretVault = () => createWorkspaceSecretVault(configDir)

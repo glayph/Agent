@@ -2162,8 +2162,11 @@ export class AgentEngine {
     const parallelSetting = this.options.parallelToolCalls;
     const parallel = (typeof parallelSetting === "function" ? parallelSetting() : parallelSetting) !== false;
     const maxParallelSetting = this.options.maxParallelToolCalls;
-    const configuredParallel = Math.floor(typeof maxParallelSetting === "function" ? maxParallelSetting() : maxParallelSetting ?? availableParallelism());
-    const maxParallel = Number.isSafeInteger(configuredParallel) && configuredParallel > 0 ? configuredParallel : Math.max(1, availableParallelism());
+    // Parallel calls are read-only tools (web fetch, file reads, searches) that wait on I/O, not on the CPU, so the
+    // default must not shrink with the core count: a 1-2 vCPU VM used to run every read one after another.
+    const defaultParallel = Math.min(8, Math.max(4, availableParallelism()));
+    const configuredParallel = Math.floor(typeof maxParallelSetting === "function" ? maxParallelSetting() : maxParallelSetting ?? defaultParallel);
+    const maxParallel = Number.isSafeInteger(configuredParallel) && configuredParallel > 0 ? configuredParallel : defaultParallel;
     let budgetHit: string | undefined;
     let index = 0;
     while (index < calls.length) {
