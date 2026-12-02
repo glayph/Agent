@@ -508,14 +508,16 @@ describe("model failover", () => {
     expect(fallback).toMatchObject({ from: "primary-model", to: "backup-model" });
   });
 
-  it("does not retry or fall back for an invalid API key", async () => {
+  it("moves to a configured fallback model when the API key is rejected, without retrying the bad key", async () => {
+    let primaryCalls = 0;
     const primary: EngineLLMClient = {
       model: "primary-model",
       async complete() {
+        primaryCalls += 1;
         throw Object.assign(new Error("Invalid API key"), { status: 401 });
       },
     };
-    const backup = scriptedLLM([{ text: "must not run" }], "backup-model");
+    const backup = scriptedLLM([{ text: "Answered by the configured fallback." }], "backup-model");
     const engine = new AgentEngine({
       llm: (model?: string) => (model === "backup" ? backup.client : primary),
       tools: new ToolRegistry(),
@@ -524,9 +526,28 @@ describe("model failover", () => {
 
     const result = await engine.run({ history: user("hi") });
 
+    expect(result.status).toBe("completed");
+    expect(primaryCalls).toBe(1); // a rejected key is never retried against the same route
+    expect(backup.requests).toHaveLength(1);
+  });
+
+  it("fails once, saying no fallback is available, when the API key is rejected and nothing else is configured", async () => {
+    let calls = 0;
+    const primary: EngineLLMClient = {
+      model: "primary-model",
+      async complete() {
+        calls += 1;
+        throw Object.assign(new Error("Invalid API key"), { status: 401 });
+      },
+    };
+    const engine = new AgentEngine({ llm: () => primary, tools: new ToolRegistry() });
+
+    const result = await engine.run({ history: user("hi") });
+
     expect(result.status).toBe("failed");
     expect(result.error?.toLowerCase()).toContain("invalid api key");
-    expect(backup.requests).toHaveLength(0);
+    expect(result.error).toContain("No configured fallback model is available");
+    expect(calls).toBe(1);
   });
 
   it("fails clearly when every fallback also fails", async () => {
@@ -650,6 +671,31 @@ describe("run wall-clock budget", () => {
 });
 
 describe("in-run context compaction", () => {
+  it("keeps a long request and a later follow-up verbatim after compaction instead of only a summary", async () => {
+    const registry = new ToolRegistry();
+    registry.register(tool({ name: "dump", execute: () => ({ blob: "x".repeat(1_800) }) }));
+    const request = `Audit the project. ${"Check every module carefully. ".repeat(60)}FINAL-CONSTRAINT: never touch production.`;
+    let agentTurn = 0;
+    const seen: EngineMessage[][] = [];
+    const llm: EngineLLMClient = {
+      model: "test-model",
+      async complete(messages, options) {
+        if (typeof messages[0]?.content === "string" && messages[0].content.includes("compress the working history")) return reply("SUMMARY: looked around");
+        seen.push(structuredClone(messages));
+        agentTurn += 1;
+        if (agentTurn <= 6 && options?.tools?.length) return reply(null, [{ name: "dump", args: { n: agentTurn }, id: `call_${agentTurn}` }]);
+        return reply("All done.");
+      },
+    };
+    const engine = new AgentEngine({ llm, tools: registry, contextWindowTokens: 6_000, compaction: { triggerRatio: 0.3, keepRecentUnits: 2, keepRecentToolResults: 1 } });
+    const result = await engine.run({ history: user(request) });
+    expect(result.status).toBe("completed");
+    const last = seen[seen.length - 1];
+    expect(last.some((message) => typeof message.content === "string" && message.content.startsWith(RUN_SUMMARY_SENTINEL))).toBe(true);
+    const pinned = last.find((message) => message.role === "user" && typeof message.content === "string" && message.content.includes("FINAL-CONSTRAINT"));
+    expect(pinned?.content).toBe(request);
+  });
+
   it("summarises old agent steps, hands the summary to the host and keeps working", async () => {
     const big = "x".repeat(1_800);
     const registry = new ToolRegistry();

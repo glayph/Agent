@@ -124,6 +124,44 @@ export interface CompactionOutcome {
  * there is nothing worth compacting or the summary could not be produced, in
  * which case the caller falls back to plain trimming.
  */
+/** The user's original task is kept verbatim up to this many characters; longer requests keep their head and tail. */
+const PINNED_TASK_CHARS = 4_000;
+/** Later user messages (follow-ups, steering) are kept verbatim, newest first, up to this many characters in total. */
+const PINNED_FOLLOW_UP_CHARS = 2_000;
+
+/**
+ * Compaction folds old history into an LLM-written summary, and that used to include the user's own words: only a
+ * 1,000-character "Task objective" and a lossy summary survived, so in a long run the agent drifted from a detailed
+ * request. The user's instructions are never summarised away; the task and the newest follow-ups stay as real user
+ * messages next to the summary.
+ */
+function pinnedUserMessages(dropped: EngineMessage[][]): EngineMessage[] {
+  const users = dropped.flat().filter((message) =>
+    message.role === "user"
+    && typeof message.content === "string"
+    && message.content.trim() !== ""
+    && !message.content.startsWith(RUN_SUMMARY_SENTINEL));
+  if (users.length === 0) return [];
+  const keep = new Map<EngineMessage, EngineMessage>();
+  const first = users[0];
+  const firstText = String(first.content);
+  if (firstText.length <= PINNED_TASK_CHARS) keep.set(first, first);
+  else {
+    const marker = "\n…[middle of a long request omitted after compaction]…\n";
+    const room = PINNED_TASK_CHARS - marker.length;
+    const head = Math.floor(room * 0.7);
+    keep.set(first, { ...first, content: `${firstText.slice(0, head)}${marker}${firstText.slice(-(room - head))}` });
+  }
+  let budget = PINNED_FOLLOW_UP_CHARS;
+  for (let index = users.length - 1; index > 0; index -= 1) {
+    const length = String(users[index].content).length;
+    if (length > budget) continue;
+    keep.set(users[index], users[index]);
+    budget -= length;
+  }
+  return users.filter((message) => keep.has(message)).map((message) => keep.get(message)!);
+}
+
 export async function compactRunContext(input: CompactionInput): Promise<CompactionOutcome | undefined> {
   const keepRecent = Math.max(1, input.keepRecentUnits ?? 4);
   const system = input.messages.filter((message) => message.role === "system");
@@ -196,7 +234,7 @@ export async function compactRunContext(input: CompactionInput): Promise<Compact
       summary,
   };
   return {
-    messages: [...system, note, ...kept.flat()],
+    messages: [...system, ...pinnedUserMessages(dropped), note, ...kept.flat()],
     summary,
     droppedMessages: dropped.reduce((count, unit) => count + unit.length, 0),
   };
