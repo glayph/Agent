@@ -136,9 +136,6 @@ export function ChannelCatalogPage() {
       />
       <div className="min-h-0 flex-1 overflow-y-auto px-4 pb-10 sm:px-6" data-miki-page-body="true">
         <div className="mx-auto w-full max-w-4xl space-y-5 pt-4">
-          <p className="text-muted-foreground text-sm">
-            {t("channels.catalog.description")}
-          </p>
           <Input
             value={search}
             onChange={(event) => setSearch(event.target.value)}

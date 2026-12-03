@@ -56,7 +56,6 @@ export function OneBotForm({
     <div className="space-y-6">
       <ChannelSection
         title={t("channels.section.credentials")}
-        description={t("channels.section.credentialsDesc")}
       >
         <ChannelFieldCard>
           <Field
@@ -76,7 +75,6 @@ export function OneBotForm({
 
       <ChannelSection
         title={t("channels.section.access")}
-        description={t("channels.section.accessDesc")}
       >
         <ChannelFieldCard>
           <ChannelArrayListField
@@ -96,7 +94,6 @@ export function OneBotForm({
       <ChannelSection
         collapsible
         title={t("channels.section.advanced")}
-        description={t("channels.section.advancedDesc")}
       >
         <ChannelFieldCard>
           <Field

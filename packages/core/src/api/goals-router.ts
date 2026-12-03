@@ -313,7 +313,7 @@ export function createGoalTools(store: GoalStore, policy: GoalAcceptancePolicy =
   return [
     {
       name: "goal_create",
-      description: "Create a persistent pursue goal. The acceptance object is required by default and must be deterministic: {mode:'all'|'any',checks:[{type:'file_exists',path:'...'}|{type:'file_contains',path:'...',text:'...'}|{type:'http_status',url:'...',expected_status:200}|{type:'tool_called',name:'...',status:'succeeded'}]}. Include at least one independent evidence check; a generic metric, prose criterion, or empty checks array is invalid. Complex objectives remain active across turns until completed, blocked, cancelled, or replaced.",
+      description: "Create a persistent pursue goal. The acceptance object is required by default and must be deterministic: {mode:'all'|'any',checks:[{type:'file_exists',path:'...'}|{type:'file_contains',path:'...',text:'...'}|{type:'http_status',url:'...',expectedStatus:200}|{type:'tool_called',name:'...',status:'succeeded'}]}. Include at least one independent evidence check; a generic metric, prose criterion, or empty checks array is invalid. Complex objectives remain active across turns until completed, blocked, cancelled, or replaced.",
       risk: "config_write",
       approval: "required",
       parameters: {

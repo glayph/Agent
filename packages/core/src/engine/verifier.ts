@@ -27,8 +27,19 @@ export function buildEvidence(
   maxChars = 700,
 ): string {
   const tools = messages.filter((message) => message.role === "tool");
-  return tools
-    .slice(-maxMessages)
+  if (tools.length <= maxMessages) {
+    return tools
+      .map((message) => `[${message.name ?? "tool"}] ${truncate(String(message.content ?? ""), maxChars)}`)
+      .join("\n");
+  }
+  const recent = tools.slice(-maxMessages);
+  const recentSet = new Set(recent);
+  const criticalBudget = Math.max(1, Math.floor(maxMessages / 2));
+  const earlierCritical = tools
+    .filter((message) => !recentSet.has(message) && /("ok"\s*:\s*false|\[ACTION VERIFICATION:\s*(?:FAILED|NEEDS_MORE_EVIDENCE)|error|failed)/i.test(String(message.content ?? "")))
+    .slice(-criticalBudget);
+  const combined = [...earlierCritical, ...recent.slice(-(maxMessages - earlierCritical.length))];
+  return combined
     .map((message) => `[${message.name ?? "tool"}] ${truncate(String(message.content ?? ""), maxChars)}`)
     .join("\n");
 }
@@ -52,8 +63,10 @@ export function parseVerdict(text: string): AnswerVerdict | null {
         .map((issue) => issue.trim().slice(0, 300))
         .slice(0, 5)
     : [];
-  // A "not ok" verdict without a concrete issue gives the model nothing to fix.
-  if (!value.ok && issues.length === 0) return { ok: true, issues: [] };
+  // Never silently flip a negative verdict to ok; supply a fallback issue so the model can re-check.
+  if (!value.ok && issues.length === 0) {
+    return { ok: false, issues: ["The verifier flagged an issue without specific details."] };
+  }
   return { ok: value.ok, issues: value.ok ? [] : issues };
 }
 

@@ -72,7 +72,7 @@ export function ModelsPage() {
 
     setSettingDefaultIndex(model.index)
     try {
-      await setDefaultModel(model.model_name)
+      await setDefaultModel(model.index)
       await fetchModels()
       const gateway = await refreshGatewayState({ force: true })
       showSaveSuccessOrRestartToast(
@@ -166,12 +166,6 @@ export function ModelsPage() {
               </span>
             </div>
           )}
-          <p
-            data-text-role="supporting"
-            className="text-muted-foreground mt-1 text-sm"
-          >
-            {t("models.description")}
-          </p>
           {!loading && providerOptions.length === 0 && (
             <p
               data-text-role="supporting"
@@ -227,6 +221,11 @@ export function ModelsPage() {
                 />
               ),
             )}
+            {!providerGroups.some((g) => g.provider.isLocal) && (
+              <div className="mt-6">
+                <SpeechToTextModels />
+              </div>
+            )}
           </div>
         )}
       </div>
@@ -258,6 +257,8 @@ export function ModelsPage() {
         open={catalogOpen}
         onClose={() => setCatalogOpen(false)}
         onModelAdded={fetchModels}
+        existingModelNames={models.map((model) => model.model_name)}
+        existingModels={models}
         providerOptions={providerOptions}
       />
     </div>

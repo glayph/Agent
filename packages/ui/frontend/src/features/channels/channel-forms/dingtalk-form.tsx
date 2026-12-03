@@ -31,7 +31,6 @@ export function DingTalkForm({
     <div className="space-y-6">
       <ChannelSection
         title={t("channels.section.credentials")}
-        description={t("channels.section.credentialsDesc")}
       >
         <ChannelFieldCard>
           <Field
@@ -57,7 +56,6 @@ export function DingTalkForm({
       <ChannelSection
         collapsible
         title={t("channels.section.advanced")}
-        description={t("channels.section.advancedDesc")}
       >
         <ChannelFieldCard>
           <Field

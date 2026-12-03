@@ -17,6 +17,8 @@ export type MonitorNodeType =
   | "tool" | "skill" | "plugin" | "file" | "command" | "pattern" | "system"
   | "browser" | "computer" | "terminal" | "memory" | "mcp" | "search"
   | "goal" | "workflow" | "agent"
+  | "cron" | "heartbeat" | "planner" | "verifier" | "subagent"
+  | "discovery" | "channel" | "approval" | "database" | "http" | "learning"
 
 export type MonitorNodeUIState = "minimized" | "expanded"
 
@@ -43,6 +45,7 @@ export interface MonitorNode {
   outputPreview?: string
   attempt?: number
   durationMs?: number
+  effectConfirmed?: boolean
   error?: string
   createdAt: number
   updatedAt: number
@@ -203,7 +206,7 @@ export function restoreMonitorHistory(raw: string | null, now = Date.now()): Mon
         ...(typeof value.speedClass === "string" ? { speedClass: value.speedClass } : {}),
       }
     }
-    const validTypes = new Set<MonitorNodeType>(["tool", "skill", "plugin", "file", "command", "pattern", "system", "browser", "computer", "terminal", "memory", "mcp", "search", "goal", "workflow", "agent"])
+    const validTypes = new Set<MonitorNodeType>(["tool", "skill", "plugin", "file", "command", "pattern", "system", "browser", "computer", "terminal", "memory", "mcp", "search", "goal", "workflow", "agent", "cron", "heartbeat", "planner", "verifier", "subagent", "discovery", "channel", "approval", "database", "http", "learning"])
     const validStatuses = new Set<MonitorNodeStatus>(["pending", "running", "retrying", "completed", "failed"])
     const nodes: MonitorState["nodes"] = {}
     for (const [id, value] of Object.entries(parsed.nodes)) {
@@ -296,7 +299,7 @@ export function hydrateMonitorHistory(snapshot: {
   edges?: unknown[]
 }, includeTerminal = false) {
   const current = store.get(monitorAtom)
-  const validTypes = new Set<MonitorNodeType>(["tool", "skill", "plugin", "file", "command", "pattern", "system", "browser", "computer", "terminal", "memory", "mcp", "search", "goal", "workflow", "agent"])
+  const validTypes = new Set<MonitorNodeType>(["tool", "skill", "plugin", "file", "command", "pattern", "system", "browser", "computer", "terminal", "memory", "mcp", "search", "goal", "workflow", "agent", "cron", "heartbeat", "planner", "verifier", "subagent", "discovery", "channel", "approval", "database", "http", "learning"])
   const validStatuses = new Set<MonitorNodeStatus>(["pending", "running", "retrying", "completed", "failed"])
   const runs: MonitorState["runs"] = {}
   for (const raw of snapshot.runs ?? []) {

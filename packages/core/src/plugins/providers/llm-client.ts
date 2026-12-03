@@ -103,6 +103,7 @@ async function readChatCompletionStream(
   let content = "";
   let finishReason: string | undefined;
   let usage: LLMResponse["usage"];
+  let reasoningContent = "";
   let messageExtraContent: Record<string, unknown> | undefined;
   let sawFirstDataEvent = false;
   const firstTokenDeadline = profile.firstTokenMs > 0 ? Date.now() + profile.firstTokenMs : 0;
@@ -116,6 +117,8 @@ async function readChatCompletionStream(
       finish_reason?: string;
       delta?: {
         content?: unknown;
+        reasoning_content?: unknown;
+        reasoning?: unknown;
         extra_content?: unknown;
         tool_calls?: Array<{
           index?: number;
@@ -140,6 +143,10 @@ async function readChatCompletionStream(
     if (!choice) return;
     if (choice.finish_reason) finishReason = choice.finish_reason;
     const delta = choice.delta ?? {};
+    const reasoningDelta = typeof delta.reasoning_content === "string"
+      ? delta.reasoning_content
+      : typeof delta.reasoning === "string" ? delta.reasoning : "";
+    if (reasoningDelta) reasoningContent += reasoningDelta;
     if (typeof delta.content === "string" && delta.content) {
       content += delta.content;
       try { onTextDelta(delta.content); } catch { /* a broken listener must never break the run */ }
@@ -196,7 +203,7 @@ async function readChatCompletionStream(
   return {
     choices: [{
       index: 0,
-      message: { role: "assistant", content: content || (completeCalls.length ? null : ""), ...(completeCalls.length ? { tool_calls: completeCalls } : {}), ...(messageExtraContent ? { extra_content: messageExtraContent } : {}) },
+      message: { role: "assistant", content: content || (completeCalls.length ? null : ""), ...(reasoningContent ? { reasoning_content: reasoningContent } : {}), ...(completeCalls.length ? { tool_calls: completeCalls } : {}), ...(messageExtraContent ? { extra_content: messageExtraContent } : {}) },
       finish_reason: finishReason ?? (completeCalls.length ? "tool_calls" : "stop"),
     }],
     ...(usage ? { usage } : {}),
@@ -208,6 +215,16 @@ async function readChatCompletionStream(
  * gateway can talk to OpenAI, Gemini's compatibility endpoint, OpenRouter,
  * Ollama, llama.cpp and similar servers without any vendor SDK.
  */
+function mapThinkingToReasoningEffort(level: unknown): string | undefined {
+  if (typeof level !== "string") return undefined;
+  const normalized = level.trim().toLowerCase();
+  if (!normalized) return undefined;
+  if (normalized === "off" || normalized === "none") return "none";
+  if (normalized === "adaptive" || normalized === "auto") return "medium";
+  if (["minimal", "low", "medium", "high", "xhigh", "max"].includes(normalized)) return normalized;
+  return undefined;
+}
+
 function reportsUnsupportedField(payload: unknown, field: string): boolean {
   if (!payload || typeof payload !== "object" || Array.isArray(payload)) return false;
   const root = payload as Record<string, unknown>;
@@ -253,7 +270,9 @@ export function createFetchLLMClient(options: FetchLLMClientOptions): EngineLLMC
       if (callOptions.json) body.response_format = { type: "json_object" };
       if (typeof callOptions.temperature === "number") body.temperature = callOptions.temperature;
       if (typeof callOptions.maxCompletionTokens === "number") body.max_completion_tokens = callOptions.maxCompletionTokens;
-      if (callOptions.thinkingLevel) body.thinking_level = callOptions.thinkingLevel;
+      const mappedEffort = mapThinkingToReasoningEffort(callOptions.thinkingLevel ?? body.thinking_level);
+      if (mappedEffort && body.reasoning_effort === undefined) body.reasoning_effort = mappedEffort;
+      delete body.thinking_level;
       // Real-time streaming: for plain-text turns the caller wants to watch, and always for local servers,
       // where idle detection replaces a total timeout that would cut off long generations.
       const local = isLocalBaseUrl(base);
@@ -346,10 +365,12 @@ export function createFetchLLMClient(options: FetchLLMClientOptions): EngineLLMC
             if (requestTimer) clearTimeout(requestTimer);
             return payload;
           }
-          const unsupportedThinking = Boolean(callOptions.thinkingLevel)
-            && response.status === 400
-            && reportsUnsupportedField(payload, "thinking_level");
+          const unsupportedThinking = response.status === 400 && (
+            (Object.hasOwn(body, "reasoning_effort") && reportsUnsupportedField(payload, "reasoning_effort"))
+            || (Object.hasOwn(body, "thinking_level") && reportsUnsupportedField(payload, "thinking_level"))
+          );
           if (unsupportedThinking) {
+            delete body.reasoning_effort;
             delete body.thinking_level;
             // Retry once immediately without the optional provider-specific field.
             const fallback = await doFetch(`${base}/chat/completions`, {
@@ -448,7 +469,9 @@ export function createRegistryLLMClient(
       if (callOptions.json) extra.response_format = { type: "json_object" };
       if (typeof callOptions.temperature === "number") extra.temperature = callOptions.temperature;
       if (typeof callOptions.maxCompletionTokens === "number") extra.max_completion_tokens = callOptions.maxCompletionTokens;
-      if (callOptions.thinkingLevel) extra.thinking_level = callOptions.thinkingLevel;
+      const mappedEffort = mapThinkingToReasoningEffort(callOptions.thinkingLevel ?? extra.thinking_level);
+      if (mappedEffort && extra.reasoning_effort === undefined) extra.reasoning_effort = mappedEffort;
+      delete extra.thinking_level;
       return registry.complete(model, messages, {
         extra,
         timeoutMs: callOptions.timeoutMs ?? options.timeoutMs,

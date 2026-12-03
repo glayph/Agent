@@ -47,7 +47,7 @@ function parseActionVerification(text: string): ActionVerification | null {
  * cannot call tools and must request more evidence when a write only reports
  * that it was accepted or started.
  */
-export async function verifyToolAction(input: VerifyActionInput): Promise<ActionVerification | null> {
+function tryDeterministicVerification(input: VerifyActionInput): ActionVerification | null {
   if (input.effectConfirmed === false) {
     return {
       status: "failed",
@@ -55,6 +55,33 @@ export async function verifyToolAction(input: VerifyActionInput): Promise<Action
       evidence: [truncate(redactSecrets(input.result), 240)],
     };
   }
+  const raw = input.result.trim();
+  if (!raw) return null;
+  try {
+    const parsed = JSON.parse(raw) as Record<string, unknown>;
+    if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+      if (parsed.ok === false || (typeof parsed.error === "string" && parsed.error.trim().length > 0)) {
+        return {
+          status: "failed",
+          reason: truncate(redactSecrets(String(parsed.error || "Tool returned ok: false.")), 300),
+          evidence: [truncate(redactSecrets(raw), 240)],
+        };
+      }
+      if (parsed.ok === true && (parsed.exitCode === 0 || parsed.written === true || parsed.saved === true || typeof parsed.path === "string")) {
+        return {
+          status: "verified",
+          reason: "Deterministic post-condition confirmed structured tool success.",
+          evidence: [truncate(redactSecrets(raw), 240)],
+        };
+      }
+    }
+  } catch { /* non-JSON tool output falls through to LLM verifier */ }
+  return null;
+}
+
+export async function verifyToolAction(input: VerifyActionInput): Promise<ActionVerification | null> {
+  const deterministic = tryDeterministicVerification(input);
+  if (deterministic) return deterministic;
   try {
     const response = await input.llm.complete([
       {

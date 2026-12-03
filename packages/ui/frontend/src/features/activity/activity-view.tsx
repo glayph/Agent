@@ -747,7 +747,6 @@ export function ActivityView() {
             <span>{t("pages.activity.lastDecision", { defaultValue: "Last decision" })}: {idleLoop.last_decision_at ? new Date(idleLoop.last_decision_at).toLocaleTimeString(i18n.resolvedLanguage) : t("pages.activity.never", { defaultValue: "Not yet" })}</span>
           </div>
         )}
-        <p className="text-muted-foreground mt-2 text-xs">{t("pages.activity.idleModeInfo", { defaultValue: "Meaningful events and completed goals wake Miki immediately. The quiet interval is used only when the environment has no new event." })}</p>
       </Card>
 
       <Card title="Autonomous provider activity">

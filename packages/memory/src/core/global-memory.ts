@@ -97,6 +97,8 @@ export interface GlobalMemory {
    * ranking comes from the memory engine (graph relations, activation, embeddings).
    */
   search(query: string, origin: TurnOrigin, limit: number): GlobalMemoryHit[];
+  /** Pin or update the live working-memory anchor (owner-only). */
+  updateAnchor?(input: { situation?: string; entities?: string[]; context?: string }, origin: TurnOrigin): boolean;
   /** Remember a finished turn. Returns whether it was written. */
   recordTurn(turn: RecordedTurn): boolean;
   /**
@@ -184,6 +186,25 @@ export function createGlobalMemory(deps: GlobalMemoryDeps): GlobalMemory {
       } catch (error) {
         log("global_memory.extract_failed", { error: error instanceof Error ? error.message : String(error) });
         return empty;
+      }
+    },
+
+    updateAnchor(input, origin) {
+      if (!isOwnerOrigin(origin, deps.getConfig())) return false;
+      try {
+        const integration = deps.getIntegration() as (AgentMemoryIntegration & {
+          updateWorkingContext?: (arg: { situation?: string; entities?: string[]; context?: string }) => unknown;
+        }) | null | undefined;
+        if (!integration?.updateWorkingContext) return false;
+        integration.updateWorkingContext({
+          ...(input.situation !== undefined ? { situation: clip(input.situation, 400) } : {}),
+          ...(input.entities !== undefined ? { entities: input.entities.map((e) => clip(e, 120)).filter(Boolean) } : {}),
+          ...(input.context !== undefined ? { context: clip(input.context, 800) } : {}),
+        });
+        return true;
+      } catch (error) {
+        log("global_memory.anchor_failed", { error: error instanceof Error ? error.message : String(error) });
+        return false;
       }
     },
 

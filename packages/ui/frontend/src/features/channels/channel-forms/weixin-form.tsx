@@ -53,7 +53,6 @@ export function WeixinForm({
     <div className="space-y-6">
       <ChannelSection
         title={t("channels.section.credentials")}
-        description={t("channels.section.credentialsDesc")}
       >
         <div className="space-y-4">
           <QrBindingPanel
@@ -82,7 +81,6 @@ export function WeixinForm({
 
       <ChannelSection
         title={t("channels.section.access")}
-        description={t("channels.section.accessDesc")}
       >
         <ChannelFieldCard>
           <ChannelArrayListField
@@ -102,7 +100,6 @@ export function WeixinForm({
       <ChannelSection
         collapsible
         title={t("channels.section.advanced")}
-        description={t("channels.section.advancedDesc")}
       >
         <ChannelFieldCard>
           <Field

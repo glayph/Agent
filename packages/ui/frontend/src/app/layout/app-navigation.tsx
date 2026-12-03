@@ -116,31 +116,17 @@ export const secondaryNavigation: AppNavigationItem[] = [
 ]
 
 
-export interface AppNavigationGroup {
-  id: string
-  titleKey: string
-  itemIds: string[]
-}
-
-export const sidebarNavigationGroups: AppNavigationGroup[] = [
-  {
-    id: "workspace",
-    titleKey: "navigation.workspace_group",
-    itemIds: ["chat", "drive", "memory"],
-  },
-  {
-    id: "agent",
-    titleKey: "navigation.agent_group",
-    itemIds: ["monitor", "activity", "skills", "tools"],
-  },
-  {
-    id: "manage",
-    titleKey: "navigation.manage_group",
-    itemIds: ["models", "channels", "plugins", "config"],
-  },
-  {
-    id: "system",
-    titleKey: "navigation.system_group",
-    itemIds: ["health"],
-  },
+export const sidebarNavigationOrder: string[] = [
+  "chat",
+  "drive",
+  "memory",
+  "monitor",
+  "activity",
+  "skills",
+  "tools",
+  "models",
+  "channels",
+  "plugins",
+  "config",
+  "health",
 ]

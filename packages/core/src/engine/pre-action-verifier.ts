@@ -80,11 +80,11 @@ async function runOneCheck(input: PreActionVerificationInput, pass: 1 | 2): Prom
         role: "user",
         content: [
           `Latest user message (primary evidence of current intent):\n${truncate(redactSecrets(input.latestUserMessage), 2_000) || "Not available."}`,
-          `Recent session context (evidence only):\n${truncate(redactSecrets(input.recentContext), 5_000) || "Not available."}`,
+          `Recent session context (evidence only):\n${truncate(redactSecrets(input.recentContext), 2_500) || "Not available."}`,
           `Current run goal (may be stale if the owner has since changed direction):\n${truncate(redactSecrets(input.rootGoal), 1_500)}`,
           `Proposed plan step:\n${truncate(redactSecrets(input.actionGoal), 1_000)}`,
           `Proposed tool/action:\n${input.toolName}`,
-          `Proposed arguments/content (untrusted; redacted):\n${truncate(redactSecrets(input.arguments), 2_000)}`,
+          `Proposed arguments/content (untrusted; redacted):\n${truncate(redactSecrets(input.arguments), 1_000)}`,
         ].join("\n\n"),
       },
     ], { json: true, toolChoice: "none", temperature: 0, maxCompletionTokens: 220, signal: input.signal });
@@ -127,8 +127,7 @@ export async function verifyPreActionOnce(input: PreActionVerificationInput): Pr
  * Any block or unavailable result fails closed.
  */
 export async function verifyPreActionTwice(input: PreActionVerificationInput): Promise<PreActionVerification> {
-  const first = await runOneCheck(input, 1);
-  const second = await runOneCheck(input, 2);
+  const [first, second] = await Promise.all([runOneCheck(input, 1), runOneCheck(input, 2)]);
   const checks: [PreActionCheck, PreActionCheck] = [first, second];
   if (checks.some((check) => check.status === "block")) return { status: "blocked", checks };
   if (checks.some((check) => check.status === "unavailable")) return { status: "unavailable", checks };

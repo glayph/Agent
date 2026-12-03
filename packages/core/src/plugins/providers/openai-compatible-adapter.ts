@@ -316,6 +316,8 @@ interface StreamChunk {
     finish_reason?: string | null;
     delta?: {
       content?: unknown;
+      reasoning_content?: unknown;
+      reasoning?: unknown;
       extra_content?: unknown;
       tool_calls?: Array<{
         index?: number;
@@ -553,6 +555,7 @@ async function readStreamingCompletion(
 ): Promise<LLMResponse> {
   const stream = streamValue as AsyncIterable<StreamChunk>;
   let content = "";
+  let reasoningContent = "";
   let finishReason: string | undefined;
   let usage: LLMResponse["usage"];
   let messageExtraContent: Record<string, unknown> | undefined;
@@ -569,6 +572,10 @@ async function readStreamingCompletion(
     if (!choice) continue;
     if (typeof choice.finish_reason === "string") finishReason = choice.finish_reason;
     const delta = choice.delta ?? {};
+    const reasoningDelta = typeof delta.reasoning_content === "string"
+      ? delta.reasoning_content
+      : typeof delta.reasoning === "string" ? delta.reasoning : "";
+    if (reasoningDelta) reasoningContent += reasoningDelta;
     if (typeof delta.content === "string" && delta.content) {
       content += delta.content;
       try { request.onTextDelta?.(delta.content); } catch { /* UI listeners must not break generation */ }
@@ -597,6 +604,7 @@ async function readStreamingCompletion(
       message: {
         role: "assistant",
         content: content || "",
+        ...(reasoningContent ? { reasoning_content: reasoningContent } : {}),
         ...(completeCalls.length ? { tool_calls: completeCalls } : {}),
         ...(messageExtraContent ? { extra_content: messageExtraContent } : {}),
       },
@@ -690,6 +698,14 @@ export class OpenAICompatibleAdapter implements LLMProviderAdapter {
       messages,
       ...providerExtra,
     };
+    if (typeof requestBody.thinking_level === "string") {
+      const level = requestBody.thinking_level.trim().toLowerCase();
+      const mapped = level === "off" || level === "none" ? "none"
+        : level === "adaptive" || level === "auto" ? "medium"
+        : ["minimal", "low", "medium", "high", "xhigh", "max"].includes(level) ? level : undefined;
+      if (mapped && requestBody.reasoning_effort === undefined) requestBody.reasoning_effort = mapped;
+      delete requestBody.thinking_level;
+    }
     // Local models always stream: idle detection replaces a total timeout that would cut off long generations.
     let streaming = typeof request.onTextDelta === "function" || isLocalProvider(provider);
     if (streaming) {
@@ -709,6 +725,11 @@ export class OpenAICompatibleAdapter implements LLMProviderAdapter {
         lastError = error;
         const status = statusCode(error);
         // Providers identify invalid request fields through structured parameter metadata.
+        if (Object.hasOwn(requestBody, "reasoning_effort") && reportsUnsupportedField(error, "reasoning_effort")) {
+          delete requestBody.reasoning_effort;
+          attempt -= 1;
+          continue;
+        }
         if (Object.hasOwn(requestBody, "thinking_level") && reportsUnsupportedField(error, "thinking_level")) {
           delete requestBody.thinking_level;
           attempt -= 1;

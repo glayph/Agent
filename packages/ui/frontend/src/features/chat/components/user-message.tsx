@@ -69,6 +69,7 @@ export const UserMessage = memo(function UserMessage({
     <MessageActionBar
       content={content}
       labels={actionLabels}
+      timestamp={formattedTimestamp || undefined}
       align="end"
       placement="inline"
       className="self-end"
@@ -144,11 +145,6 @@ export const UserMessage = memo(function UserMessage({
                 content
               )}
             </div>
-            {formattedTimestamp && (
-              <span className="text-muted-foreground/70 self-end text-[11px] leading-none tabular-nums">
-                {formattedTimestamp}
-              </span>
-            )}
           </div>
           {actionBar}
         </>

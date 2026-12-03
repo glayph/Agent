@@ -21,6 +21,17 @@ const TYPE_LABEL: Record<MonitorNodeType, string> = {
   search: "Web Search",
   goal: "Goal",
   workflow: "Workflow",
+  cron: "Cron / Schedule",
+  heartbeat: "Heartbeat",
+  planner: "Planner",
+  verifier: "Verifier",
+  subagent: "Subagent",
+  discovery: "Discovery",
+  channel: "Channel",
+  approval: "Approval Gate",
+  database: "Database",
+  http: "HTTP / API",
+  learning: "Self-Learning",
 }
 
 export function humanizeActivityLabel(value: string): string {

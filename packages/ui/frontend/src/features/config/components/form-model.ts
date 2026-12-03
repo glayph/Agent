@@ -4,6 +4,9 @@ export interface CoreConfigForm {
   workspace: string
   restrictToWorkspace: boolean
   bypassRestrictions: boolean
+  securityRiskAcceptance: boolean
+  securityAuditLogging: boolean
+  securityApprovalNote: string
   autoApproveAll: boolean
   splitOnMarker: boolean
   toolFeedbackEnabled: boolean
@@ -114,6 +117,9 @@ export const EMPTY_FORM: CoreConfigForm = {
   workspace: "",
   restrictToWorkspace: true,
   bypassRestrictions: false,
+  securityRiskAcceptance: false,
+  securityAuditLogging: false,
+  securityApprovalNote: "",
   autoApproveAll: false,
   splitOnMarker: false,
   toolFeedbackEnabled: true,
@@ -328,6 +334,16 @@ export function buildFormFromConfig(config: unknown): CoreConfigForm {
       security.bypass_restrictions === undefined
         ? EMPTY_FORM.bypassRestrictions
         : asBool(security.bypass_restrictions),
+    securityRiskAcceptance:
+      security.risk_acceptance === undefined
+        ? EMPTY_FORM.securityRiskAcceptance
+        : asBool(security.risk_acceptance),
+    securityAuditLogging:
+      security.audit_logging === undefined
+        ? EMPTY_FORM.securityAuditLogging
+        : asBool(security.audit_logging),
+    securityApprovalNote:
+      asString(security.approval_note) || EMPTY_FORM.securityApprovalNote,
     autoApproveAll:
       tools.auto_approve_all === undefined
         ? EMPTY_FORM.autoApproveAll

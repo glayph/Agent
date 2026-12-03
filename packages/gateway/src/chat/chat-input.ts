@@ -14,7 +14,7 @@ export type ChatInputValidation =
   | { ok: true; value: IncomingChatMessage }
   | { ok: false; code: string; message: string };
 
-const THINKING_MODES = new Set(["auto", "off", "low", "medium", "high"]);
+const THINKING_MODES = new Set(["auto", "adaptive", "off", "low", "medium", "high"]);
 const ATTACHMENT_TYPES = new Set(["image", "audio", "video", "file"]);
 const TOP_LEVEL_KEYS = new Set(["type", "id", "task_id", "session_id", "checkpoint_id", "last_sequence", "payload"]);
 const isObject = (value: unknown): value is Record<string, unknown> => Boolean(value) && typeof value === "object" && !Array.isArray(value);

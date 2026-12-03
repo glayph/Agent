@@ -243,7 +243,7 @@ export function handleMonitorMessage(message: mikiMessage) {
       updateMonitorStore((prev) => {
         const previous = prev.nodes[nodeId]
         const typeValue = str(payload.node_type)
-        const validTypes: MonitorNodeType[] = ["tool", "skill", "plugin", "file", "command", "pattern", "system", "browser", "computer", "terminal", "memory", "mcp", "search", "goal", "workflow", "agent"]
+        const validTypes: MonitorNodeType[] = ["tool", "skill", "plugin", "file", "command", "pattern", "system", "browser", "computer", "terminal", "memory", "mcp", "search", "goal", "workflow", "agent", "cron", "heartbeat", "planner", "verifier", "subagent", "discovery", "channel", "approval", "database", "http", "learning"]
         const type = validTypes.includes(typeValue as MonitorNodeType)
           ? typeValue as MonitorNodeType
           : inferNodeType(label)
@@ -343,6 +343,7 @@ export function handleMonitorMessage(message: mikiMessage) {
               ...node,
               status: ok ? "completed" : "failed",
               durationMs: numOrUndefined(payload.duration_ms),
+              ...(typeof payload.effect_confirmed === "boolean" ? { effectConfirmed: payload.effect_confirmed } : {}),
               action: str(payload.action) || node.action,
               resultMessage: str(payload.result_message) || node.resultMessage,
               outputPreview: str(payload.output_preview) || undefined,

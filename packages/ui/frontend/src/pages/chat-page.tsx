@@ -1,4 +1,4 @@
-import { IconBrain, IconCheck, IconEye } from "@tabler/icons-react"
+import { IconCheck, IconEye } from "@tabler/icons-react"
 import { useAtomValue, useSetAtom } from "jotai"
 import {
   type ChangeEvent,
@@ -46,7 +46,7 @@ import {
 } from "@/shared/ui/dropdown-menu"
 import type { ConnectionState } from "@/store/chat"
 import type { ChatAttachment, ChatMessage } from "@/store/chat"
-import { assistantDetailVisibilityAtom, thinkingModeAtom } from "@/store/chat"
+import { assistantDetailVisibilityAtom } from "@/store/chat"
 import type { GatewayState } from "@/store/gateway"
 
 const MAX_FILE_ATTACHMENT_SIZE_BYTES = 25 * 1024 * 1024
@@ -345,8 +345,6 @@ export function ChatPage() {
   const setChatInspector = useSetAtom(chatInspectorAtom)
   const assistantDetailVisibility = useAtomValue(assistantDetailVisibilityAtom)
   const setAssistantDetailVisibility = useSetAtom(assistantDetailVisibilityAtom)
-  const thinkingMode = useAtomValue(thinkingModeAtom)
-  const setThinkingMode = useSetAtom(thinkingModeAtom)
   const liveActivityNodes = useMemo(() => {
     const messageRunIds = new Set(
       messages
@@ -1078,9 +1076,6 @@ export function ChatPage() {
     window.dispatchEvent(new Event("Miki:command"))
   }, [])
 
-  const thinkingModeLabel = t(`chat.thinkingMode.${thinkingMode}`, {
-    defaultValue: thinkingMode[0].toUpperCase() + thinkingMode.slice(1),
-  })
   const assistantDetailLabel = t(
     `chat.assistantDetailVisibility.${assistantDetailVisibility === "tool_calls" ? "toolCalls" : assistantDetailVisibility}`,
     {
@@ -1097,46 +1092,6 @@ export function ChatPage() {
 
   const headerControls = (
     <div className="flex items-center gap-1 sm:gap-1.5">
-      <DropdownMenu>
-        <DropdownMenuTrigger asChild>
-          <Button
-            size="sm"
-            variant="ghost"
-            data-active={thinkingMode !== "auto"}
-            data-testid="thinking-mode-trigger"
-            className={`text-muted-foreground hover:text-foreground data-[state=open]:bg-accent data-[state=open]:text-foreground size-8 px-0 ${thinkingMode !== "auto" ? "bg-accent/70 text-foreground" : ""}`}
-            aria-label={`${t("chat.thinkingMenuTitle", { defaultValue: "Thinking" })}: ${thinkingModeLabel}`}
-            title={`${t("chat.thinkingMenuTitle", { defaultValue: "Thinking" })}: ${thinkingModeLabel}`}
-          >
-            <IconBrain className="size-4" />
-          </Button>
-        </DropdownMenuTrigger>
-        <DropdownMenuContent align="center" className="w-48">
-          <div className="text-muted-foreground px-2 py-1.5 text-[11px] font-medium">
-            {t("chat.thinkingMenuTitle", { defaultValue: "Thinking" })}
-          </div>
-          {(["auto", "low", "medium", "high", "off"] as const).map((option) => (
-            <DropdownMenuItem
-              key={option}
-              onSelect={() => setThinkingMode(option)}
-              className="gap-2"
-              aria-current={thinkingMode === option ? "true" : undefined}
-            >
-              <span className="flex size-4 items-center justify-center">
-                {thinkingMode === option && (
-                  <IconCheck className="size-3.5" aria-hidden="true" />
-                )}
-              </span>
-              <span>
-                {t(`chat.thinkingMode.${option}`, {
-                  defaultValue: option[0].toUpperCase() + option.slice(1),
-                })}
-              </span>
-            </DropdownMenuItem>
-          ))}
-        </DropdownMenuContent>
-      </DropdownMenu>
-
       <DropdownMenu>
         <DropdownMenuTrigger asChild>
           <Button

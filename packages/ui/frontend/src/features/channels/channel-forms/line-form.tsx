@@ -31,7 +31,6 @@ export function LineForm({
     <div className="space-y-6">
       <ChannelSection
         title={t("channels.section.credentials")}
-        description={t("channels.section.credentialsDesc")}
       >
         <ChannelFieldCard>
           <Field

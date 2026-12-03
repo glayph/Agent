@@ -424,7 +424,6 @@ export function MemoryPage() {
 
             <SectionPanel
               title="Active governed memories"
-              description="Owner-approved preferences and verified agent records currently available to memory retrieval."
             >
               {governanceError && <div role="alert" className="mb-3 break-words rounded-md border border-destructive/30 p-3 text-sm">{governanceError}</div>}
               {activeGovernedRecords.length ? (
@@ -451,7 +450,6 @@ export function MemoryPage() {
 
             <SectionPanel
               title="Governed memory review"
-              description="Review contradictory owner preferences and approve reusable workflow candidates. Draft procedures are never executed automatically."
             >
               {governanceError && <div role="alert" className="break-words rounded-md border border-destructive/30 p-3 text-sm">{governanceError}</div>}
               <div className="space-y-3">
@@ -510,7 +508,6 @@ export function MemoryPage() {
 
             <SectionPanel
               title="Markdown memory archive"
-              description="The readable memory files used by Miki, including USER.md, MEMORY.md and dated notes."
             >
               {memoryFiles.length ? (
                 <div className="space-y-2">
@@ -530,10 +527,6 @@ export function MemoryPage() {
             <SectionPanel
               title={t("pages.memory.search_title", {
                 defaultValue: "Selective memory search",
-              })}
-              description={t("pages.memory.search_description", {
-                defaultValue:
-                  "Search is scoped to the active runtime and returns only bounded, scored chunks.",
               })}
             >
               <form
@@ -603,10 +596,6 @@ export function MemoryPage() {
               <SectionPanel
                 title={t("pages.memory.chunks_title", {
                   defaultValue: "Memory chunks",
-                })}
-                description={t("pages.memory.chunks_description", {
-                  defaultValue:
-                    "Recent active chunks grouped by functional region.",
                 })}
               >
                 <div

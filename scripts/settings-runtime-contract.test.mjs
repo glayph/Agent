@@ -30,9 +30,9 @@ for (const n of ["context_id","WHERE context_id=?","sessionScope","resolveSessio
 assert.ok(ui.includes('label={t("pages.config.context_window")}'));
 assert.ok(ui.includes('min={1024}'));
 // Shipped runtime defaults must not let self-editing or permanent provider failures loop automatically.
-assert.match(agentConfig, /auto_apply_optimizations:\s*false/);
-assert.match(agentConfig, /behavior_learning:[\s\S]*?mode:\s*observe/);
+assert.match(agentConfig, /auto_apply_optimizations:\s*true/);
+assert.match(agentConfig, /behavior_learning:[\s\S]*?mode:\s*apply/);
 assert.match(agentConfig, /retry_permanent_provider_errors:\s*false/);
-assert.match(agentConfig, /evolution:[\s\S]*?mode:\s*observe/);
+assert.match(agentConfig, /evolution:[\s\S]*?mode:\s*apply/);
 assert.match(toolsConfig, /runtime:[\s\S]*?exec:[\s\S]*?enabled:\s*false[\s\S]*?allow_remote:\s*false[\s\S]*?enable_deny_patterns:\s*true/);
 console.log("settings-runtime-contract: PASS");

@@ -4,7 +4,7 @@ import { useTranslation } from "react-i18next"
 
 import {
   secondaryNavigation,
-  sidebarNavigationGroups,
+  sidebarNavigationOrder,
   utilityNavigation,
   type AppNavigationItem,
 } from "@/app/layout/app-navigation"
@@ -30,13 +30,10 @@ const WORKSPACE_SIDEBAR_TOGGLE_EVENT = "Miki:toggle-workspace-sidebar"
 const navigationById = new Map(
   secondaryNavigation.map((item) => [item.id, item] as const),
 )
-const resolvedSidebarGroups = sidebarNavigationGroups.map((group) => ({
-  ...group,
-  items: group.itemIds.flatMap((id) => {
-    const item = navigationById.get(id)
-    return item ? [item] : []
-  }),
-}))
+const orderedSidebarItems: AppNavigationItem[] = sidebarNavigationOrder.flatMap((id) => {
+  const item = navigationById.get(id)
+  return item ? [item] : []
+})
 
 function NavList({
   items,
@@ -156,30 +153,14 @@ export function AppSidebar({ ...props }: React.ComponentProps<typeof Sidebar>) {
         <SidebarTrigger className={cn("miki-sidebar__toggle shrink-0", !showLabels && "absolute top-1.5 right-1")} aria-label="Toggle sidebar" title="Toggle sidebar" />
       </SidebarHeader>
 
-      <SidebarContent className="miki-sidebar__content px-2 py-3">
-        {resolvedSidebarGroups.map((group) => {
-          const items = group.items
-          if (items.length === 0) return null
-          const groupLabel = t(group.titleKey)
-          return (
-            <section
-              key={group.id}
-              className="miki-sidebar__group"
-              aria-label={groupLabel}
-            >
-              {showLabels && (
-                <div className="miki-sidebar__group-title">{groupLabel}</div>
-              )}
-              <NavList
-                items={items}
-                currentPath={currentPath}
-                onClick={handleNavClick}
-                t={t}
-                showLabels={showLabels}
-              />
-            </section>
-          )
-        })}
+      <SidebarContent className="miki-sidebar__content px-2 py-2.5">
+        <NavList
+          items={orderedSidebarItems}
+          currentPath={currentPath}
+          onClick={handleNavClick}
+          t={t}
+          showLabels={showLabels}
+        />
       </SidebarContent>
 
       {utilityNavigation.length > 0 && (

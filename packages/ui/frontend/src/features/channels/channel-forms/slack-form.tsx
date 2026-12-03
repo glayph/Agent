@@ -44,7 +44,6 @@ export function SlackForm({
     <div className="space-y-6">
       <ChannelSection
         title={t("channels.section.credentials")}
-        description={t("channels.section.credentialsDesc")}
       >
         <Card className="shadow-sm">
           <CardContent className="divide-border/60 divide-y px-6 py-0 [&>div]:py-5">
@@ -89,7 +88,6 @@ export function SlackForm({
 
       <ChannelSection
         title={t("channels.section.access")}
-        description={t("channels.section.accessDesc")}
       >
         <Card className="shadow-sm">
           <CardContent className="divide-border/60 divide-y px-6 py-0 [&>div]:py-5">

@@ -3,7 +3,7 @@ import { Router, type RequestHandler } from "express"
 
 const RUN_STATUSES = new Set(["running", "completed", "failed"])
 const NODE_STATUSES = new Set(["pending", "running", "retrying", "completed", "failed"])
-const NODE_TYPES = new Set(["tool", "skill", "plugin", "file", "command", "pattern", "system", "browser", "computer", "terminal", "memory", "mcp", "search", "goal", "workflow", "agent"])
+const NODE_TYPES = new Set(["tool", "skill", "plugin", "file", "command", "pattern", "system", "browser", "computer", "terminal", "memory", "mcp", "search", "goal", "workflow", "agent", "cron", "heartbeat", "planner", "verifier", "subagent", "discovery", "channel", "approval", "database", "http", "learning"])
 const safeId = (value: unknown, limit = 200): string => typeof value === "string" && /^[A-Za-z0-9_.:-]+$/.test(value) ? value.slice(0, limit) : ""
 const safeLabel = (value: unknown): string => typeof value === "string" ? value.replace(/[^A-Za-z0-9_.:-]/g, "_").slice(0, 80) : "unknown"
 const safeDisplayName = (value: unknown): string | undefined => typeof value === "string" ? value.replace(/[\u0000-\u001f\u007f]/g, "").trim().slice(0, 100) || undefined : undefined

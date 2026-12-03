@@ -229,6 +229,8 @@ export async function addModel(
 /** Payload for model update. null means explicit clear of optional field. */
 export type ModelUpdatePayload = {
   [K in keyof ModelInfo]?: ModelInfo[K] | null
+} & {
+  clear_api_key?: boolean
 }
 
 export async function updateModel(

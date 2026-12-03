@@ -74,11 +74,20 @@ class WorkingMemoryAnchor {
       entities = JSON.parse(anchor.key_entities || '[]');
     } catch {}
 
-    let parts = [];
-    parts.push(`\u0986\u09ae\u09bf [${timeStr}]`);
+    const situation = anchor.current_situation || '';
+    const activeContext = anchor.active_context || '';
+    const sample = `${situation} ${activeContext}`;
+    const selfLabel = /[a-zA-Z]/.test(sample) && !/[\u0980-\u09FF]/.test(sample) ? 'I' : '\u0986\u09ae\u09bf';
 
-    if (anchor.current_situation) {
-      parts.push(`Current Situation: ${anchor.current_situation}`);
+    const parts = [];
+    parts.push(`${selfLabel} [${timeStr}]`);
+
+    if (situation) {
+      parts.push(`Current Situation: ${situation}`);
+    }
+
+    if (activeContext) {
+      parts.push(`Active Context: ${String(activeContext).slice(0, 500)}`);
     }
 
     if (entities.length > 0) {

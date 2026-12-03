@@ -26,7 +26,7 @@ function model(
   return {
     id,
     name,
-    reasoning: false,
+    reasoning: true,
     input: ["text", "image", "audio"],
     contextWindow,
     maxTokens,

@@ -6,7 +6,7 @@ import { describe, expect, it } from "vitest"
 import {
   primaryNavigation,
   secondaryNavigation,
-  sidebarNavigationGroups,
+  sidebarNavigationOrder,
   utilityNavigation,
 } from "./app-navigation"
 
@@ -22,7 +22,7 @@ describe("app navigation", () => {
   })
 
   it("places every non-utility destination in exactly one sidebar group", () => {
-    const groupedIds = sidebarNavigationGroups.flatMap((group) => group.itemIds)
+    const groupedIds = sidebarNavigationOrder
     const expectedIds = secondaryNavigation
       .filter(
         (item) => !utilityNavigation.some((utility) => utility.id === item.id),

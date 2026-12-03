@@ -458,7 +458,6 @@ export function HealthPage() {
             <div className="grid gap-4 xl:grid-cols-3">
               <SectionPanel
                 title={t("pages.health.sections.backups")}
-                description={t("pages.health.backups_description")}
               >
                 <div className="flex flex-col gap-3">
                   {report.backups.length === 0 ? (

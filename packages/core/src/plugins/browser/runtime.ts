@@ -290,6 +290,7 @@ export class BrowserTool {
       for (const [id, pending] of this.pending) {
         if (!clientId || id.startsWith(`${clientId}:`)) {
           clearTimeout(pending.timer);
+          if (pending.onAbort) pending.signal?.removeEventListener("abort", pending.onAbort);
           pending.reject(new Error("Browser extension disconnected while an action was running."));
           this.pending.delete(id);
         }
@@ -314,6 +315,7 @@ export class BrowserTool {
     return new Promise<T>((resolve, reject) => {
       const timer = setTimeout(() => {
         this.pending.delete(id);
+        signal?.removeEventListener("abort", onAbort);
         reject(new Error(`Browser action '${method}' timed out after ${this.requestTimeoutMs} ms.`));
       }, this.requestTimeoutMs);
       const onAbort = () => {

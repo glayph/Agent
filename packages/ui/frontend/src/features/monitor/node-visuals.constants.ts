@@ -16,8 +16,15 @@ import {
   IconMessageCircle,
   IconNetwork,
   IconNotes,
+  IconBell,
+  IconChecklist,
+  IconDatabase,
+  IconHeartbeat,
   IconPlugConnected,
+  IconRobot,
+  IconRoute,
   IconSearch,
+  IconShieldCheck,
   IconSparkles,
   IconTarget,
   IconTerminal2,
@@ -72,6 +79,17 @@ export const NODE_TYPE_ICON: Record<MonitorNodeType, Icon> = {
   search: IconSearch,
   goal: IconTarget,
   workflow: IconGitBranch,
+  cron: IconCalendarEvent,
+  heartbeat: IconHeartbeat,
+  planner: IconRoute,
+  verifier: IconShieldCheck,
+  subagent: IconRobot,
+  discovery: IconSparkles,
+  channel: IconBell,
+  approval: IconChecklist,
+  database: IconDatabase,
+  http: IconWorld,
+  learning: IconBrain,
 }
 
 /**
@@ -108,6 +126,17 @@ export const NODE_ICON_REGISTRY: Record<string, Icon> = {
   jira: IconGitBranch,
   drive: IconCloud,
   discord: IconMessageCircle,
+  cron: IconCalendarEvent,
+  heartbeat: IconHeartbeat,
+  planner: IconRoute,
+  verifier: IconShieldCheck,
+  subagent: IconRobot,
+  discovery: IconSparkles,
+  channel: IconBell,
+  approval: IconChecklist,
+  database: IconDatabase,
+  http: IconWorld,
+  learning: IconBrain,
 }
 
 export const NODE_TYPE_LABEL: Record<MonitorNodeType, string> = {
@@ -127,6 +156,17 @@ export const NODE_TYPE_LABEL: Record<MonitorNodeType, string> = {
   search: "Web Search",
   goal: "Goal",
   workflow: "Workflow",
+  cron: "Cron / Schedule",
+  heartbeat: "Heartbeat",
+  planner: "Planner",
+  verifier: "Verifier",
+  subagent: "Subagent",
+  discovery: "Discovery",
+  channel: "Channel",
+  approval: "Approval Gate",
+  database: "Database",
+  http: "HTTP / API",
+  learning: "Self-Learning",
 }
 
 export const NODE_TYPE_ACCENT: Record<MonitorNodeType, string> = {
@@ -146,6 +186,17 @@ export const NODE_TYPE_ACCENT: Record<MonitorNodeType, string> = {
   search: "#38BDF8",
   goal: "#FBBF24",
   workflow: "#C084FC",
+  cron: "#F59E0B",
+  heartbeat: "#FB7185",
+  planner: "#818CF8",
+  verifier: "#10B981",
+  subagent: "#2DD4BF",
+  discovery: "#F472B6",
+  channel: "#38BDF8",
+  approval: "#FACC15",
+  database: "#A3E635",
+  http: "#60A5FA",
+  learning: "#E879F9",
 }
 
 export const STATUS_COLOR: Record<MonitorNodeStatus, string> = {

@@ -60,7 +60,6 @@ export function FeishuForm({
     <div className="space-y-6">
       <ChannelSection
         title={t("channels.section.credentials")}
-        description={t("channels.section.credentialsDesc")}
       >
         <ChannelFieldCard>
           <Field
@@ -98,7 +97,6 @@ export function FeishuForm({
 
       <ChannelSection
         title={t("channels.section.access")}
-        description={t("channels.section.accessDesc")}
       >
         <ChannelFieldCard>
           <ChannelArrayListField
@@ -118,7 +116,6 @@ export function FeishuForm({
       <ChannelSection
         collapsible
         title={t("channels.section.advanced")}
-        description={t("channels.section.advancedDesc")}
       >
         <ChannelFieldCard>
           <Field

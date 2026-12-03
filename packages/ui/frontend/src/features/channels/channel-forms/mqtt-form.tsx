@@ -57,7 +57,6 @@ export function MqttForm({
     <div className="space-y-6">
       <ChannelSection
         title={t("channels.section.credentials")}
-        description={t("channels.section.credentialsDesc")}
       >
         <ChannelFieldCard>
           <Field
@@ -91,7 +90,6 @@ export function MqttForm({
       <ChannelSection
         collapsible
         title={t("channels.section.advanced")}
-        description={t("channels.section.advancedDesc")}
       >
         <div className="space-y-6">
           <ChannelFieldCard>

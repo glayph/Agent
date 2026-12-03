@@ -17,7 +17,7 @@ function model(id: string, name = id): MikiProviderModel {
   return {
     id,
     name,
-    reasoning: false,
+    reasoning: true,
     input: ["text"],
     contextWindow: 128_000,
     maxTokens: 8_192,

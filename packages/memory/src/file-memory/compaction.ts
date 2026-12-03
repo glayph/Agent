@@ -185,11 +185,14 @@ export class CompactionManager {
 
       // Fold only the newly archived prefix. This avoids re-tokenizing the full
       // transcript and appending the same summary material on every later turn.
-      if (older.length < state.archivedMessages) {
+      const hasPriorSummary = messages.some(isSummary);
+      if (!hasPriorSummary && older.length < state.archivedMessages) {
         state.doc = emptyDoc();
         state.archivedMessages = 0;
       }
-      const freshTurns = older.slice(state.archivedMessages);
+      const freshTurns = hasPriorSummary && older.length <= state.archivedMessages
+        ? older
+        : older.slice(state.archivedMessages);
       const fresh = extractDoc(freshTurns as TurnLike[]);
       const doc = mergeDocs(state.doc, fresh);
       const archivePath = this.store.compactionArchivePath(sessionId);

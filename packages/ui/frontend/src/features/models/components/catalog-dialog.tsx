@@ -11,11 +11,13 @@ import { notify } from "@/lib/notify"
 import {
   type CatalogEntry,
   type CatalogModel,
+  type ModelInfo,
   type ModelProviderOption,
   addModel,
   deleteCatalog,
   getCatalogs,
 } from "@/api/models"
+import { generateUniqueModelName } from "./add-model-form-state"
 import { formatDateOnly } from "@/lib/format"
 import {
   AlertDialog,
@@ -51,6 +53,8 @@ interface CatalogDialogProps {
   open: boolean
   onClose: () => void
   onModelAdded: () => void
+  existingModelNames?: string[]
+  existingModels?: ModelInfo[]
   providerOptions?: ModelProviderOption[]
 }
 
@@ -58,6 +62,8 @@ export function CatalogDialog({
   open,
   onClose,
   onModelAdded,
+  existingModelNames = [],
+  existingModels = [],
   providerOptions,
 }: CatalogDialogProps) {
   const { t } = useTranslation()
@@ -170,10 +176,24 @@ export function CatalogDialog({
 
     setAdding(true)
     try {
-      const modelsToAdd = entry.models.filter((m) => catalogSelected.has(m.id))
+      const entryProvider = getCanonicalProviderKey(entry.provider, providerOptions)
+      const takenNames = new Set(existingModelNames.map((n) => n.trim().toLowerCase()))
+      const modelsToAdd = entry.models.filter((m) => {
+        if (!catalogSelected.has(m.id)) return false
+        return !existingModels.some(
+          (ex) =>
+            getCanonicalProviderKey(ex.provider ?? "", providerOptions) === entryProvider &&
+            ex.model === m.id,
+        )
+      })
       for (const model of modelsToAdd) {
+        const candidateName = model.id.trim()
+        const modelName = takenNames.has(candidateName.toLowerCase())
+          ? generateUniqueModelName(Array.from(takenNames))
+          : candidateName
+        takenNames.add(modelName.toLowerCase())
         await addModel({
-          model_name: model.id,
+          model_name: modelName,
           provider: entry.provider || undefined,
           model: model.id,
           api_base: entry.api_base || undefined,

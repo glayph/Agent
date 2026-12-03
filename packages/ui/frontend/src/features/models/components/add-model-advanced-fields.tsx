@@ -183,20 +183,6 @@ export function AddModelAdvancedFields({
               />
             </FormRow>
             <FormRow
-              label={t("models.field.thinkingLevel")}
-              htmlFor={fieldIds.thinkingLevel}
-            >
-              <Input
-                id={fieldIds.thinkingLevel}
-                name="thinking_level"
-                value={form.thinkingLevel}
-                onChange={setField("thinkingLevel")}
-                placeholder={placeholderText(t("models.field.providerDefault"))}
-                autoComplete="off"
-                className={inputClass}
-              />
-            </FormRow>
-            <FormRow
               label={t("models.field.maxTokensField")}
               htmlFor={fieldIds.maxTokensField}
             >

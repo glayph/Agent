@@ -26,8 +26,8 @@ describe("parseVerdict", () => {
     expect(parseVerdict('{"ok":true,"issues":["ignored"]}')).toEqual({ ok: true, issues: [] });
   });
 
-  it("treats a not-ok verdict without a concrete issue as ok, and junk as unknown", () => {
-    expect(parseVerdict('{"ok":false,"issues":[]}')).toEqual({ ok: true, issues: [] });
+  it("preserves a not-ok verdict with a fallback issue when issues are empty, and treats junk as unknown", () => {
+    expect(parseVerdict('{"ok":false,"issues":[]}')).toEqual({ ok: false, issues: ["The verifier flagged an issue without specific details."] });
     expect(parseVerdict("looks fine to me")).toBeNull();
     expect(parseVerdict('{"verdict":"ok"}')).toBeNull();
   });

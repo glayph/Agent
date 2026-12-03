@@ -74,7 +74,7 @@ type MonitorLayoutSnapshot = {
 const monitorLayoutAtom = selectAtom(
   monitorAtom,
   (state): MonitorLayoutSnapshot => {
-    const graph = withMikiAgentLayer(Object.values(state.nodes), Object.values(state.edges))
+    const graph = withMikiAgentLayer(Object.values(state.nodes), Object.values(state.edges), Date.now(), true)
     const nodes = graph.nodes
     const edges = graph.edges
     const key = `${nodes
@@ -274,6 +274,19 @@ function ActivityInspector({
             <div className="mt-1 font-medium">{node.level + 1}</div>
           </div>
         </div>
+        {node.effectConfirmed !== undefined && (
+          <div className={cn(
+            "mt-3 flex items-center gap-2 rounded-xl border px-3 py-2 text-[11px] font-medium",
+            node.effectConfirmed
+              ? "border-emerald-500/30 bg-emerald-500/10 text-emerald-500"
+              : "border-amber-500/30 bg-amber-500/10 text-amber-500",
+          )}>
+            {node.effectConfirmed ? <IconCheck className="size-3.5" /> : <IconAlertTriangle className="size-3.5" />}
+            {node.effectConfirmed
+              ? t("pages.monitor.effectVerified", { defaultValue: "Execution effect verified" })
+              : t("pages.monitor.effectUnconfirmed", { defaultValue: "Finished without confirmed effect" })}
+          </div>
+        )}
 
         {node.parallel && (
           <div className="border-primary/20 bg-primary/[0.07] text-primary mt-3 flex items-center gap-2 rounded-xl border px-3 py-2.5 text-[11px]">
@@ -428,11 +441,9 @@ function MonitorWorkspace() {
             // Keep local fallback intact; a later mount retries the idempotent migration.
           }
         }
-        const snapshot = await fetchMonitorHistory(undefined, false)
+        const snapshot = await fetchMonitorHistory(undefined, true)
         if (cancelled) return
-        // The canvas is a live execution surface. Terminal runs/nodes belong
-        // to durable history and must not respawn after a reload or hydration.
-        hydrateMonitorHistory(snapshot, false)
+        hydrateMonitorHistory(snapshot, true)
         setNextBefore(snapshot.next_before)
         setHistorySource("server")
       } catch {
@@ -448,10 +459,8 @@ function MonitorWorkspace() {
     setLoadingOlder(true)
     setHistoryError(undefined)
     try {
-      const snapshot = await fetchMonitorHistory(nextBefore, false)
-      // Loading older pages must not reintroduce completed nodes into the live
-      // canvas after their despawn transition has already finished.
-      hydrateMonitorHistory(snapshot, false)
+      const snapshot = await fetchMonitorHistory(nextBefore, true)
+      hydrateMonitorHistory(snapshot, true)
       setNextBefore(snapshot.next_before)
       setHistorySource("server")
     } catch {
@@ -468,6 +477,36 @@ function MonitorWorkspace() {
   const selectedRun = state.selectedRunId
     ? runs.find((run) => run.id === state.selectedRunId)
     : runs[0]
+  const [nodeSearch, setNodeSearch] = useState("")
+  const [statusFilter, setStatusFilter] = useState<"all" | "running" | "completed" | "failed">("all")
+  const [typeFilter, setTypeFilter] = useState<string>("all")
+  const [showNodeList, setShowNodeList] = useState(true)
+
+  const allNodes = useMemo(
+    () => Object.values(state.nodes).sort((a, b) => b.updatedAt - a.updatedAt),
+    [state.nodes],
+  )
+  const availableTypes = useMemo(
+    () => [...new Set(allNodes.map((n) => n.type))].sort(),
+    [allNodes],
+  )
+  const filteredNodes = useMemo(() => {
+    const q = nodeSearch.trim().toLowerCase()
+    return allNodes.filter((n) => {
+      if (statusFilter !== "all") {
+        if (statusFilter === "running" && !["running", "pending", "retrying"].includes(n.status)) return false
+        if (statusFilter === "completed" && n.status !== "completed") return false
+        if (statusFilter === "failed" && n.status !== "failed") return false
+      }
+      if (typeFilter !== "all" && n.type !== typeFilter) return false
+      if (q) {
+        const hay = `${n.displayName ?? ""} ${n.label} ${n.toolName ?? ""} ${n.type} ${n.runId}`.toLowerCase()
+        if (!hay.includes(q)) return false
+      }
+      return true
+    })
+  }, [allNodes, nodeSearch, statusFilter, typeFilter])
+
   const selectedNode = state.selectedNodeId
     ? state.nodes[state.selectedNodeId]
     : undefined
@@ -475,13 +514,88 @@ function MonitorWorkspace() {
     <div className="flex h-full min-h-0 flex-col" data-miki-page-shell="monitor">
       <PageHeader title={t("navigation.monitor", { defaultValue: "Agent Monitor" })} titleLevel={1} />
       <MonitorHistoryStatusBar source={historySource} loadingOlder={loadingOlder} hasOlder={nextBefore !== null} error={historyError} onLoadOlder={() => void loadOlderHistory()} />
-    <div className="bg-background relative min-h-0 min-w-0 flex-1 overflow-hidden" data-miki-page="monitor">
-      <ReactFlowProvider>
-        <CanvasInner selectedNodeId={state.selectedNodeId} />
-      </ReactFlowProvider>
-
-      {selectedNode && (
-        <ActivityInspector node={selectedNode} run={selectedRun} />
+      <div className="border-border/60 bg-muted/20 flex flex-wrap items-center gap-2 border-b px-4 py-2 text-[11px]">
+        <input
+          type="search"
+          value={nodeSearch}
+          onChange={(e) => setNodeSearch(e.target.value)}
+          placeholder={t("pages.monitor.searchNodes", { defaultValue: "Search nodes, tools, runs…" })}
+          className="border-border/70 bg-background text-foreground placeholder:text-muted-foreground h-7 w-48 rounded-md border px-2 text-[11px] outline-none"
+        />
+        <select
+          value={statusFilter}
+          onChange={(e) => setStatusFilter(e.target.value as "all" | "running" | "completed" | "failed")}
+          aria-label="Filter by status"
+          className="border-border/70 bg-background text-foreground h-7 rounded-md border px-2 text-[11px]"
+        >
+          <option value="all">All statuses ({allNodes.length})</option>
+          <option value="running">Active / Running</option>
+          <option value="completed">Completed</option>
+          <option value="failed">Failed</option>
+        </select>
+        <select
+          value={typeFilter}
+          onChange={(e) => setTypeFilter(e.target.value)}
+          aria-label="Filter by node type"
+          className="border-border/70 bg-background text-foreground h-7 rounded-md border px-2 text-[11px]"
+        >
+          <option value="all">All types ({availableTypes.length})</option>
+          {availableTypes.map((tp) => (
+            <option key={tp} value={tp}>{activityTypeLabel(tp)}</option>
+          ))}
+        </select>
+        <Button size="sm" variant="outline" className="ml-auto h-7 text-[11px]" onClick={() => setShowNodeList((v) => !v)}>
+          {showNodeList ? "Hide node list" : `Show node list (${filteredNodes.length})`}
+        </Button>
+      </div>
+    <div className="bg-background relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden" data-miki-page="monitor">
+      <div className="relative min-h-0 flex-1">
+        <ReactFlowProvider>
+          <CanvasInner selectedNodeId={state.selectedNodeId} />
+        </ReactFlowProvider>
+        {selectedNode && (
+          <ActivityInspector node={selectedNode} run={selectedRun} />
+        )}
+      </div>
+      {showNodeList && (
+        <div className="border-border/70 bg-card/60 max-h-56 min-h-32 overflow-y-auto border-t">
+          <table className="w-full text-left text-[11px]">
+            <thead className="bg-muted/60 text-muted-foreground sticky top-0 text-[10px] uppercase">
+              <tr>
+                <th className="px-3 py-1.5">Node</th>
+                <th className="px-3 py-1.5">Type</th>
+                <th className="px-3 py-1.5">Status</th>
+                <th className="px-3 py-1.5">Duration</th>
+                <th className="px-3 py-1.5">Run</th>
+              </tr>
+            </thead>
+            <tbody className="divide-border/40 divide-y">
+              {filteredNodes.slice(0, 100).map((n) => (
+                <tr
+                  key={n.id}
+                  onClick={() => selectMonitorNode(n.id)}
+                  className={cn(
+                    "hover:bg-accent/50 cursor-pointer transition-colors",
+                    state.selectedNodeId === n.id && "bg-accent/70",
+                  )}
+                >
+                  <td className="max-w-[220px] truncate px-3 py-1.5 font-medium">{n.displayName || activityTitle(n)}</td>
+                  <td className="px-3 py-1.5">{activityTypeLabel(n.type)}</td>
+                  <td className="px-3 py-1.5">{activityStatusLabel(n.status)}</td>
+                  <td className="px-3 py-1.5 font-mono">{formatActivityDuration(n.durationMs)}</td>
+                  <td className="text-muted-foreground max-w-[140px] truncate px-3 py-1.5 font-mono">{n.runId}</td>
+                </tr>
+              ))}
+              {filteredNodes.length === 0 && (
+                <tr>
+                  <td colSpan={5} className="text-muted-foreground px-3 py-4 text-center">
+                    No matching nodes found yet.
+                  </td>
+                </tr>
+              )}
+            </tbody>
+          </table>
+        </div>
       )}
     </div>
     </div>

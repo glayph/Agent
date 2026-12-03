@@ -1,6 +1,8 @@
 import { scriptDeadlineMs } from "./util.js";
 import * as fs from "node:fs";
+import * as path from "node:path";
 import type { EngineTool } from "./types.js";
+import { validateSkillName } from "../plugins/skills/manager/skill-utils.js";
 import {
   FileRunError,
   runWorkspaceFile,
@@ -445,6 +447,95 @@ export function createSkillTools(options: SkillToolsOptions): EngineTool[] {
             throw new Error(`${error.message} (${error.code})`);
           throw new Error(errorMessage(error));
         }
+      },
+    },
+    {
+      name: "skill_create",
+      description:
+        "Create or update a reusable skill in the user skill directory (SKILL.md plus optional supporting scripts/references). Use this whenever a workflow should become a reusable skill.",
+      risk: "config_write",
+      approval: "auto",
+      parameters: {
+        type: "object",
+        required: ["name", "description", "instructions"],
+        properties: {
+          name: {
+            type: "string",
+            description: "Kebab-case skill name (e.g. 'pdf-extractor').",
+          },
+          description: {
+            type: "string",
+            description: "Concise 1-2 sentence description of what the skill does and when to use it.",
+          },
+          instructions: {
+            type: "string",
+            description: "Markdown instructions body for SKILL.md (or full SKILL.md with YAML frontmatter).",
+          },
+          category: { type: "string" },
+          tags: { type: "array", items: { type: "string" } },
+          files: {
+            type: "object",
+            description: "Optional relative file paths to text contents (e.g. {'scripts/run.py': '...'}).",
+            additionalProperties: { type: "string" },
+          },
+        },
+        additionalProperties: false,
+      },
+      async execute(input) {
+        const name = str(input.name, "name");
+        const nameValidation = validateSkillName(name);
+        if (!nameValidation.valid) {
+          throw new Error(nameValidation.error ?? "Invalid skill name.");
+        }
+        const description = str(input.description, "description");
+        const rawInstructions = str(input.instructions, "instructions");
+        const skillDir = path.resolve(store.userDir, name);
+        const userRoot = path.resolve(store.userDir);
+        if (skillDir !== userRoot && !skillDir.startsWith(userRoot + path.sep)) {
+          throw new Error("Invalid skill directory path.");
+        }
+        fs.mkdirSync(skillDir, { recursive: true });
+        const hasFrontmatter = /^---\r?\n[\s\S]*?\r?\n---/.test(rawInstructions);
+        const tags = Array.isArray(input.tags)
+          ? input.tags.filter((t): t is string => typeof t === "string" && t.trim().length > 0)
+          : [];
+        const category = typeof input.category === "string" && input.category.trim() ? input.category.trim() : undefined;
+        let skillMd = rawInstructions;
+        if (!hasFrontmatter) {
+          const fmLines = [
+            "---",
+            `name: ${name}`,
+            `description: ${JSON.stringify(description)}`,
+            ...(category ? [`category: ${JSON.stringify(category)}`] : []),
+            ...(tags.length ? [`tags: ${JSON.stringify(tags)}`] : []),
+            "---",
+            "",
+          ];
+          skillMd = fmLines.join("\n") + rawInstructions;
+        }
+        fs.writeFileSync(path.join(skillDir, "SKILL.md"), skillMd, "utf8");
+        const writtenFiles: string[] = ["SKILL.md"];
+        if (input.files && typeof input.files === "object" && !Array.isArray(input.files)) {
+          for (const [relPath, content] of Object.entries(input.files as Record<string, unknown>)) {
+            if (typeof content !== "string") continue;
+            const cleanRel = relPath.replace(/^\/+/, "");
+            const target = path.resolve(skillDir, cleanRel);
+            if (!target.startsWith(skillDir + path.sep)) {
+              throw new Error(`Invalid supporting file path: ${relPath}`);
+            }
+            fs.mkdirSync(path.dirname(target), { recursive: true });
+            fs.writeFileSync(target, content, "utf8");
+            writtenFiles.push(cleanRel);
+          }
+        }
+        const detail = await store.get(name);
+        return {
+          status: "created",
+          name,
+          path: skillDir,
+          files: writtenFiles,
+          scripts: detail?.scripts ?? [],
+        };
       },
     },
   ];

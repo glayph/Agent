@@ -47,7 +47,6 @@ export function WhatsAppForm({
     <div className="space-y-6">
       <ChannelSection
         title={t("channels.section.credentials")}
-        description={t("channels.section.credentialsDesc")}
       >
         <ChannelFieldCard>
           <Field
@@ -67,7 +66,6 @@ export function WhatsAppForm({
 
       <ChannelSection
         title={t("channels.section.access")}
-        description={t("channels.section.accessDesc")}
       >
         <ChannelFieldCard>
           <ChannelArrayListField
@@ -87,7 +85,6 @@ export function WhatsAppForm({
       <ChannelSection
         collapsible
         title={t("channels.section.advanced")}
-        description={t("channels.section.advancedDesc")}
       >
         <ChannelFieldCard>
           <Field
@@ -123,7 +120,6 @@ export function WhatsAppNativeForm({
     <div className="space-y-6">
       <ChannelSection
         title={t("channels.section.credentials")}
-        description={t("channels.section.credentialsDesc")}
       >
         <ChannelFieldCard>
           <Field

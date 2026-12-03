@@ -192,9 +192,14 @@ class TemporaryMemory {
    */
   closeStaleSessions(maxAgeMs = 4 * 60 * 60 * 1000) {
     const cutoff = new Date(Date.now() - maxAgeMs).toISOString();
-    const stale = this.tkg.db.prepare(
-      `SELECT id FROM temporary_sessions WHERE status = 'open' AND created_at < ?`
-    ).all(cutoff);
+    const stale = this.tkg.db.prepare(`
+      SELECT s.id
+      FROM temporary_sessions s
+      LEFT JOIN temporary_nodes n ON n.session_id = s.id
+      WHERE s.status = 'open'
+      GROUP BY s.id
+      HAVING COALESCE(MAX(n.created_at), s.created_at) < ?
+    `).all(cutoff);
     let closed = 0;
     for (const row of stale) {
       try {

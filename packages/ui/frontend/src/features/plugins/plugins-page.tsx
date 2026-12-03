@@ -1,15 +1,23 @@
 import {
   IconActivityHeartbeat,
+  IconAlertTriangle,
   IconChevronRight,
+  IconCircleCheck,
+  IconCircleDashed,
   IconCircleX,
   IconClock,
+  IconCpu,
   IconDatabase,
+  IconInfoCircle,
   IconLoader2,
+  IconMessageCircle,
+  IconPackage,
+  IconPuzzle,
   IconRefresh,
   IconSearch,
   IconSettings,
-  IconInfoCircle,
-  IconPuzzle,
+  IconShieldCheck,
+  IconTool,
 } from "@tabler/icons-react"
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import { Link, useSearch } from "@tanstack/react-router"
@@ -39,6 +47,16 @@ import { cn } from "@/lib/utils"
 import { Badge } from "@/shared/ui/badge"
 import { Button } from "@/shared/ui/button"
 import { Input } from "@/shared/ui/input"
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from "@/shared/ui/alert-dialog"
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/shared/ui/tooltip"
 
 export type PluginPageSection = "catalog" | "installed" | "core" | "health"
@@ -81,6 +99,38 @@ function familyForManifest(manifest: PluginManifest) {
   if (manifest.id.startsWith("provider.")) return "provider"
   if (manifest.id.startsWith("channel.")) return "channel"
   return "capability"
+}
+
+function pluginIconFor(id: string) {
+  if (id.startsWith("provider.") || id.includes("model-router")) {
+    return <IconCpu className="size-4" />
+  }
+  if (id.startsWith("channel.") || id.includes("integration")) {
+    return <IconMessageCircle className="size-4" />
+  }
+  if (id.includes("storage") || id.includes("memory") || id.includes("knowledge") || id.includes("database")) {
+    return <IconDatabase className="size-4" />
+  }
+  if (id.includes("scheduler") || id.includes("cron")) {
+    return <IconClock className="size-4" />
+  }
+  if (id.includes("observability") || id.includes("notification") || id.includes("health")) {
+    return <IconActivityHeartbeat className="size-4" />
+  }
+  if (
+    id.startsWith("tools.") ||
+    id.includes("mcp") ||
+    id.includes("search") ||
+    id.includes("code-execution") ||
+    id.includes("browser") ||
+    id.includes("computer-use")
+  ) {
+    return <IconTool className="size-4" />
+  }
+  if (id.includes("security") || id.includes("auth") || id.includes("guardrail")) {
+    return <IconShieldCheck className="size-4" />
+  }
+  return <IconPuzzle className="size-4" />
 }
 
 function statusLabel(status?: string) {
@@ -127,13 +177,22 @@ function StatusBadge({ status }: { status?: string }) {
             : "outline"
       }
       className={cn(
-        "capitalize",
+        "gap-1 capitalize",
         tone === "success" &&
           "border-emerald-500/30 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300",
         tone === "warning" &&
           "border-amber-500/30 bg-amber-500/10 text-amber-700 dark:text-amber-300",
       )}
     >
+      {tone === "success" ? (
+        <IconCircleCheck className="size-3" aria-hidden="true" />
+      ) : tone === "warning" ? (
+        <IconAlertTriangle className="size-3" aria-hidden="true" />
+      ) : tone === "danger" ? (
+        <IconCircleX className="size-3" aria-hidden="true" />
+      ) : (
+        <IconCircleDashed className="size-3" aria-hidden="true" />
+      )}
       {label}
     </Badge>
   )
@@ -160,6 +219,7 @@ function StateMessage({
     >
       {kind === "loading" && <IconLoader2 className="size-4 animate-spin" />}
       {kind === "error" && <IconCircleX className="size-4" />}
+      {kind === "empty" && <IconPackage className="size-5 opacity-60" />}
       <span>{message}</span>
       {kind === "error" && onRetry && (
         <Button size="sm" variant="outline" onClick={onRetry}>
@@ -177,7 +237,7 @@ function SectionHeading({
   action,
 }: {
   title: string
-  description: string
+  description?: string
   action?: React.ReactNode
 }) {
   const { t } = useTranslation()
@@ -188,22 +248,24 @@ function SectionHeading({
     >
       <div className="flex min-w-0 items-center gap-1.5">
         <h2 className="text-base font-semibold tracking-[-0.015em]">{title}</h2>
-        <Tooltip delayDuration={350}>
-          <TooltipTrigger asChild>
-            <button
-              type="button"
-              aria-label={t("pages.plugins.moreInformation", {
-                defaultValue: "More information",
-              })}
-              className="inline-flex size-5 shrink-0 items-center justify-center rounded-full text-muted-foreground/60 hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/50"
-            >
-              <IconInfoCircle className="size-3.5" />
-            </button>
-          </TooltipTrigger>
-          <TooltipContent side="right" align="start" className="max-w-[20rem] whitespace-normal">
-            {description}
-          </TooltipContent>
-        </Tooltip>
+        {description ? (
+          <Tooltip delayDuration={350}>
+            <TooltipTrigger asChild>
+              <button
+                type="button"
+                aria-label={t("pages.plugins.moreInformation", {
+                  defaultValue: "More information",
+                })}
+                className="inline-flex size-5 shrink-0 items-center justify-center rounded-full text-muted-foreground/60 hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/50"
+              >
+                <IconInfoCircle className="size-3.5" />
+              </button>
+            </TooltipTrigger>
+            <TooltipContent side="right" align="start" className="max-w-[20rem] whitespace-normal">
+              {description}
+            </TooltipContent>
+          </Tooltip>
+        ) : null}
       </div>
       {action}
     </div>
@@ -302,7 +364,6 @@ function CatalogPage() {
     <div className="space-y-4">
       <SectionHeading
         title={t("pages.plugins.availablePlugins", { defaultValue: "Available plugins" })}
-        description={t("pages.plugins.availablePluginsDescription", { defaultValue: "Browse the runtime catalog. Configuration actions open the existing management surface." })}
       />
       <div className="flex flex-col gap-2 sm:flex-row">
         <label className="relative min-w-0 flex-1">
@@ -358,12 +419,12 @@ function CatalogPage() {
                     : undefined,
                 ].filter(Boolean).join(" · ") || manifest.id}
                 status={pluginHealth?.source === "manifest_only" ? "metadata_only" : pluginHealth?.status ?? manifest.runtimeStatus}
-                icon={<IconPuzzle className="size-4" />}
+                icon={pluginIconFor(manifest.id)}
                 action={
                   <Button asChild size="sm" variant="outline">
-                    <a href={target}>
+                    <Link to={target as any}>
                       {t("pages.plugins.open", { defaultValue: "Open" })} <IconChevronRight className="size-3.5" />
-                    </a>
+                    </Link>
                   </Button>
                 }
               />
@@ -375,11 +436,13 @@ function CatalogPage() {
       <section className="space-y-3 border-t pt-4" aria-label={t("pages.plugins.trustedExtensions", { defaultValue: "Trusted extensions" })}>
         <div>
           <h3 className="text-sm font-semibold">{t("pages.plugins.trustedExtensions", { defaultValue: "Trusted extensions" })}</h3>
-          <p className="text-muted-foreground mt-1 text-xs">{t("pages.plugins.trustedExtensionsDescription", { defaultValue: "Packages are listed only after their archive checksum and Ed25519 signature match the locally configured trust key." })}</p>
         </div>
         {marketplaceQuery.isLoading ? <StateMessage kind="loading" message={t("pages.plugins.loadingTrustedMarketplace", { defaultValue: "Checking trusted packages…" })} /> : marketplaceQuery.isError ? <StateMessage kind="error" message={t("pages.plugins.trustedMarketplaceUnavailable", { defaultValue: "The trusted package registry is unavailable." })} onRetry={() => { void marketplaceQuery.refetch() }} /> : (marketplaceQuery.data?.packages.length ?? 0) === 0 ? <div className="space-y-2"><StateMessage kind="empty" message={marketplaceQuery.data?.unavailable_reason ? `${marketplaceQuery.data.unavailable_reason}: ${marketplaceQuery.data.warnings?.join(" ") || "Check the trusted plugin registry configuration."}` : marketplaceQuery.data?.warnings?.length ? marketplaceQuery.data.warnings.join(" ") : t("pages.plugins.noTrustedPackages", { defaultValue: "No verified packages are currently available in the trusted registry." })} />{marketplaceQuery.data?.unavailable_reason && <p className="text-muted-foreground text-xs">{t("pages.plugins.trustedRegistrySetupHint", { defaultValue: "Configure a signed registry.json and its trusted-public-key.pem under the config/plugins directory." })}</p>}</div> : <div className="divide-border divide-y border-t">
           {marketplaceQuery.data?.packages.map((item) => <div key={item.id} className="flex flex-col gap-3 py-3 sm:flex-row sm:items-center sm:justify-between">
-            <div className="min-w-0"><div className="flex flex-wrap items-center gap-2"><span className="text-sm font-medium">{item.manifest.displayName}</span><Badge variant="outline">v{item.manifest.version}</Badge><Badge variant="outline">{t("pages.plugins.signatureVerified", { defaultValue: "Signature verified" })}</Badge></div><p className="text-muted-foreground mt-1 text-xs">{item.id} · {item.description || item.manifest.description || ""}</p></div>
+            <div className="flex min-w-0 items-start gap-3">
+              <span className="text-muted-foreground mt-0.5 shrink-0">{pluginIconFor(item.id)}</span>
+              <div className="min-w-0"><div className="flex flex-wrap items-center gap-2"><span className="text-sm font-medium">{item.manifest.displayName}</span><Badge variant="outline">v{item.manifest.version}</Badge><Badge variant="outline">{t("pages.plugins.signatureVerified", { defaultValue: "Signature verified" })}</Badge></div><p className="text-muted-foreground mt-1 text-xs">{item.id} · {item.description || item.manifest.description || ""}</p></div>
+            </div>
             {item.installed ? <StatusBadge status="installed" /> : <Button size="sm" disabled={installTrustedMutation.isPending} onClick={() => installTrustedMutation.mutate(item.id)}>{installTrustedMutation.isPending ? t("pages.plugins.installing", { defaultValue: "Installing…" }) : t("pages.plugins.install", { defaultValue: "Install" })}</Button>}
           </div>)}
         </div>}
@@ -394,6 +457,7 @@ function InstalledPluginsPage() {
   const { t } = useTranslation()
   const queryClient = useQueryClient()
   const [selectedGrants, setSelectedGrants] = useState<Record<string, PluginPermission[]>>({})
+  const [uninstallTarget, setUninstallTarget] = useState<InstalledPlugin | null>(null)
   const installedQuery = useQuery({ queryKey: ["plugins", "installed"], queryFn: getInstalledPlugins, refetchInterval: 15_000, refetchIntervalInBackground: false })
   const refresh = () => queryClient.invalidateQueries({ queryKey: ["plugins", "installed"] })
   const installMutation = useMutation({
@@ -431,14 +495,12 @@ function InstalledPluginsPage() {
     <div className="space-y-4">
       <SectionHeading
         title={t("pages.plugins.installed", { defaultValue: "Installed extensions" })}
-        description={t("pages.plugins.installedDescription", { defaultValue: "Install a selected local ZIP package, review requested permissions, and manage its isolated runtime lifecycle. Built-ins remain immutable." })}
         action={<label className={cn("inline-flex h-9 cursor-pointer items-center gap-2 rounded-md border px-3 text-sm font-medium", installMutation.isPending && "pointer-events-none opacity-50")}>
           <IconPuzzle className="size-4" />
           {installMutation.isPending ? t("pages.plugins.installing", { defaultValue: "Installing…" }) : t("pages.plugins.installArchive", { defaultValue: "Install ZIP" })}
           <input type="file" accept=".zip,application/zip" className="sr-only" aria-label={t("pages.plugins.installArchive", { defaultValue: "Install ZIP" })} disabled={installMutation.isPending} onChange={onArchiveChange} />
         </label>}
       />
-      <p className="text-muted-foreground text-xs leading-5">{t("pages.plugins.runtimeIsolationNote", { defaultValue: "Executable extensions run only when the OS sandbox is available and all requested permissions are supported and explicitly granted. A successful install does not imply that code is running." })}</p>
       {installedQuery.isLoading ? <StateMessage kind="loading" message={t("pages.plugins.loadingInstalled", { defaultValue: "Loading installed extensions…" })} /> : installedQuery.isError ? <StateMessage kind="error" message={t("pages.plugins.installedUnavailable", { defaultValue: "Installed extension state is unavailable." })} onRetry={() => { void installedQuery.refetch() }} /> : plugins.length === 0 ? <StateMessage kind="empty" message={t("pages.plugins.noInstalled", { defaultValue: "No external extensions installed. Built-in capabilities are listed in Catalog." })} /> : (
         <div className="divide-border divide-y border-t">
           {plugins.map((plugin: InstalledPlugin) => {
@@ -447,20 +509,19 @@ function InstalledPluginsPage() {
             const canEnable = plugin.sandbox_supported && unsupported.length === 0 && plugin.requested_permissions.every((permission) => grants.includes(permission))
             return <div key={plugin.id} className="space-y-3 border-b py-4 last:border-b-0" data-plugin-id={plugin.id}>
               <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
-                <div className="min-w-0">
-                  <div className="flex flex-wrap items-center gap-2"><span className="text-sm font-semibold">{plugin.manifest.displayName}</span><Badge variant="outline">v{plugin.version}</Badge><StatusBadge status={plugin.runtime_status} /></div>
+                <div className="flex min-w-0 items-start gap-3">
+                  <span className="text-muted-foreground mt-0.5 shrink-0">{pluginIconFor(plugin.id)}</span>
+                  <div className="min-w-0">
+                    <div className="flex flex-wrap items-center gap-2"><span className="text-sm font-semibold">{plugin.manifest.displayName}</span><Badge variant="outline">v{plugin.version}</Badge><StatusBadge status={plugin.runtime_status} /></div>
                   <p className="text-muted-foreground mt-1 text-xs">{plugin.id} · {plugin.source} · {plugin.lifecycle_state}</p>
                   {plugin.manifest.description && <p className="text-muted-foreground mt-1 text-sm">{plugin.manifest.description}</p>}
                   {plugin.last_error_code && <p className="text-destructive mt-1 text-xs" role="status">{t("pages.plugins.lastFailure", { defaultValue: "Last lifecycle error" })}: {plugin.last_error_code}</p>}
+                  </div>
                 </div>
                 <div className="flex flex-wrap gap-2">
                   <Button size="sm" variant="outline" disabled={healthMutation.isPending} onClick={() => healthMutation.mutate(plugin.id)}>{t("pages.plugins.checkHealth", { defaultValue: "Check health" })}</Button>
                   {plugin.enabled ? <Button size="sm" variant="outline" disabled={lifecycleMutation.isPending} onClick={() => lifecycleMutation.mutate({ id: plugin.id, enabled: false, grants })}>{t("pages.plugins.disable", { defaultValue: "Disable" })}</Button> : <Button size="sm" disabled={!canEnable || lifecycleMutation.isPending} title={!plugin.sandbox_supported ? t("pages.plugins.sandboxUnavailable", { defaultValue: "OS sandbox unavailable" }) : unsupported.length ? `${t("pages.plugins.unsupportedPermissions", { defaultValue: "Unsupported permissions" })}: ${unsupported.join(", ")}` : undefined} onClick={() => lifecycleMutation.mutate({ id: plugin.id, enabled: true, grants })}>{t("pages.plugins.enable", { defaultValue: "Enable" })}</Button>}
-                  <Button size="sm" variant="destructive" disabled={uninstallMutation.isPending} onClick={() => { const detail = `${plugin.manifest.displayName} v${plugin.version}
-${t("pages.plugins.requestedPermissions", { defaultValue: "Requested permissions" })}: ${plugin.requested_permissions.join(", ") || t("pages.plugins.none", { defaultValue: "none" })}
-${t("pages.plugins.dependencies", { defaultValue: "Dependencies" })}: ${plugin.manifest.dependencies?.join(", ") || t("pages.plugins.none", { defaultValue: "none" })}
-
-${t("pages.plugins.confirmUninstall", { defaultValue: "Uninstall this extension and remove its granted permissions?" })}`; if (window.confirm(detail)) uninstallMutation.mutate(plugin.id) }}>{t("pages.plugins.uninstall", { defaultValue: "Uninstall" })}</Button>
+                  <Button size="sm" variant="destructive" disabled={uninstallMutation.isPending} onClick={() => setUninstallTarget(plugin)}>{t("pages.plugins.uninstall", { defaultValue: "Uninstall" })}</Button>
                 </div>
               </div>
               {plugin.requested_permissions.length > 0 && <fieldset className="rounded-md border p-3"><legend className="px-1 text-xs font-medium">{t("pages.plugins.permissionGrants", { defaultValue: "Permission grants" })}</legend><div className="flex flex-wrap gap-x-4 gap-y-2">{plugin.requested_permissions.map((permission) => <label key={permission} className="flex items-center gap-2 text-xs"><input type="checkbox" checked={grants.includes(permission)} disabled={plugin.enabled || lifecycleMutation.isPending} onChange={(event) => { const next = event.target.checked ? [...new Set([...grants, permission])] : grants.filter((item) => item !== permission); setSelectedGrants((prev) => ({ ...prev, [plugin.id]: next })); lifecycleMutation.mutate({ id: plugin.id, grants: next }) }} />{permission}</label>)}</div><p className="text-muted-foreground mt-2 text-xs">{t("pages.plugins.permissionGrantNotice", { defaultValue: "Filesystem access, when granted, is confined to this package directory. Unsupported high-impact capabilities remain blocked by the runtime sandbox." })}</p></fieldset>}
@@ -468,6 +529,60 @@ ${t("pages.plugins.confirmUninstall", { defaultValue: "Uninstall this extension 
           })}
         </div>
       )}
+      <AlertDialog
+        open={uninstallTarget !== null}
+        onOpenChange={(open) => {
+          if (!open) setUninstallTarget(null)
+        }}
+      >
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>
+              {t("pages.plugins.confirmUninstallTitle", {
+                defaultValue: "Uninstall extension?",
+              })}
+            </AlertDialogTitle>
+            <AlertDialogDescription className="space-y-1.5">
+              {uninstallTarget ? (
+                <>
+                  <span className="block font-medium text-foreground">
+                    {uninstallTarget.manifest.displayName} v{uninstallTarget.version}
+                  </span>
+                  <span className="block">
+                    {t("pages.plugins.requestedPermissions", { defaultValue: "Requested permissions" })}:{" "}
+                    {uninstallTarget.requested_permissions.join(", ") || t("pages.plugins.none", { defaultValue: "none" })}
+                  </span>
+                  <span className="block">
+                    {t("pages.plugins.dependencies", { defaultValue: "Dependencies" })}:{" "}
+                    {uninstallTarget.manifest.dependencies?.join(", ") || t("pages.plugins.none", { defaultValue: "none" })}
+                  </span>
+                  <span className="block">
+                    {t("pages.plugins.confirmUninstall", {
+                      defaultValue: "Uninstall this extension and remove its granted permissions?",
+                    })}
+                  </span>
+                </>
+              ) : null}
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>
+              {t("common.cancel", { defaultValue: "Cancel" })}
+            </AlertDialogCancel>
+            <AlertDialogAction
+              className="bg-destructive text-destructive-foreground hover:bg-destructive/90"
+              onClick={() => {
+                if (!uninstallTarget) return
+                const targetId = uninstallTarget.id
+                setUninstallTarget(null)
+                uninstallMutation.mutate(targetId)
+              }}
+            >
+              {t("pages.plugins.uninstall", { defaultValue: "Uninstall" })}
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
     </div>
   )
 }
@@ -571,7 +686,14 @@ function CorePage() {
                   : undefined,
               ].filter(Boolean).join(" · ")}
               status={health[manifest.id]?.source === "manifest_only" ? "metadata_only" : health[manifest.id]?.status ?? manifest.runtimeStatus}
-              icon={<IconSettings className="size-4" />}
+              icon={pluginIconFor(manifest.id)}
+              action={
+                <Button asChild size="sm" variant="outline">
+                  <Link to={pluginManagementRoute(manifest) as any}>
+                    {t("pages.plugins.open", { defaultValue: "Open" })} <IconChevronRight className="size-3.5" />
+                  </Link>
+                </Button>
+              }
             />
           ))}
         </div>
@@ -646,7 +768,7 @@ function HealthPage() {
           {(healthQuery.isError || reportQuery.isError || logsQuery.isError) && (
             <div role="status" className="border border-amber-500/30 px-3 py-2 text-sm text-amber-700 dark:text-amber-300">
               {t("pages.plugins.partialHealthError", { defaultValue: "Some health sections could not be loaded. Other available sections are still shown." })}
-              <Button size="sm" variant="outline" className="ml-2" onClick={() => { void healthQuery.refetch(); void reportQuery.refetch(); void logsQuery.refetch() }}>{t("pages.plugins.retry", { defaultValue: "Retry" })}</Button>
+              <Button size="sm" variant="outline" className="ml-2 gap-1" onClick={() => { void healthQuery.refetch(); void reportQuery.refetch(); void logsQuery.refetch() }}><IconRefresh className="size-3.5" aria-hidden="true" />{t("pages.plugins.retry", { defaultValue: "Retry" })}</Button>
             </div>
           )}
           <section>
@@ -656,9 +778,10 @@ function HealthPage() {
             </div>
             <div className="divide-border divide-y border-t">
               {Object.entries(health).length === 0 ? (
-                <div className="text-muted-foreground border border-dashed px-4 py-6 text-sm">
-                  {t("pages.plugins.noPluginHealth", { defaultValue: "No plugin health checks reported." })}
-                </div>
+                <StateMessage
+                  kind="empty"
+                  message={t("pages.plugins.noPluginHealth", { defaultValue: "No plugin health checks reported." })}
+                />
               ) : (
                 Object.entries(health).map(
                   ([id, item]: [string, PluginHealth]) => (
@@ -672,6 +795,7 @@ function HealthPage() {
                         item.checkedAt ? t("pages.plugins.checkedAt", { at: new Date(item.checkedAt).toLocaleTimeString(), defaultValue: "Checked at {{at}}" }) : undefined,
                       ].filter(Boolean).join(" · ") || t("pages.plugins.notMeasured", { defaultValue: "Not measured" })}
                       status={item.source === "manifest_only" ? "metadata_only" : item.status}
+                      icon={pluginIconFor(id)}
                     />
                   ),
                 )
@@ -684,19 +808,21 @@ function HealthPage() {
               <h3 className="text-sm font-semibold">{t("pages.plugins.services", { defaultValue: "Services" })}</h3>
             </div>
             <div className="divide-border divide-y border-t">
-              {report?.components?.map(
+              {report?.components?.length ? report.components.map(
                 (component: FullHealthReport["components"][number]) => (
                   <Row
                     key={component.name}
                     title={component.name}
                     description={component.message}
                     status={component.status}
+                    icon={pluginIconFor(component.name)}
                   />
                 ),
-              ) ?? (
-                <div className="text-muted-foreground px-4 py-6 text-sm">
-                  {t("pages.plugins.noServiceHealth", { defaultValue: "No service health reported." })}
-                </div>
+              ) : (
+                <StateMessage
+                  kind="empty"
+                  message={t("pages.plugins.noServiceHealth", { defaultValue: "No service health reported." })}
+                />
               )}
             </div>
           </section>
@@ -735,23 +861,27 @@ export function PluginsPage() {
             })}
             className="border-border flex flex-wrap gap-2 border-b pb-3"
           >
-            {NAVIGATION.map((item) => (
-              <Link
-                key={item.section}
-                to="/plugins"
-                search={{ section: item.section }}
-                aria-current={section === item.section ? "page" : undefined}
-                data-active={section === item.section ? "true" : "false"}
-                className={cn(
-                  "rounded-md px-3 py-1.5 text-sm transition-colors",
-                  section === item.section
-                    ? "bg-accent text-accent-foreground"
-                    : "text-muted-foreground hover:text-foreground hover:bg-muted",
-                )}
-              >
-                {t(item.labelKey, { defaultValue: item.labelKey })}
-              </Link>
-            ))}
+            {NAVIGATION.map((item) => {
+              const NavIcon = item.icon
+              return (
+                <Link
+                  key={item.section}
+                  to="/plugins"
+                  search={{ section: item.section }}
+                  aria-current={section === item.section ? "page" : undefined}
+                  data-active={section === item.section ? "true" : "false"}
+                  className={cn(
+                    "inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-sm transition-colors",
+                    section === item.section
+                      ? "bg-accent text-accent-foreground"
+                      : "text-muted-foreground hover:text-foreground hover:bg-muted",
+                  )}
+                >
+                  <NavIcon className="size-4 shrink-0" aria-hidden="true" />
+                  <span>{t(item.labelKey, { defaultValue: item.labelKey })}</span>
+                </Link>
+              )
+            })}
           </nav>
           <div className="pt-1">
             {section === "catalog" && <CatalogPage />}

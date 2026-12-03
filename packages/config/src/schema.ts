@@ -777,7 +777,7 @@ const PROACTIVE_SETTING_TYPES: Record<string, "boolean" | "number" | "string" | 
   observe_computer: "boolean",
   observation_timeout_ms: "number",
 };
-const THINKING_LEVELS = new Set(["off", "low", "medium", "high"]);
+const THINKING_LEVELS = new Set(["adaptive", "auto", "off", "low", "medium", "high"]);
 
 function validateProactiveSettings(config: Record<string, unknown>, warnings: ConfigValidationIssue[]): void {
   const heartbeat = isRecord(config.heartbeat) ? config.heartbeat : undefined;
@@ -802,7 +802,7 @@ function validateProactiveSettings(config: Record<string, unknown>, warnings: Co
       warnings.push(issue(where, `"${key}" must be an object.`, "invalid_proactive_setting"));
     }
     if (key === "thinking_level" && typeof value === "string" && value.trim() !== "" && !THINKING_LEVELS.has(value.trim().toLowerCase())) {
-      warnings.push(issue(where, `"thinking_level" must be one of off, low, medium, high; got ${JSON.stringify(value)}.`, "invalid_proactive_setting"));
+      warnings.push(issue(where, `"thinking_level" must be one of adaptive, off, low, medium, high; got ${JSON.stringify(value)}.`, "invalid_proactive_setting"));
     }
   }
 }

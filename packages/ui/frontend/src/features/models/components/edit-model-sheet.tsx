@@ -75,7 +75,6 @@ interface EditForm {
   rpm: string
   maxTokensField: string
   requestTimeout: string
-  thinkingLevel: string
   toolSchemaTransform: string
   streamingEnabled: boolean
   extraBody: string
@@ -109,7 +108,6 @@ function buildInitialEditForm(model: ModelInfo, savedApiKey = ""): EditForm {
     rpm: model.rpm ? String(model.rpm) : "",
     maxTokensField: model.max_tokens_field ?? "",
     requestTimeout: model.request_timeout ? String(model.request_timeout) : "",
-    thinkingLevel: model.thinking_level ?? "",
     toolSchemaTransform: model.tool_schema_transform ?? "",
     streamingEnabled: model.streaming?.enabled === true,
     extraBody: model.extra_body
@@ -152,7 +150,6 @@ export function EditModelSheet({
     rpm: "",
     maxTokensField: "",
     requestTimeout: "",
-    thinkingLevel: "",
     toolSchemaTransform: "",
     streamingEnabled: false,
     extraBody: "",
@@ -463,7 +460,9 @@ export function EditModelSheet({
         // sent only when the user actually entered one.
         ...(form.apiKey.trim() && form.apiKey.trim() !== savedApiKey
           ? { api_key: form.apiKey.trim() }
-          : {}),
+          : model.api_key_set && savedApiKey && form.apiKey.trim() === ""
+            ? { clear_api_key: true }
+            : {}),
         proxy: form.proxy.trim() || null,
         auth_method: authMethodLocked
           ? defaultAuthMethod || undefined
@@ -475,7 +474,6 @@ export function EditModelSheet({
         request_timeout: form.requestTimeout
           ? Number(form.requestTimeout)
           : null,
-        thinking_level: form.thinkingLevel.trim() || null,
         tool_schema_transform: form.toolSchemaTransform.trim() || null,
         streaming,
         extra_body: extraBody,
@@ -483,7 +481,7 @@ export function EditModelSheet({
         local,
       })
       if (setAsDefault && !model.is_default) {
-        await setDefaultModel(model.model_name)
+        await setDefaultModel(model.index)
       }
       const gateway = await refreshGatewayState({ force: true })
       showSaveSuccessOrRestartToast(
@@ -830,17 +828,6 @@ export function EditModelSheet({
                     placeholder="60"
                     type="number"
                     min={0}
-                  />
-                </Field>
-
-                <Field
-                  label={t("models.field.thinkingLevel")}
-                  hint={t("models.field.thinkingLevelHint")}
-                >
-                  <Input
-                    value={form.thinkingLevel}
-                    onChange={setField("thinkingLevel")}
-                    placeholder={t("models.field.providerDefault")}
                   />
                 </Field>
 

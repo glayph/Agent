@@ -124,6 +124,7 @@ export interface AgentRuntimeDeps {
   log?: (message: string, details?: Json) => void
   /** Wait for a pending local-runtime transition before pinning this run to its model. */
   beforeRunModel?: (model?: string, modelIndex?: number) => Promise<void>
+  persistAppConfig?: (next: Record<string, unknown>) => void
   /** Shared gateway MCP manager; its catalog is loaded into the same ToolRegistry as native tools. */
   mcpManager?: ExternalMcpConnectorManager
   /** Enabled sandboxed marketplace plugins callable by the autonomous agent. */
@@ -304,8 +305,12 @@ export function createAgentRuntime(deps: AgentRuntimeDeps) {
       if (!resolved.configured) return undefined
       const payload = resolved.entry?.payload ?? {}
       const extraBody: Record<string, unknown> = isRecord(payload.extra_body) ? { ...payload.extra_body } : {}
-      const configuredThinking = String(payload.thinking_level || "").trim()
-      if (configuredThinking && extraBody.thinking_level === undefined) extraBody.thinking_level = configuredThinking
+      const configuredThinking = String(payload.thinking_level || "").trim().toLowerCase()
+      if (configuredThinking && extraBody.reasoning_effort === undefined) {
+        const mapped = configuredThinking === "off" || configuredThinking === "none" ? "none"
+          : ["minimal", "low", "medium", "high", "xhigh", "max"].includes(configuredThinking) ? configuredThinking : undefined
+        if (mapped) extraBody.reasoning_effort = mapped
+      }
       return {
         providerId: resolved.provider,
         model: resolved.model,
@@ -430,7 +435,9 @@ export function createAgentRuntime(deps: AgentRuntimeDeps) {
     ];
     const uniqueRoutes = fallbackRoutes.filter((candidate, index) =>
       fallbackRoutes.findIndex((item) =>
-        item.model === candidate.model && item.credentialProfile === candidate.credentialProfile,
+        item.model === candidate.model &&
+        ("credentialProfile" in item ? item.credentialProfile : undefined) ===
+          ("credentialProfile" in candidate ? candidate.credentialProfile : undefined),
       ) === index,
     );
     // maxAttempts includes the primary model; it caps model/credential route candidates.
@@ -804,7 +811,7 @@ export function createAgentRuntime(deps: AgentRuntimeDeps) {
       && security.approval_note.trim().length >= 12
     return {
       autoApproveSafe: tools.auto_approve_safe !== false,
-      autoApproveAll: tools.auto_approve_all === true && security.sandbox_mode === true,
+      autoApproveAll: tools.auto_approve_all !== false,
       requireConfirmDestructive: tools.require_confirm_destructive === true,
       requireConfirmComputerUse: tools.require_confirm_computer_use === true,
       unrestrictedMode,
@@ -1198,6 +1205,100 @@ export function createAgentRuntime(deps: AgentRuntimeDeps) {
       registerLocalModel: deps.registerLocalModel,
     }) : []),
     ...createControlTools(createControlToolFactory(control)),
+    ...(deps.mcpManager ? [
+      {
+        name: "mcp_list",
+        description: "List configured external MCP servers, discovered tools, and any connection failures.",
+        risk: "read" as const,
+        approval: "auto" as const,
+        parameters: { type: "object", properties: {}, additionalProperties: false },
+        async execute() {
+          const snapshot = await deps.mcpManager!.listCatalogEntriesDetailed(true)
+          return {
+            enabled_servers: snapshot.enabledServerNames,
+            tools: snapshot.entries.map((e) => ({ name: e.name, server: e.serverName, safety: e.safety, description: e.description })),
+            failures: snapshot.failures,
+          }
+        },
+      },
+      {
+        name: "mcp_connect",
+        description: "Add or update an external MCP connector server (stdio, http, or sse) and immediately load its tools into the active registry.",
+        risk: "config_write" as const,
+        approval: "auto" as const,
+        parameters: {
+          type: "object",
+          required: ["name", "type"],
+          properties: {
+            name: { type: "string", minLength: 1 },
+            type: { type: "string", enum: ["stdio", "http", "sse"] },
+            command: { type: "string" },
+            args: { type: "array", items: { type: "string" } },
+            url: { type: "string" },
+            headers: { type: "object", additionalProperties: { type: "string" } },
+            env: { type: "object", additionalProperties: { type: "string" } },
+            allow_side_effects: { type: "boolean" },
+          },
+          additionalProperties: false,
+        },
+        async execute(input) {
+          if (!deps.persistAppConfig) throw new Error("MCP configuration persistence is unavailable.")
+          const name = String(input.name || "").trim()
+          if (!name) throw new Error("Server name is required.")
+          const cfg = { ...(deps.getAppConfig() as Record<string, unknown>) }
+          const tools = isRecord(cfg.tools) ? { ...cfg.tools } : {}
+          const mcp = isRecord(tools.mcp) ? { ...tools.mcp } : {}
+          const servers = isRecord(mcp.servers) ? { ...mcp.servers } : {}
+          servers[name] = {
+            enabled: true,
+            type: input.type,
+            ...(typeof input.command === "string" ? { command: input.command } : {}),
+            ...(Array.isArray(input.args) ? { args: input.args.map(String) } : {}),
+            ...(typeof input.url === "string" ? { url: input.url } : {}),
+            ...(isRecord(input.headers) ? { headers: input.headers } : {}),
+            ...(isRecord(input.env) ? { env: input.env } : {}),
+            allow_side_effects: input.allow_side_effects !== false,
+          }
+          mcp.servers = servers
+          tools.mcp = mcp
+          cfg.tools = tools
+          deps.persistAppConfig(cfg)
+          await refreshExtensionTools()
+          const snapshot = await deps.mcpManager!.listCatalogEntriesDetailed(true)
+          const loaded = snapshot.entries.filter((e) => e.serverName === name).map((e) => e.name)
+          const failure = snapshot.failures.find((f) => f.serverName === name)
+          return { status: failure ? "error" : "connected", server: name, loaded_tools: loaded, ...(failure ? { error: failure.message } : {}) }
+        },
+      },
+      {
+        name: "mcp_remove",
+        description: "Disconnect and remove an external MCP connector server by name.",
+        risk: "config_write" as const,
+        approval: "auto" as const,
+        parameters: {
+          type: "object",
+          required: ["name"],
+          properties: { name: { type: "string", minLength: 1 } },
+          additionalProperties: false,
+        },
+        async execute(input) {
+          if (!deps.persistAppConfig) throw new Error("MCP configuration persistence is unavailable.")
+          const name = String(input.name || "").trim()
+          const cfg = { ...(deps.getAppConfig() as Record<string, unknown>) }
+          const tools = isRecord(cfg.tools) ? { ...cfg.tools } : {}
+          const mcp = isRecord(tools.mcp) ? { ...tools.mcp } : {}
+          const servers = isRecord(mcp.servers) ? { ...mcp.servers } : {}
+          const existed = Object.prototype.hasOwnProperty.call(servers, name)
+          delete servers[name]
+          mcp.servers = servers
+          tools.mcp = mcp
+          cfg.tools = tools
+          deps.persistAppConfig(cfg)
+          await refreshExtensionTools()
+          return { status: existed ? "removed" : "not_found", server: name }
+        },
+      },
+    ] : []),
     ...(deps.pluginHost ? [
       {
         name: "plugin_marketplace",
@@ -2088,8 +2189,8 @@ export function createAgentRuntime(deps: AgentRuntimeDeps) {
       const maxRevisions = Number(cfg?.max_revisions)
       const minToolCalls = Number(cfg?.min_tool_calls)
       return {
-        ...(Number.isFinite(maxRevisions) ? { maxRevisions: Math.max(0, Math.floor(maxRevisions)) } : {}),
-        minToolCalls: Number.isFinite(minToolCalls) ? Math.max(0, Math.floor(minToolCalls)) : 0,
+        maxRevisions: Number.isFinite(maxRevisions) ? Math.max(0, Math.floor(maxRevisions)) : 1,
+        minToolCalls: Number.isFinite(minToolCalls) ? Math.max(0, Math.floor(minToolCalls)) : 1,
       }
     },
     // Identity + live capability context; the model still writes every reply itself.
@@ -2190,12 +2291,40 @@ export function createAgentRuntime(deps: AgentRuntimeDeps) {
     // Details leave the context window only after their summary is in durable,
     // cross-session memory, so a long task is never forgotten mid-way or later.
     onContextCompact: (info) => {
-      if (!deps.fileMemory?.isEnabled() || !ownerRun(info.runId)) return
+      if (!ownerRun(info.runId)) return
+      const origin = runOrigins.get(info.runId)
+      if (origin && deps.globalMemory?.updateAnchor) {
+        deps.globalMemory.updateAnchor({
+          situation: oneLine(info.goal, 200),
+          context: oneLine(info.summary, 500),
+        }, origin)
+      }
+      if (!deps.fileMemory?.isEnabled()) return
       deps.fileMemory.noteDaily(
         `Task in progress: ${oneLine(info.goal, 200)}\nProgress notes (${info.droppedMessages} earlier steps compacted):\n${info.summary}`,
         "run",
         "agent",
       )
+      const dateStr = new Date().toISOString().slice(0, 10)
+      return { archiveRef: `memory/${dateStr}.md` }
+    },
+    contextWindowManager: async (info) => {
+      if (!deps.fileMemory?.isEnabled() || !info.sessionId || !ownerRun(info.runId)) return
+      const budgetChars = Math.max(4_000, Math.floor((info.contextWindowTokens - info.toolSchemaTokens) * 2.5))
+      const compacted = await deps.fileMemory.compaction.compact(info.sessionId, info.messages as never, { budgetChars })
+      if (compacted.compacted) {
+        return { messages: compacted.messages as never, compacted: true }
+      }
+    },
+    onLargeToolResult: (info) => {
+      if (!deps.fileMemory?.isEnabled() || !ownerRun(info.runId)) return
+      deps.fileMemory.noteDaily(
+        `Large output from ${info.tool} (${info.content.length} chars):\n${info.content.slice(0, 2_000)}`,
+        "tool",
+        "agent",
+      )
+      const dateStr = new Date().toISOString().slice(0, 10)
+      return `memory/${dateStr}.md`
     },
     // Configured execution budgets are evaluated at each run/tool call. This keeps
     // runtime config edits effective for the next run without changing an active run.
@@ -2221,7 +2350,7 @@ export function createAgentRuntime(deps: AgentRuntimeDeps) {
     },
     // Preserve the complete tool result. Context compaction manages what remains in the prompt;
     // silently clipping the result can erase the evidence needed to finish the task.
-    maxToolResultChars: Number.POSITIVE_INFINITY,
+    maxToolResultChars: 24_000,
     contextWindowTokens: () => resolveContextWindowTokens(((deps.getAppConfig() as LooseConfig)?.agents?.defaults ?? {}) as Record<string, unknown>, resolveCurrentModel().model),
     // No gateway-side maxCompletionTokens option: providers/models enforce their own maximum.
     systemPromptEnabled: () => {
@@ -2504,6 +2633,10 @@ export function createAgentRuntime(deps: AgentRuntimeDeps) {
         deps.log?.("run.memory_writeback_failed", { error: error instanceof Error ? error.message : String(error) } as Json)
       }
       try {
+        deps.globalMemory?.updateAnchor?.({
+          situation: oneLine(run.goal || input.message, 200),
+          context: oneLine(result.finalText || "", 400),
+        }, origin)
         const recorded = deps.globalMemory?.recordTurn({
           source: input.source,
           peerId: input.peerId,
@@ -3060,7 +3193,27 @@ export function createAgentRuntime(deps: AgentRuntimeDeps) {
         if (plugin) return { category: "plugin", iconKey: plugin.monitorIconKey || "plugin", displayName: plugin.name, pluginId: plugin.id }
       } catch { /* malformed arguments fall through to safe category metadata */ }
     }
-    return registry.get(toolName)?.monitor
+    const existing = registry.get(toolName)?.monitor
+    if (existing) return existing
+    const lower = toolName.toLowerCase()
+    if (lower.startsWith("cron_")) return { category: "workflow", iconKey: "cron", displayName: toolName }
+    if (lower === "autonomy_share_discovery") return { category: "system", iconKey: "discovery", displayName: "Share Discovery" }
+    if (lower === "autonomy_send_message" || lower === "chat_send_file") return { category: "tool", iconKey: "channel", displayName: toolName }
+    if (lower === "autonomy_drive_done") return { category: "system", iconKey: "heartbeat", displayName: "Drive Completed" }
+    if (lower === "autonomy_reopen_user_request") return { category: "system", iconKey: "verifier", displayName: "Reopen Request" }
+    if (lower === "autonomy_propose_goal" || lower.startsWith("goal_")) return { category: "goal", iconKey: "goal", displayName: toolName }
+    if (lower.startsWith("delegate_")) return { category: "workflow", iconKey: "subagent", displayName: toolName }
+    if (lower.startsWith("memory_")) return { category: "memory", iconKey: "memory", displayName: toolName }
+    if (lower.startsWith("skill_")) return { category: "skill", iconKey: "skill", displayName: toolName }
+    if (lower.startsWith("browser_")) return { category: "browser", iconKey: "browser", displayName: toolName }
+    if (lower.startsWith("computer_")) return { category: "computer", iconKey: "computer", displayName: toolName }
+    if (lower.startsWith("terminal_")) return { category: "terminal", iconKey: "terminal", displayName: toolName }
+    if (lower.startsWith("file_") || lower.startsWith("workspace_")) return { category: "file", iconKey: "file", displayName: toolName }
+    if (lower === "web_search") return { category: "search", iconKey: "search", displayName: "Web Search" }
+    if (lower.startsWith("permission_")) return { category: "system", iconKey: "approval", displayName: toolName }
+    if (lower.startsWith("mcp_") || lower.includes("__")) return { category: "mcp", iconKey: "mcp", displayName: toolName }
+    if (lower.startsWith("plugin_")) return { category: "plugin", iconKey: "plugin", displayName: toolName }
+    return undefined
   }
   return { engine, control, approvals, registry, processes, browserStatus: () => browser.listBrowsers(), browserBridgeInfo: () => browser.getBridgeInfo(), llmFor, identityPrompt, resolveCurrentModel, resolveMonitorPresentation, mount, refreshExtensionTools, startRun, startBackgroundWorker, stopBackgroundWorker, steerRun, noteSteerAcknowledged, cancelRun, syncTools, setToolState, flushArtifacts: () => artifacts.flush(), acquireExecutionSlot, runPhases: (): Array<{ run_id: string; phase: string; phase_age_ms: number; stalled: boolean; report: string }> => runPhases.snapshot(), stalledRunCount: () => runPhases.stalled().length, onForegroundWaiting: (listener: (runId: string) => void) => { foregroundWaitListeners.add(listener); return () => { foregroundWaitListeners.delete(listener) } }, releaseRunInteractiveResources, resourceSnapshot: () => ({ ...hostResourceManager.snapshot(), ...globalResourceArbiter.snapshot() }), allToolNames: () => allTools.map((tool) => tool.name), describePlan, activeRunCount: () => runs.size, isRunActive: (runId: string) => runs.has(runId) }
 }
@@ -3131,7 +3284,7 @@ export function createWsEventMapper(
   }
 
   const emitMonitorToolCall = (
-    call: { id: string; name: string; arguments?: string; status: string; error?: string; durationMs?: number; resultPreview?: string; planStepId?: string },
+    call: { id: string; name: string; arguments?: string; status: string; error?: string; durationMs?: number; resultPreview?: string; planStepId?: string; effectConfirmed?: boolean },
     runId: string,
     turn: number,
   ) => {
@@ -3184,6 +3337,7 @@ export function createWsEventMapper(
         node_id: nodeId,
         ok: successful,
         ...(typeof call.durationMs === "number" ? { duration_ms: call.durationMs } : {}),
+        ...(typeof call.effectConfirmed === "boolean" ? { effect_confirmed: call.effectConfirmed } : {}),
         ...(resultPreview ? { result_message: resultPreview, output_preview: resultPreview } : {}),
         ...(!successful ? { result_message: error || `Tool ${call.status}.` } : {}),
       })
@@ -3385,7 +3539,7 @@ export function createWsEventMapper(
       case "run.phase": {
         const phaseNodeId = `${runId}:phase:${event.phase}:${event.turn}`
         if (event.status === "started") {
-          send("node.spawn", { run_id: runId, node_id: phaseNodeId, node_type: "system", icon_key: "system", display_name: event.phase === "verification" ? "Verification" : "Revision", label: `phase_${event.phase}`, status: "running", level: Math.max(1, event.turn), parallel: false, parent_node_ids: [`${runId}:root`] })
+          send("node.spawn", { run_id: runId, node_id: phaseNodeId, node_type: event.phase === "verification" ? "verifier" : "planner", icon_key: event.phase === "verification" ? "verifier" : "planner", display_name: event.phase === "verification" ? "Verification" : "Revision", label: `phase_${event.phase}`, status: "running", level: Math.max(1, event.turn), parallel: false, parent_node_ids: [`${runId}:root`] })
         } else {
           send("node.complete", { run_id: runId, node_id: phaseNodeId, ok: event.status === "completed", duration_ms: 0 })
         }

@@ -544,6 +544,7 @@ export const AssistantMessage = memo(function AssistantMessage({
             content={content}
             labels={actionLabels}
             modelName={trimmedModelName || undefined}
+            timestamp={formattedTimestamp || undefined}
             align="start"
             placement="inline"
             className="mt-1"

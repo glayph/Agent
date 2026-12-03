@@ -282,7 +282,6 @@ export function GenericForm({
       {basicFields.length > 0 && (
         <ChannelSection
           title={t("channels.section.credentials")}
-          description={t("channels.section.credentialsDesc")}
         >
           <Card className="shadow-sm">
             <CardContent className="divide-border/60 divide-y px-6 py-0 [&>div]:py-5">
@@ -295,7 +294,6 @@ export function GenericForm({
       {hasAccessContent && (
         <ChannelSection
           title={t("channels.section.access")}
-          description={t("channels.section.accessDesc")}
         >
           <Card className="shadow-sm">
             <CardContent className="divide-border/60 divide-y px-6 py-0 [&>div]:py-5">
@@ -322,7 +320,6 @@ export function GenericForm({
         <ChannelSection
           collapsible
           title={t("channels.section.advanced")}
-          description={t("channels.section.advancedDesc")}
         >
           <Card className="shadow-sm">
             <CardContent className="divide-border/60 divide-y px-6 py-0 [&>div]:py-5">

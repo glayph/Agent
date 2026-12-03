@@ -1,4 +1,5 @@
-import { IconChevronDown, IconPlus, IconTrash } from "@tabler/icons-react"
+import { IconChevronDown, IconClock, IconPlus, IconTrash } from "@tabler/icons-react"
+import { Link } from "@tanstack/react-router"
 import { useState } from "react"
 import type { ReactNode } from "react"
 import { useTranslation } from "react-i18next"
@@ -156,8 +157,7 @@ export function AgentDefaultsSection({
       >
         <Input
           value={form.workspace}
-          readOnly
-          disabled
+          onChange={(event) => onFieldChange("workspace", event.target.value)}
           placeholder="~/.Miki/workspace"
         />
       </Field>
@@ -177,10 +177,64 @@ export function AgentDefaultsSection({
         hint={t("pages.config.bypass_restrictions_hint")}
         layout="setting-row"
         checked={form.bypassRestrictions}
-        onCheckedChange={(checked) =>
+        onCheckedChange={(checked) => {
           onFieldChange("bypassRestrictions", checked)
-        }
+          if (checked) {
+            if (!form.securityRiskAcceptance) onFieldChange("securityRiskAcceptance", true)
+            if (!form.securityAuditLogging) onFieldChange("securityAuditLogging", true)
+          }
+        }}
       />
+
+      {form.bypassRestrictions && (
+        <div className="space-y-3 rounded-lg border border-amber-500/30 bg-amber-500/5 p-3">
+          <SwitchCardField
+            label={t("pages.config.security_risk_acceptance", {
+              defaultValue: "Acknowledge unrestricted access risk",
+            })}
+            hint={t("pages.config.security_risk_acceptance_hint", {
+              defaultValue: "Required by runtime schema when bypass restrictions is enabled.",
+            })}
+            layout="setting-row"
+            checked={form.securityRiskAcceptance}
+            onCheckedChange={(checked) =>
+              onFieldChange("securityRiskAcceptance", checked)
+            }
+          />
+          <SwitchCardField
+            label={t("pages.config.security_audit_logging", {
+              defaultValue: "Enable security audit logging",
+            })}
+            hint={t("pages.config.security_audit_logging_hint", {
+              defaultValue: "Records unrestricted tool actions to the audit log.",
+            })}
+            layout="setting-row"
+            checked={form.securityAuditLogging}
+            onCheckedChange={(checked) =>
+              onFieldChange("securityAuditLogging", checked)
+            }
+          />
+          <Field
+            label={t("pages.config.security_approval_note", {
+              defaultValue: "Approval note (min 12 chars)",
+            })}
+            hint={t("pages.config.security_approval_note_hint", {
+              defaultValue: "Explain why unrestricted mode is enabled for this deployment.",
+            })}
+            layout="setting-row"
+          >
+            <Input
+              value={form.securityApprovalNote}
+              onChange={(event) =>
+                onFieldChange("securityApprovalNote", event.target.value)
+              }
+              placeholder={t("pages.config.security_approval_note_placeholder", {
+                defaultValue: "Owner accepts unrestricted mode for personal Miki deployment.",
+              })}
+            />
+          </Field>
+        </div>
+      )}
 
       <SwitchCardField
         label={t("pages.config.auto_approve_all", {
@@ -524,7 +578,6 @@ export function EvolutionSection({
   return (
     <ConfigSectionCard
       title={t("pages.config.sections.evolution")}
-      description={t("pages.config.evolution_section_hint")}
     >
       <Field label={t("pages.config.evolution_run_now")} hint={t("pages.config.evolution_run_now_hint")} layout="setting-row">
         <div className="flex flex-col items-start gap-2">
@@ -721,7 +774,6 @@ export function MCPSection({
   return (
     <ConfigSectionCard
       title={t("pages.config.sections.mcp")}
-      description={t("pages.config.mcp_section_hint")}
     >
       <SwitchCardField
         label={t("pages.config.mcp_enabled")}
@@ -1319,9 +1371,21 @@ export function CronSection() {
   const { t } = useTranslation()
   return (
     <ConfigSectionCard title={t("pages.config.sections.cron")}>
-      <p className="text-muted-foreground py-3 text-sm">
-        {t("pages.config.cron_goal_only_note")}
-      </p>
+      <div className="flex flex-col gap-3 py-2 sm:flex-row sm:items-center sm:justify-between">
+        <p className="text-muted-foreground text-sm">
+          {t("pages.config.cron_goal_only_note")}
+        </p>
+        <Button asChild variant="outline" size="sm" className="shrink-0">
+          <Link to="/agent/activity">
+            <IconClock className="size-4" aria-hidden="true" />
+            <span>
+              {t("pages.config.manage_schedules", {
+                defaultValue: "Manage scheduled tasks",
+              })}
+            </span>
+          </Link>
+        </Button>
+      </div>
     </ConfigSectionCard>
   )
 }
@@ -1342,7 +1406,6 @@ export function LauncherSection({
   return (
     <ConfigSectionCard
       title={t("pages.config.sections.launcher")}
-      description={t("pages.config.launcher_section_hint")}
     >
       <Field
         label={t("pages.config.dashboard_current_password")}

@@ -48,6 +48,27 @@ import {
 
 
 
+function resolveAdaptiveThinkingLevel(
+  requested: string | undefined,
+  state: { plan?: AgentPlan; records: ToolCallRecord[]; lastError?: string },
+  goal: string,
+  turn: number,
+  hasTools: boolean,
+): "off" | "low" | "medium" | "high" | undefined {
+  const normalized = typeof requested === "string" ? requested.trim().toLowerCase() : "adaptive";
+  if (normalized === "off" || normalized === "low" || normalized === "medium" || normalized === "high") {
+    return normalized;
+  }
+  if (normalized && normalized !== "adaptive" && normalized !== "auto") return undefined;
+  const hasRecentFailure = state.records.slice(-4).some((r) => r.status === "failed" || r.status === "blocked") || Boolean(state.lastError);
+  const multiStepPlan = state.plan?.complexity === "multi_step" || (state.plan?.steps.length ?? 0) > 1;
+  if (hasRecentFailure || multiStepPlan || turn >= 3) return "high";
+  if (hasTools && (state.records.length > 0 || state.plan?.complexity === "simple" || goal.trim().length > 180)) {
+    return "medium";
+  }
+  return "low";
+}
+
 const TOOL_DISCOVERY_NAME = "miki_find_tools";
 /**
  * Tools every agent run needs (terminal, files, web/browser, skills, memory). When the full registry does not fit the
@@ -362,7 +383,24 @@ export interface AgentEngineOptions {
     goal: string;
     summary: string;
     droppedMessages: number;
-  }) => void | Promise<void>;
+  }) => { archiveRef?: string } | void | Promise<{ archiveRef?: string } | void>;
+  /** Offload oversized tool output into persistent memory and return a recoverable reference. */
+  /** Memory-backed context window manager invoked before model calls to assemble/compact prompt messages. */
+  contextWindowManager?: (info: {
+    runId: string;
+    sessionId?: string;
+    goal: string;
+    messages: EngineMessage[];
+    contextWindowTokens: number;
+    toolSchemaTokens: number;
+  }) => Promise<{ messages: EngineMessage[]; compacted?: boolean; summary?: string; archiveRef?: string } | void> | { messages: EngineMessage[]; compacted?: boolean; summary?: string; archiveRef?: string } | void;
+  onLargeToolResult?: (info: {
+    runId: string;
+    sessionId?: string;
+    tool: string;
+    content: string;
+    omittedChars: number;
+  }) => string | void | Promise<string | void>;
   /** Models tried in order when the current model's request fails. */
   fallbackModels?: string[] | (() => string[]);
   /** Provider credential/model routes tried after eligible provider failures. */
@@ -1051,7 +1089,7 @@ export class AgentEngine {
     const schemaDescriptionLimit = resolveToolSchemaDescriptionLimit(contextWindowTokens);
     const compactSchemas = configuredSchemas.map((schema) => compactToolSchema(schema, schemaDescriptionLimit));
     const schemaBudget = contextWindowTokens
-      ? Math.max(96, Math.floor(contextWindowTokens * 0.4))
+      ? Math.min(16_000, Math.max(96, Math.floor(contextWindowTokens * 0.25)))
       : Number.POSITIVE_INFINITY;
     // Judge fit on the compacted schemas that are actually sent, not on the larger originals.
     const allToolSchemasFit = !contextWindowTokens || estimateContext([], compactSchemas) <= schemaBudget;
@@ -1395,7 +1433,15 @@ export class AgentEngine {
     const updateRunLedger = (turn: number): void => {
       const current = state.messages.filter((message) => !(message.role === "system" && typeof message.content === "string" && message.content.startsWith(RUN_LEDGER_SENTINEL)));
       const recent = state.records.slice(-12);
-      const planLines = state.plan?.steps.map((step) => `${step.status.toUpperCase()}: ${step.title}`).join("\n") ?? "No explicit plan is stored for this run.";
+      const doneStepIds = new Set((state.plan?.steps ?? []).filter((step) => step.status === "done").map((step) => step.id));
+      const planLines = state.plan?.steps.map((step) => {
+        const deps = step.dependsOn ?? [];
+        const blockedBy = deps.filter((dep) => !doneStepIds.has(dep));
+        const tag = step.status === "pending"
+          ? (blockedBy.length ? ` [WAITING ON: ${blockedBy.join(", ")}]` : " [READY]")
+          : "";
+        return `${step.id} ${step.status.toUpperCase()}${tag}: ${step.title}`;
+      }).join("\n") ?? "No explicit plan is stored for this run.";
       const actionLines = recent.map((record) => {
         const args = redactSecrets(truncate(record.arguments || "{}", 180));
         const evidence = record.resultPreview ? `; result: ${redactSecrets(truncate(record.resultPreview, 220))}` : record.error ? `; detail: ${redactSecrets(truncate(record.error, 180))}` : "";
@@ -1412,8 +1458,9 @@ export class AgentEngine {
         "Deferred operations awaiting model reassessment:", pendingLines,
         "Use this ledger as factual run state. Do not claim an action succeeded unless its status is SUCCEEDED; do not repeat a completed side effect. Reconcile uncertain outcomes before retrying.",
       ].join("\n");
-      const insertAt = current.findIndex((message) => message.role !== "system");
-      current.splice(insertAt < 0 ? current.length : insertAt, 0, { role: "system", content: ledger });
+      const firstNonSystem = current.findIndex((message) => message.role !== "system");
+      const insertAt = firstNonSystem < 0 ? current.length : Math.max(firstNonSystem, current.length - 1);
+      current.splice(insertAt, 0, { role: "system", content: ledger });
       state.messages = current;
     };
 
@@ -1451,6 +1498,9 @@ export class AgentEngine {
     const primaryLlm = llm;
     // A single recovery budget spans same-model retries and provider/model/credential failover across every turn.
     let runRecoveryAttempts = 0;
+    // Cooldown per routeKey/model when a route hits rate_limit, auth, or entitlement errors so later turns
+    // do not immediately fall back onto a known-rate-limited primary and burn recovery budget.
+    const routeCooldownUntil = new Map<string, number>();
 
     turnLoop: for (let turn = turns + 1; ; turn += 1) {
       if (maxTotalTokens !== undefined && usage.totalTokens >= maxTotalTokens) {
@@ -1464,7 +1514,9 @@ export class AgentEngine {
       if (signal.aborted) return finish("cancelled", "", "Run cancelled.");
       turns = turn;
       emit({ type: "turn.started", runId, turn });
-      if (llm !== primaryLlm) {
+      const primaryKey = primaryLlm?.routeKey ?? primaryLlm?.model ?? "";
+      const primaryCooling = Boolean(primaryKey && (routeCooldownUntil.get(primaryKey) ?? 0) > Date.now());
+      if (llm !== primaryLlm && !primaryCooling) {
         llm = primaryLlm;
         triedRoutes.clear();
       }
@@ -1523,7 +1575,7 @@ export class AgentEngine {
         !(item.role === "system" && typeof item.content === "string" && item.content.startsWith("=== LIVE TURN MEMORY ===")),
       );
       let turnMemoryStatus = this.options.turnContextProvider ? "refreshing" : "not_configured";
-      if (this.options.turnContextProvider) {
+      if (this.options.turnContextProvider && (turn === 1 || drainedSteers > 0)) {
         const recentActivity = state.records.slice(-6).map((record) => ({
           tool: record.name,
           status: record.status,
@@ -1577,7 +1629,8 @@ export class AgentEngine {
         ? pruneToolResults(state.messages, { keepRecentToolResults })
         : state.messages;
       if (contextWindowTokens && compactionEnabled) {
-        if (estimateContext(visibleMessages, schemas) > Math.floor(contextWindowTokens * triggerRatio)) {
+        const compactAtTokens = Math.min(96_000, Math.floor(contextWindowTokens * triggerRatio));
+        if (estimateContext(visibleMessages, schemas) > compactAtTokens) {
           const compactionStartedAt = Date.now();
           this.options.logger?.("agent.context_compaction.started", {
             runId,
@@ -1611,13 +1664,21 @@ export class AgentEngine {
               summaryChars: outcome.summary.length,
             });
             try {
-              await this.options.onContextCompact?.({
+              const compactResult = await this.options.onContextCompact?.({
                 runId,
                 sessionId: request.sessionId,
                 goal,
                 summary: outcome.summary,
                 droppedMessages: outcome.droppedMessages,
               });
+              const archiveRef = compactResult && typeof compactResult === "object" ? compactResult.archiveRef : undefined;
+              if (archiveRef && state.messages.length > 0) {
+                const summaryMsg = state.messages.find((m) => m.role === "system" && typeof m.content === "string" && m.content.includes("[RUN PROGRESS NOTES"));
+                if (summaryMsg && typeof summaryMsg.content === "string") {
+                  summaryMsg.content += `\n[Archived to ${archiveRef} — use memory_search / memory_get if earlier details are needed.]`;
+                  visibleMessages = pruneToolResults(state.messages, { keepRecentToolResults });
+                }
+              }
             } catch (error) {
               this.options.logger?.("context_compact_hook.failed", { error: errorMessage(error) });
             }
@@ -1634,6 +1695,21 @@ export class AgentEngine {
       for (;;) {
         let activeCallForAttempt: ActiveModelCall | undefined;
         try {
+          if (contextWindowTokens && this.options.contextWindowManager) {
+            try {
+              const managed = await this.options.contextWindowManager({
+                runId,
+                sessionId: request.sessionId,
+                goal,
+                messages: visibleMessages,
+                contextWindowTokens,
+                toolSchemaTokens: estimateContext([], schemas),
+              });
+              if (managed?.messages?.length) {
+                visibleMessages = managed.messages;
+              }
+            } catch { /* fallback to fitContextWindow */ }
+          }
           promptMessages = contextWindowTokens
             ? fitContextWindow(visibleMessages, contextWindowTokens, schemas)
             : visibleMessages;
@@ -1667,9 +1743,10 @@ export class AgentEngine {
             streaming: streamingRequested,
           });
           try {
+            const turnThinkingLevel = resolveAdaptiveThinkingLevel(request.thinkingLevel, state, request.goal, turn, schemas.length > 0);
             response = await llm.complete(promptMessages, {
               ...(schemas.length ? { tools: schemas, toolChoice: "auto" as const } : {}),
-              ...(request.thinkingLevel ? { thinkingLevel: request.thinkingLevel } : {}),
+              ...(turnThinkingLevel ? { thinkingLevel: turnThinkingLevel } : {}),
               ...(perCompletionTokenCap ? { maxCompletionTokens: perCompletionTokenCap } : {}),
               ...(timeoutScale > 1 ? { timeoutScale } : {}),
               // Deliberately omit a per-request timeout: wait for the provider to
@@ -1751,7 +1828,13 @@ export class AgentEngine {
           // Refresh the fallback lane against current Gateway configuration before
           // deciding whether to fail over or wait. This catches newly selected local
           // or cloud models and newly rotated credentials without restarting the run.
-          triedRoutes.add(llm.routeKey ?? llm.model);
+          const failedRouteKey = llm.routeKey ?? llm.model;
+          triedRoutes.add(failedRouteKey);
+          if (failureKind === "rate_limit" || authenticationFailure || entitlementFailure || modelUnavailableFailure) {
+            const explicitCooldown = Number(error && typeof error === "object" ? (error as { retryAfterMs?: unknown }).retryAfterMs : undefined);
+            const cooldownMs = Number.isFinite(explicitCooldown) && explicitCooldown > 0 ? Math.min(3_600_000, explicitCooldown) : 5 * 60_000;
+            routeCooldownUntil.set(failedRouteKey, Date.now() + cooldownMs);
+          }
           // fallbackRoutes is keyed on the run's primary model. After a hop `llm` is the fallback itself, and asking
           // for ITS fallbacks dropped the rotated credentials configured for the primary.
           refreshFallbackClients(primaryLlm?.model ?? llm.model);
@@ -2044,12 +2127,12 @@ export class AgentEngine {
       await persistCheckpoint(turn);
 
       if (state.loopDetected) {
-        // A duplicate-call guard is feedback, not a task ceiling. Keep the run alive
-        // and let the model choose a materially different strategy or explain why
-        // no safe alternative exists.
         loopRecoveries += 1;
         state.loopDetected = false;
         state.blockedStreak = 0;
+        if (loopRecoveries > 4) {
+          return finish("limit_reached", "", "Repeated duplicate/blocked tool calls exceeded the loop-recovery limit.");
+        }
         state.messages.push({
           role: "user",
           content: `Your recent tool calls repeated actions already attempted and were blocked. This is strategy feedback, not a task limit (recovery ${loopRecoveries}). Review the evidence and choose a materially different approach. Do not repeat the same call. If no safe alternative exists, provide the best useful result and explain the actual blocker.`,
@@ -2072,8 +2155,9 @@ export class AgentEngine {
       const wrapMessages = contextWindowTokens
         ? fitContextWindow(state.messages, contextWindowTokens, undefined)
         : state.messages;
+      const wrapThinkingLevel = resolveAdaptiveThinkingLevel(request.thinkingLevel, state, request.goal, state.records.length + 1, false);
       const wrap = await llm.complete(wrapMessages, {
-        ...(request.thinkingLevel ? { thinkingLevel: request.thinkingLevel } : {}),
+        ...(wrapThinkingLevel ? { thinkingLevel: wrapThinkingLevel } : {}),
         signal,
       });
       const wrapText = wrap.choices?.[0]?.message?.content;
@@ -2289,6 +2373,18 @@ export class AgentEngine {
       startedAt: new Date().toISOString(),
     };
     state.records.push(record);
+    const blockedStep = record.name === TOOL_DISCOVERY_NAME
+      ? undefined
+      : this.findBlockedToolStep(state, record.name);
+    if (blockedStep) {
+      record.status = "blocked";
+      record.planStepId = blockedStep.stepId;
+      record.actionGoal = blockedStep.title;
+      record.error = `Step ${blockedStep.stepId} ("${blockedStep.title}") cannot run yet because prerequisite step(s) [${blockedStep.waitingOn.join(", ")}] are not done.`;
+      this.snapshot(state, turn, record);
+      this.pushToolResult(state, call, JSON.stringify({ ok: false, error: record.error, blocked_by: blockedStep.waitingOn }));
+      return;
+    }
     const owningStep = record.name === TOOL_DISCOVERY_NAME
       ? undefined
       : this.markPlanRunning(state, record.name);
@@ -2370,7 +2466,7 @@ export class AgentEngine {
           if (previous.effectConfirmed !== undefined) record.effectConfirmed = previous.effectConfirmed;
           if (previous.actionVerification) record.actionVerification = structuredClone(previous.actionVerification);
           this.snapshot(state, turn, record);
-          if (record.actionVerification?.status === "verified") this.markPlanDone(state, tool.name);
+          if (record.actionVerification?.status === "verified") this.markPlanDone(state, tool.name, record.planStepId);
           this.pushToolResult(state, call, previousResult.content);
           state.blockedStreak = 0;
           return;
@@ -2598,7 +2694,22 @@ export class AgentEngine {
         : typeof output === "string"
           ? output
           : boundedSerialize(output, this.maxToolResultChars);
-      let serialized = redactSecrets(truncate(rawContent, this.maxToolResultChars));
+      const redactedRaw = redactSecrets(rawContent);
+      let serialized = truncate(redactedRaw, this.maxToolResultChars);
+      if (redactedRaw.length > this.maxToolResultChars && this.options.onLargeToolResult) {
+        try {
+          const ref = await this.options.onLargeToolResult({
+            runId: state.runId,
+            sessionId: state.sessionId,
+            tool: tool.name,
+            content: redactedRaw,
+            omittedChars: redactedRaw.length - this.maxToolResultChars,
+          });
+          if (ref) {
+            serialized += `\n[Full output (${redactedRaw.length} chars) offloaded to memory: ${ref}. Use memory_search / memory_get to inspect details.]`;
+          }
+        } catch { /* offloading failure never breaks tool execution */ }
+      }
       const imageUrls = structured ? validateToolImageUrls(structured.imageUrls) : [];
       if (imageUrls.length > 0 && state.supportsVision !== true) {
         const detail = state.supportsVision === false
@@ -2606,28 +2717,18 @@ export class AgentEngine {
           : "vision support for the configured provider could not be verified";
         serialized += `\n[Visual attachment was captured but not sent to ${(state.model || request.model || "the configured model")}: ${detail}.]`;
       }
-      record.status = "succeeded";
       record.durationMs = Date.now() - startedMs;
       const effectConfirmed = toolEffectConfirmation(structured ? structured.content : output);
       if (effectConfirmed !== undefined) record.effectConfirmed = effectConfirmed;
       record.resultPreview = truncate(serialized, 300);
       // `serialized` is already redacted above. The longer copy only feeds the stored tool-activity record.
       record.traceResult = serialized.length > TRACE_RESULT_CHARS ? `${serialized.slice(0, TRACE_RESULT_CHARS - 1)}…` : serialized;
-      this.snapshot(state, turn, record);
-      this.options.logger?.("security.tool_execution_completed", {
-        runId: state.runId,
-        sessionId: state.sessionId,
-        callId: call.id,
-        tool: tool.name,
-        risk: tool.risk,
-        approvalId: record.approvalId,
-        durationMs: record.durationMs,
-      });
       let toolResultForModel = serialized;
       const configuredActionVerification = typeof this.options.verifyActions === "function" ? this.options.verifyActions() : this.options.verifyActions === true;
       const verifyActions = request.verifyActions ?? configuredActionVerification;
       const verifyThisAction = verifyActions && tool.name !== TOOL_DISCOVERY_NAME && !(this.options.turboMode === true && tool.risk === "read") && !skipReadOnlyChecks;
       if (verifyThisAction) {
+        this.snapshot(state, turn, record);
         state.emit({ type: "run.phase", runId: state.runId, turn, phase: "verification", status: "started", detail: `Verifying ${tool.name}` });
         const verifierClient = this.resolveLLM(state.model ?? request.model, request.modelIndex);
         const verification = verifierClient ? await verifyToolAction({
@@ -2642,10 +2743,12 @@ export class AgentEngine {
           onError: (reason) => this.options.logger?.("action_verification.unavailable", { runId: state.runId, tool: tool.name, reason }),
         }) : null;
         if (verification) record.actionVerification = verification;
+        record.status = verification?.status === "failed" ? "failed" : "succeeded";
+        if (verification?.status === "failed") record.error = verification.reason;
         const verificationDetail = verification?.reason ?? "The independent verifier was unavailable; this is not a negative finding.";
         state.emit({ type: "run.phase", runId: state.runId, turn, phase: "verification", status: verification ? "completed" : "unavailable", detail: verificationDetail });
         if (verification?.status === "verified") {
-          this.markPlanDone(state, tool.name);
+          this.markPlanDone(state, tool.name, record.planStepId);
           toolResultForModel += `\n\n[ACTION VERIFICATION: VERIFIED] ${verification.reason} Evidence: ${verification.evidence.join("; ")}`;
         } else if (verification) {
           toolResultForModel += `\n\n[ACTION VERIFICATION: ${verification.status.toUpperCase()}] ${verification.reason}\nAssess this evidence in the context of the overall goal. Obtain another check only when it is genuinely needed; do not repeat an action solely because the verifier requested more evidence.`;
@@ -2653,9 +2756,23 @@ export class AgentEngine {
           toolResultForModel += "\n\n[ACTION VERIFICATION: UNAVAILABLE] The independent verifier did not return a verdict. This does not mean the action failed. Assess the tool result yourself and decide whether the goal needs another check or can proceed.";
         }
         this.snapshot(state, turn, record);
-      } else if (tool.name !== TOOL_DISCOVERY_NAME) {
-        this.markPlanDone(state, tool.name);
+      } else {
+        record.status = "succeeded";
+        this.snapshot(state, turn, record);
+        if (tool.name !== TOOL_DISCOVERY_NAME) {
+          this.markPlanDone(state, tool.name, record.planStepId);
+        }
       }
+      this.options.logger?.("security.tool_execution_completed", {
+        runId: state.runId,
+        sessionId: state.sessionId,
+        callId: call.id,
+        tool: tool.name,
+        risk: tool.risk,
+        approvalId: record.approvalId,
+        durationMs: record.durationMs,
+        status: record.status,
+      });
       this.pushToolResult(state, call, toolResultForModel, state.supportsVision === true ? imageUrls : []);
       if (tool.risk !== "read") {
         // State changed: earlier identical read calls may now return different results.
@@ -2690,28 +2807,48 @@ export class AgentEngine {
   // Plan progress (best effort, driven by tool usage)
   // -------------------------------------------------------------------------
 
+  private findBlockedToolStep(state: RunState, toolName: string): { stepId: string; title: string; waitingOn: string[] } | undefined {
+    const plan = state.plan;
+    if (!plan) return undefined;
+    const explicitForTool = plan.steps.filter((s) => s.tool === toolName && (s.status === "pending" || s.status === "running"));
+    if (explicitForTool.length === 0) return undefined;
+    const readyExplicit = explicitForTool.find((s) => this.isStepDependencyReady(plan, s));
+    if (readyExplicit) return undefined;
+    const firstBlocked = explicitForTool[0];
+    const doneIds = new Set(plan.steps.filter((item) => item.status === "done").map((item) => item.id));
+    const waitingOn = (firstBlocked.dependsOn ?? []).filter((dep) => !doneIds.has(dep));
+    return waitingOn.length ? { stepId: firstBlocked.id, title: firstBlocked.title, waitingOn } : undefined;
+  }
+
+  private isStepDependencyReady(plan: AgentPlan, step: AgentPlan["steps"][number]): boolean {
+    if (!step.dependsOn?.length) return true;
+    const doneIds = new Set(plan.steps.filter((item) => item.status === "done").map((item) => item.id));
+    return step.dependsOn.every((dep) => doneIds.has(dep));
+  }
+
   private markPlanRunning(state: RunState, toolName: string): { stepId: string; title: string } | undefined {
     const plan = state.plan;
     if (!plan) return undefined;
+    // Prefer an unclaimed dependency-ready pending step when tools run concurrently so parallel steps get distinct IDs.
     let step =
+      plan.steps.find((s) => s.status === "pending" && this.isStepDependencyReady(plan, s) && s.tool === toolName) ??
+      plan.steps.find((s) => s.status === "pending" && this.isStepDependencyReady(plan, s) && !s.tool) ??
       plan.steps.find((s) => s.status === "running" && (!s.tool || s.tool === toolName)) ??
-      plan.steps.find((s) => s.status === "running");
-    if (!step) {
-      step =
-        plan.steps.find((s) => s.status === "pending" && s.tool === toolName) ??
-        plan.steps.find((s) => s.status === "pending");
-      if (step) {
-        step.status = "running";
-        state.emit({ type: "plan.updated", runId: state.runId, plan: structuredClone(plan) });
-      }
+      plan.steps.find((s) => s.status === "running") ??
+      plan.steps.find((s) => s.status === "pending" && s.tool === toolName) ??
+      plan.steps.find((s) => s.status === "pending");
+    if (step && step.status === "pending") {
+      step.status = "running";
+      state.emit({ type: "plan.updated", runId: state.runId, plan: structuredClone(plan) });
     }
     return step ? { stepId: step.id, title: step.title } : undefined;
   }
 
-  private markPlanDone(state: RunState, toolName: string): void {
+  private markPlanDone(state: RunState, toolName: string, planStepId?: string): void {
     const plan = state.plan;
     if (!plan) return;
     const step =
+      (planStepId ? plan.steps.find((s) => s.id === planStepId && s.status === "running") : undefined) ??
       plan.steps.find((s) => s.status === "running" && (!s.tool || s.tool === toolName)) ??
       plan.steps.find((s) => s.status === "running");
     if (step) {
@@ -2720,17 +2857,19 @@ export class AgentEngine {
     }
   }
 
-  private settlePlan(state: RunState, _status: RunStatus): void {
+  private settlePlan(state: RunState, status: RunStatus): void {
     const plan = state.plan;
     if (!plan || plan.source === "none") return;
+    const failedStepIds = new Set(
+      state.records
+        .filter((record) => record.planStepId && (record.status === "failed" || record.actionVerification?.status === "failed"))
+        .map((record) => record.planStepId as string),
+    );
     for (const step of plan.steps) {
-      // A direct-response step is complete when the final response is
-      // delivered. A tool-backed step, however, is complete only when its
-      // action verifier returned `verified` earlier in the run.
-      if (_status === "completed" && !step.tool && (step.status === "pending" || step.status === "running")) {
+      if (status === "completed" && !step.tool && (step.status === "pending" || step.status === "running")) {
         step.status = "done";
       } else if (step.status === "running") {
-        step.status = "failed";
+        step.status = (status === "completed" && !failedStepIds.has(step.id)) ? "skipped" : "failed";
       } else if (step.status === "pending") {
         step.status = "skipped";
       }

@@ -70,7 +70,6 @@ export function FlowStatusPanel() {
   return (
     <SectionPanel
       title={t("pages.health.flow.title")}
-      description={t("pages.health.flow.description")}
       action={
         flow ? (
           <div className="flex shrink-0 items-center gap-2">

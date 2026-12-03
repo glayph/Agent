@@ -3633,9 +3633,10 @@ main[data-motion-surface="route"] > * {
 
 .miki-sidebar__header {
   flex-direction: row !important;
-  min-height: 4.25rem;
-  height: auto;
-  border-color: color-mix(in srgb, var(--border) 78%, transparent) !important;
+  height: var(--app-topbar-height) !important;
+  min-height: var(--app-topbar-height) !important;
+  box-sizing: border-box;
+  border-color: color-mix(in srgb, var(--border) 76%, transparent) !important;
   padding-inline: 0.8rem !important;
 }
 
@@ -3646,9 +3647,9 @@ main[data-motion-surface="route"] > * {
 }
 
 .miki-sidebar__brand {
-  width: 2.35rem;
-  height: 2.35rem;
-  flex-basis: 2.35rem;
+  width: 2rem;
+  height: 2rem;
+  flex-basis: 2rem;
   overflow: hidden;
   border: 1px solid color-mix(in srgb, var(--primary) 24%, var(--border));
   border-radius: 0.72rem;
@@ -3766,7 +3767,8 @@ main[data-motion-surface="route"] > * {
 
 @media (max-width: 767px) {
   .miki-sidebar__header {
-    min-height: 3.75rem;
+    height: var(--app-topbar-height) !important;
+    min-height: var(--app-topbar-height) !important;
     padding-inline: 1rem !important;
   }
 

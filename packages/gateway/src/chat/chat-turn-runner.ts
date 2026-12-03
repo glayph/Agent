@@ -194,6 +194,8 @@ export interface ChatTurnRunnerDeps {
   lane?: KeyedLane
   /** Wait before each automatic model retry, by zero-based retry index. Defaults to 2s, 4s, 8s, 12s, repeating. */
   retryDelayMs?: (retryIndex: number) => number
+  /** Notifies the gateway when a provider call succeeds so any rate-limited queued turns wake up immediately. */
+  onProviderSuccess?: () => void
   /** How long a message handed to a busy run may stay unread before the user gets an immediate reply (default 2000). */
   quickReplyAfterMs?: number
 }
@@ -1083,10 +1085,9 @@ export function createChatTurnRunner(deps: ChatTurnRunnerDeps): ChatTurnRunner {
         setMessageStatus(persistedUserMessageId, "processing")
         emitMessageStatus("processing")
         const thinkingMode = trigger.thinkingMode || "auto"
-        // "auto" used to mean "send nothing", so reasoning was only on when the user picked it by hand.
-        // agent.thinking_level (off|low|medium|high) is now the default; an unsupported provider drops it harmlessly.
-        const configuredThinking = String(((getAppConfig() as LooseConfig)?.agent as Record<string, unknown> | undefined)?.thinking_level ?? "").trim().toLowerCase()
-        const thinkingLevel = thinkingMode !== "auto" ? thinkingMode : (["off", "low", "medium", "high"].includes(configuredThinking) ? configuredThinking : undefined)
+        // Adaptive thinking is the default: the engine scales effort (low/medium/high) per turn complexity.
+        const configuredThinking = String(((getAppConfig() as LooseConfig)?.agent as Record<string, unknown> | undefined)?.thinking_level ?? "adaptive").trim().toLowerCase()
+        const thinkingLevel = thinkingMode !== "auto" ? thinkingMode : (["adaptive", "auto", "off", "low", "medium", "high"].includes(configuredThinking) ? configuredThinking : "adaptive")
         // Conversation history for the model: persisted normal messages only. An assistant answer carries a compact, redacted
         // record of the tools its turn ran (tool_trace_json) so later turns have real evidence of what Miki did.
         const storedHistory = (db.prepare("SELECT role,content,image_urls,attachments_json,tool_trace_json FROM chat_messages WHERE context_id=? AND kind='normal' AND created_at<=? AND (status IS NULL OR status<>'queued' OR id=?) ORDER BY created_at ASC").all(contextId, historyCutoff ?? now(), persistedUserMessageId ?? "") as Array<{ role: string; content: string; image_urls?: string | null; attachments_json?: string | null; tool_trace_json?: string | null }>)
@@ -1678,8 +1679,11 @@ export function createChatTurnRunner(deps: ChatTurnRunnerDeps): ChatTurnRunner {
           setMessageStatus(persistedUserMessageId, messageStatus, failureDetail, result.failureKind)
           emitMessageStatus(messageStatus, failureDetail)
           settleSteerAnswers(runId, messageStatus === "completed" ? "completed" : messageStatus === "cancelled" ? "cancelled" : "failed", failureDetail)
-          if (result.status === "completed" && persistedUserMessageId) {
-            db.prepare("DELETE FROM chat_run_checkpoints WHERE user_message_id=? AND session_id=? AND context_id=?").run(persistedUserMessageId, sessionId, contextId)
+          if (result.status === "completed") {
+            if (persistedUserMessageId) {
+              db.prepare("DELETE FROM chat_run_checkpoints WHERE user_message_id=? AND session_id=? AND context_id=?").run(persistedUserMessageId, sessionId, contextId)
+            }
+            try { deps.onProviderSuccess?.() } catch { /* best effort */ }
           }
           streamHub.finish(stream, streamStatus, modelNotConfigured ? failureDetail : result.error)
           if (streamStatus === "completed" && deps.recordProcedureCandidate) {

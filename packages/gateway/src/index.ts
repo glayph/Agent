@@ -943,6 +943,7 @@ app.post("/api/models", (req, res) => {
     })()
     modelConfigVersion += 1
     refreshLocalRuntimeConfig()
+    if (!existing) syncLocalRuntimeForDefault("first model created")
     autonomy.wake({ forceAmbient: !existing })
     return res.json({ status: "created", index, default_model: existing ? undefined : model, ...modelMutationState() })
   } catch (error) {
@@ -985,7 +986,7 @@ app.put("/api/models/:index", async (req, res) => {
   if (!isLocalProvider(String(payload.provider || ""), String(payload.api_base || "")) && (providerChanged || modelChanged || hostChanged || keyProvided)) {
     const checkKey = keyProvided ? suppliedKey : dropOldKey ? "" : String((hydrateStoredModel(id, current).api_key as string | undefined) || "")
     const base = String(payload.api_base || providerDefaultApiBase(payload.provider) || "")
-    const offered = await providerModelIds(base, checkKey, provider)
+    const offered = await providerModelIds(base, checkKey, providerAfter)
     if (offered) {
       const wanted = String(payload.model || "").replace(/^models\//, "")
       if (!offered.includes(wanted)) {
@@ -1123,8 +1124,15 @@ const providerCredentialOverrideError = (candidateBase: unknown, trustedBase: un
   return undefined
 }
 const modelForIndex = (index: number) => { const row = storedModels().find((item) => item.id === index); return row ? hydrateStoredModel(row.id, JSON.parse(row.payload) as Record<string, unknown>) : effectiveModel() }
+const storedOrVirtualModelForIndex = (index: number): { found: boolean; model: Record<string, unknown> | null } => {
+  const rows = storedModels()
+  const row = rows.find((item) => item.id === index)
+  if (row) return { found: true, model: hydrateStoredModel(row.id, JSON.parse(row.payload) as Record<string, unknown>) }
+  if (rows.length === 0 && index === 0) return { found: true, model: effectiveModel() as Record<string, unknown> | null }
+  return { found: false, model: null }
+}
 app.post("/api/models/:index/test", async (req, res) => {
-  const started = Date.now(); const model = modelForIndex(Number(req.params.index)) as Record<string, unknown> | null; const name = String(model?.model || model?.model_name || configuredModel()); const provider = String(model?.provider || "openai-compatible")
+  const started = Date.now(); const lookup = storedOrVirtualModelForIndex(Number(req.params.index)); if (!lookup.found) return res.status(404).json({ error: "Model not found" }); const model = lookup.model; const name = String(model?.model || model?.model_name || configuredModel()); const provider = String(model?.provider || "openai-compatible")
   try {
     const content = await completeWithProvider([{ role: "user", content: "Reply with exactly OK" }], name, typeof model?.api_key === "string" ? model.api_key : undefined, typeof model?.api_base === "string" ? model.api_base : undefined, provider)
     lastModelCompletionTest = { model: name, provider, reachable: Boolean(content), entitlementBlocked: false, lastErrorAt: null }
@@ -1136,7 +1144,7 @@ app.post("/api/models/:index/test", async (req, res) => {
     return res.json({ success: false, latency_ms: Date.now() - started, status: "failed", ...providerFailure(error, provider, String(model?.api_base || providerDefaultApiBase(provider) || "")), model: name })
   }
 })
-app.post("/api/models/test-inline", async (req, res) => { const started = Date.now(); const indexed = Number.isInteger(req.body?.model_index) ? modelForIndex(Number(req.body.model_index)) as Record<string, unknown> : {}; const model = String(req.body?.model || indexed.model || indexed.model_name || ""); const key = req.body?.api_key || indexed.api_key; const base = req.body?.api_base || indexed.api_base; const provider = req.body?.provider || indexed.provider; const trustedBase = indexed.api_base || providerDefaultApiBase(provider) || process.env.OPENAI_API_BASE; const credentialError = providerCredentialOverrideError(base, trustedBase, req.body?.api_key); if (credentialError) return res.status(400).json({ error: credentialError, error_category: "provider_credential_origin" }); try { const content = await completeWithProvider([{ role: "user", content: "Reply with exactly OK" }], model, key, base, provider); res.json({ success: Boolean(content), latency_ms: Date.now() - started, status: content ? "ok" : "failed", completion_tested: true, final_response_received: Boolean(content), provider, model }) } catch (error) { res.json({ success: false, latency_ms: Date.now() - started, status: "failed", ...providerFailure(error, String(provider || "openai-compatible"), String(base || providerDefaultApiBase(provider) || "")), model }) } })
+app.post("/api/models/test-inline", async (req, res) => { const started = Date.now(); const indexed = Number.isInteger(req.body?.model_index) ? modelForIndex(Number(req.body.model_index)) as Record<string, unknown> : {}; const model = String(req.body?.model || indexed.model || indexed.model_name || ""); const key = req.body?.api_key || indexed.api_key; const base = req.body?.api_base || indexed.api_base; const provider = req.body?.provider || indexed.provider; const trustedBase = indexed.api_base || providerDefaultApiBase(provider) || process.env.OPENAI_API_BASE; const credentialError = providerCredentialOverrideError(base, trustedBase, req.body?.api_key); if (credentialError) return res.status(400).json({ error: credentialError, error_category: "provider_credential_origin" }); try { const content = await completeWithProvider([{ role: "user", content: "Reply with exactly OK" }], model, key, base, provider); res.json({ success: Boolean(content), latency_ms: Date.now() - started, status: content ? "ok" : "failed", verification_level: "completion", completion_tested: true, final_response_received: Boolean(content), provider, model, response_shape: { choiceCount: content ? 1 : 0, contentPresent: Boolean(content) } }) } catch (error) { res.json({ success: false, latency_ms: Date.now() - started, status: "failed", ...providerFailure(error, String(provider || "openai-compatible"), String(base || providerDefaultApiBase(provider) || "")), model }) } })
 app.post("/api/models/fetch", async (req, res) => {
   const indexed = Number.isInteger(req.body?.model_index) ? modelForIndex(Number(req.body.model_index)) as Record<string, unknown> : {}
   const provider = String(req.body?.provider || indexed.provider || "openai-compatible")
@@ -1471,6 +1479,7 @@ let pluginManagement: ReturnType<typeof createPluginManagementRouter> | undefine
 const agent = createAgentRuntime({
   db,
   configDir,
+  persistAppConfig,
   mcpManager: externalMcpManager,
   pluginHost: {
     listAgentPlugins: () => pluginManagement?.listAgentPlugins() ?? [],
@@ -1743,6 +1752,40 @@ const broadcastProactive = async (input: { text?: string; event?: Record<string,
   appendGatewayLog(`Proactive notice ${messageId}: dashboard ${dashboard.delivered}/${dashboard.attempted} delivered; channel recipients ${channels.delivered}/${channels.attempted} delivered; ${queued} queued.`)
   return { delivered, dashboard, channels, queued, failures }
 }
+const autonomyMonitorStreams = new Map<string, { stream: ReturnType<typeof streamHub.createRun>; mapper: ReturnType<typeof createWsEventMapper> }>()
+const forwardAutonomyMonitorEvent = (event: unknown, meta: { source: "ambient" | "goal"; goalId?: number; title?: string; runId: string }) => {
+  try {
+    let entry = autonomyMonitorStreams.get(meta.runId)
+    if (!entry) {
+      const stream = streamHub.createRun({ runId: meta.runId, sessionId: "miki-main-chat", contextId: "miki-main-chat" })
+      streamHub.announce(stream)
+      const mapper = createWsEventMapper(
+        (type, payload) => {
+          if (type.startsWith("node.")) streamHub.publish(stream, type, payload as Record<string, unknown>)
+        },
+        undefined,
+        () => ({ enabled: false, separateMessages: false, maxArgsLength: 300 }),
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        { contextId: `autonomy:${meta.source}${meta.goalId ? `:${meta.goalId}` : ""}` },
+        agent.resolveMonitorPresentation,
+      )
+      entry = { stream, mapper }
+      autonomyMonitorStreams.set(meta.runId, entry)
+    }
+    entry.mapper.handle(event as never)
+    const eventType = (event as { type?: string })?.type
+    if (eventType === "run.finished" || eventType === "run.cancelled" || eventType === "run.failed") {
+      const status = eventType === "run.cancelled" ? "cancelled" : eventType === "run.failed" ? "failed" : "completed"
+      streamHub.finish(entry.stream, status)
+      autonomyMonitorStreams.delete(meta.runId)
+    }
+  } catch (error) {
+    appendGatewayLog(`Autonomy monitor event forwarding skipped: ${error instanceof Error ? error.message : String(error)}`)
+  }
+}
 let warnedLaneModel = ""
 const autonomy = new AutonomousSupervisor({
   db,
@@ -1759,6 +1802,7 @@ const autonomy = new AutonomousSupervisor({
   log: appendGatewayLog,
   workspaceRoot,
   notify: broadcastProactive,
+  onEngineEvent: forwardAutonomyMonitorEvent,
   // Background runs use the model_router heartbeat lane when it names a model that is actually configured.
   backgroundModel: () => {
     const wanted = heartbeatLaneModel(getAppConfig())
@@ -1797,6 +1841,7 @@ const autonomy = new AutonomousSupervisor({
     catch { /* learning is best effort */ }
   },
 })
+for (const scheduleTool of autonomy.createScheduleTools()) agent.registry.register(scheduleTool)
 autonomyRuntimeContext = () => {
   const runtimeConfig = getAppConfig();
   const autonomySettings = isRecord(runtimeConfig.autonomy) ? runtimeConfig.autonomy : {};
@@ -2108,7 +2153,9 @@ const toolReadinessResponse = (model: string, completion: boolean, toolCalled: b
 }
 app.post("/api/models/:index/test-tools", async (req, res) => {
   const started = Date.now()
-  const modelConfig = modelForIndex(Number(req.params.index)) as Record<string, unknown> | null
+  const lookup = storedOrVirtualModelForIndex(Number(req.params.index))
+  if (!lookup.found) return res.status(404).json({ error: "Model not found" })
+  const modelConfig = lookup.model
   const model = String(modelConfig?.model || modelConfig?.model_name || configuredModel())
   try {
     const result = await completeWithProviderResult([{ role: "user", content: "Call the provided tool with an empty object. Do not answer with plain text." }], model, typeof modelConfig?.api_key === "string" ? modelConfig.api_key : undefined, typeof modelConfig?.api_base === "string" ? modelConfig.api_base : undefined, typeof modelConfig?.provider === "string" ? modelConfig.provider : undefined, [{ type: "function", function: { name: agent.registry.names()[0] || "health_check", description: "A harmless dry-run tool.", parameters: { type: "object", properties: {} } } }])
@@ -2975,6 +3022,7 @@ const chatTurns = createChatTurnRunner({
     )
     return sections.join("\n").slice(0, 3_500)
   },
+  onProviderSuccess: () => { void replaySweeper?.wakeRateLimited("provider_recovered").catch(() => undefined) },
   recordProcedureCandidate: (input) => {
     memoryGovernance.createProcedureCandidate({ scope: learningScope(), ...input })
   },
@@ -3109,6 +3157,7 @@ let recoveryManager: RecoveryManager | undefined
 if (recoveryV2 && process.env.MIKI_RESUME_INTERRUPTED !== "0") {
   replaySweeper = new ReplaySweeper({
     db,
+    taskStore: agentRuntime.taskStore,
     isContextActive: (contextId) => chatTurns.isContextActive(contextId),
     replay: (message) => resumeCarryover(message, restartNote),
     onGivenUp: (message, why) => channelRuntime!.noticeForMessage(message.id, why),

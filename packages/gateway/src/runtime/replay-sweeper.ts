@@ -1,6 +1,7 @@
 import * as os from "node:os"
 import type Database from "better-sqlite3"
 import type { ChatTurnOutcome } from "../chat/chat-turn-runner.js"
+import type { DurableTaskStore } from "@miki/core/tasks"
 
 /**
  * Finds user messages that never got an answer and runs them again, in order, once the system is healthy.
@@ -38,6 +39,7 @@ export interface ReplayCandidate {
   failure_kind?: string | null
   created_at: string
   replay_attempts: number
+  next_retry_at?: string | null
 }
 
 export interface ReplaySweeperDeps {
@@ -47,10 +49,14 @@ export interface ReplaySweeperDeps {
   isContextActive: (contextId: string) => boolean
   /** Called when a message is given up on, so the user can be told on the channel it came from. */
   onGivenUp?: (message: ReplayCandidate, why: "expired" | "quarantined") => void
+  /** Optional canonical durable task store so replayed/rate-limited turns share miki_tasks visibility. */
+  taskStore?: Pick<DurableTaskStore, "get" | "create" | "transition">
   log: (message: string) => void
   now?: () => number
   ttlMs?: number
   maxAttempts?: number
+  /** Higher attempt ceiling for rate_limit/quota exhaustion so 5h+ quota resets recover autonomously. */
+  maxRateLimitAttempts?: number
   concurrency?: number
 }
 
@@ -59,6 +65,7 @@ export function ensureReplayColumns(db: Database.Database): void {
   if (!columns.some((c) => c.name === "replay_attempts")) db.exec("ALTER TABLE chat_messages ADD COLUMN replay_attempts INTEGER NOT NULL DEFAULT 0")
   if (!columns.some((c) => c.name === "replay_state")) db.exec("ALTER TABLE chat_messages ADD COLUMN replay_state TEXT")
   if (!columns.some((c) => c.name === "failure_kind")) db.exec("ALTER TABLE chat_messages ADD COLUMN failure_kind TEXT")
+  if (!columns.some((c) => c.name === "next_retry_at")) db.exec("ALTER TABLE chat_messages ADD COLUMN next_retry_at TEXT")
 }
 
 function numberFromEnv(name: string): number | undefined {
@@ -87,6 +94,7 @@ export class ReplaySweeper {
   private readonly now: () => number
   private readonly ttlMs: number
   private readonly maxAttempts: number
+  private readonly maxRateLimitAttempts: number
   private readonly concurrency: number
 
   constructor(private readonly deps: ReplaySweeperDeps) {
@@ -95,7 +103,21 @@ export class ReplaySweeper {
     this.now = deps.now ?? (() => Date.now())
     this.ttlMs = deps.ttlMs ?? env.ttlMs ?? 30 * 24 * 60 * 60_000
     this.maxAttempts = deps.maxAttempts ?? env.maxAttempts ?? 6
+    this.maxRateLimitAttempts = Math.max(this.maxAttempts, deps.maxRateLimitAttempts ?? 24)
     this.concurrency = Math.max(1, deps.concurrency ?? env.concurrency ?? os.availableParallelism())
+  }
+
+  /** Clear cooldowns for rate-limited messages and immediately sweep (e.g. after another call succeeds). */
+  wakeRateLimited(reason = "provider_recovered"): Promise<SweepResult> {
+    this.deps.db.prepare("UPDATE chat_messages SET next_retry_at=NULL WHERE role='user' AND failure_kind='rate_limit' AND replay_state IS NULL AND next_retry_at IS NOT NULL").run()
+    return this.sweep(reason)
+  }
+
+  private rateLimitCooldownMs(attempt: number, retryAfterMs?: number): number {
+    // 5m -> 15m -> 30m -> 60m (capped at 60m per probe), covering >20h across 24 attempts.
+    const steps = [5 * 60_000, 15 * 60_000, 30 * 60_000, 60 * 60_000]
+    const backoff = steps[Math.min(steps.length - 1, Math.max(0, attempt - 1))] ?? 60 * 60_000
+    return Math.max(backoff, Number.isFinite(retryAfterMs) ? Math.max(0, Number(retryAfterMs)) : 0)
   }
 
   /** One sweep. A sweep that is already running is joined, not duplicated. */
@@ -108,7 +130,7 @@ export class ReplaySweeper {
 
   private candidates(): ReplayCandidate[] {
     return this.deps.db.prepare(
-      "SELECT id,session_id,context_id,status,status_detail,failure_kind,created_at,replay_attempts FROM chat_messages WHERE role='user' AND replay_state IS NULL AND status IN ('queued','processing','retrying','failed') ORDER BY created_at ASC LIMIT 500",
+      "SELECT id,session_id,context_id,status,status_detail,failure_kind,created_at,replay_attempts,next_retry_at FROM chat_messages WHERE role='user' AND replay_state IS NULL AND status IN ('queued','processing','retrying','failed') ORDER BY created_at ASC LIMIT 500",
     ).all() as ReplayCandidate[]
   }
 
@@ -121,6 +143,7 @@ export class ReplaySweeper {
       if (this.deps.isContextActive(context)) { result.skipped += 1; continue }
       // Only structured provider failure categories are replayable. Unknown/legacy prose is
       // not parsed as control flow, so a real refusal or malformed request stays failed.
+      const isRateLimit = message.failure_kind === "rate_limit"
       const retryableFailure = new Set(["transient", "rate_limit", "network", "provider_unavailable"]).has(message.failure_kind || "")
       if (message.status === "failed" && !retryableFailure) { result.skipped += 1; continue }
       if (this.ttlMs > 0 && this.now() - Date.parse(message.created_at) > this.ttlMs) {
@@ -128,10 +151,18 @@ export class ReplaySweeper {
         result.expired += 1
         continue
       }
-      if (Number.isFinite(this.maxAttempts) && this.maxAttempts > 0 && message.replay_attempts >= this.maxAttempts) {
-        this.giveUp(message, "quarantined", `Replay limit of ${this.maxAttempts} reached; set aside so it cannot keep failing.`)
+      const attemptCeiling = isRateLimit ? this.maxRateLimitAttempts : this.maxAttempts
+      if (Number.isFinite(attemptCeiling) && attemptCeiling > 0 && message.replay_attempts >= attemptCeiling) {
+        this.giveUp(message, "quarantined", `Replay limit of ${attemptCeiling} reached; set aside so it cannot keep failing.`)
         result.quarantined += 1
         continue
+      }
+      if (message.next_retry_at) {
+        const retryAtMs = Date.parse(message.next_retry_at)
+        if (Number.isFinite(retryAtMs) && retryAtMs > this.now()) {
+          result.skipped += 1
+          continue
+        }
       }
       const list = byContext.get(context) ?? []
       list.push(message)
@@ -155,14 +186,56 @@ export class ReplaySweeper {
   private async replayOne(message: ReplayCandidate): Promise<boolean> {
     const db = this.deps.db
     // Counted BEFORE the run: a message that crashes the process still has its attempt on record after the restart.
-    const claimed = db.prepare("UPDATE chat_messages SET replay_attempts=replay_attempts+1, status='queued', status_detail='Replaying after recovery.', failure_kind=NULL WHERE id=? AND role='user' AND status IN ('queued','processing','retrying','failed') AND replay_attempts=?").run(message.id, message.replay_attempts)
+    const nextAttempts = message.replay_attempts + 1
+    const claimed = db.prepare("UPDATE chat_messages SET replay_attempts=replay_attempts+1, status='queued', status_detail='Replaying after recovery.', failure_kind=NULL, next_retry_at=NULL WHERE id=? AND role='user' AND status IN ('queued','processing','retrying','failed') AND replay_attempts=?").run(message.id, message.replay_attempts)
     if (claimed.changes !== 1) return false
+    const durableId = `chat_replay:${message.id}`
+    const nowIso = new Date(this.now()).toISOString()
     try {
-      const outcome = await this.deps.replay({ ...message, status: "queued", replay_attempts: message.replay_attempts + 1 })
+      if (this.deps.taskStore) {
+        const existing = this.deps.taskStore.get(durableId)
+        if (!existing) {
+          this.deps.taskStore.create({ taskId: durableId, taskType: "chat_replay", goal: `Replay chat message ${message.id}`, sessionId: message.session_id, now: nowIso })
+        }
+        const cur = this.deps.taskStore.get(durableId)
+        if (cur && (cur.status === "queued" || cur.status === "retrying")) {
+          this.deps.taskStore.transition(durableId, "running", { now: nowIso, reason: "ReplaySweeper claimed message" })
+        }
+      }
+    } catch { /* durable mirror is best-effort */ }
+    try {
+      const outcome = await this.deps.replay({ ...message, status: "queued", replay_attempts: nextAttempts })
+      if (outcome.status === "failed") {
+        const latest = db.prepare("SELECT failure_kind FROM chat_messages WHERE id=?").get(message.id) as { failure_kind?: string | null } | undefined
+        const kind = latest?.failure_kind ?? message.failure_kind ?? null
+        let nextRetryAt: string | null = null
+        if (kind === "rate_limit") {
+          nextRetryAt = new Date(this.now() + this.rateLimitCooldownMs(nextAttempts)).toISOString()
+          db.prepare("UPDATE chat_messages SET next_retry_at=? WHERE id=?").run(nextRetryAt, message.id)
+        }
+        try {
+          if (this.deps.taskStore && this.deps.taskStore.get(durableId)?.status === "running") {
+            this.deps.taskStore.transition(durableId, "retrying", { now: new Date(this.now()).toISOString(), reason: kind === "rate_limit" ? `Rate-limited; next retry at ${nextRetryAt}` : "Replay failed", ...(nextRetryAt ? { nextRetryAt } : {}) })
+          }
+        } catch { /* best effort */ }
+        return false
+      }
+      try {
+        if (this.deps.taskStore && this.deps.taskStore.get(durableId)?.status === "running") {
+          this.deps.taskStore.transition(durableId, "completed", { now: new Date(this.now()).toISOString(), reason: "Replay completed" })
+        }
+      } catch { /* best effort */ }
       return outcome.status !== "rejected" && outcome.status !== "duplicate"
     } catch (error) {
       this.deps.log(`Replay of message ${message.id} failed: ${error instanceof Error ? error.message : String(error)}`)
-      db.prepare("UPDATE chat_messages SET status='failed', status_detail=?, failure_kind=? WHERE id=? AND status IN ('queued','processing','retrying')").run(`Replay failed: ${(error instanceof Error ? error.message : String(error)).slice(0, 300)}`, structuredReplayFailureKind(error) ?? message.failure_kind ?? null, message.id)
+      const kind = structuredReplayFailureKind(error) ?? message.failure_kind ?? null
+      const retryAfterMs = error && typeof error === "object" && Number.isFinite(Number((error as { retryAfterMs?: unknown }).retryAfterMs))
+        ? Number((error as { retryAfterMs?: unknown }).retryAfterMs)
+        : undefined
+      const nextRetryAt = kind === "rate_limit"
+        ? new Date(this.now() + this.rateLimitCooldownMs(nextAttempts, retryAfterMs)).toISOString()
+        : null
+      db.prepare("UPDATE chat_messages SET status='failed', status_detail=?, failure_kind=?, next_retry_at=? WHERE id=? AND status IN ('queued','processing','retrying')").run(`Replay failed: ${(error instanceof Error ? error.message : String(error)).slice(0, 300)}`, kind, nextRetryAt, message.id)
       return false
     }
   }

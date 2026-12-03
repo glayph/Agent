@@ -33,6 +33,7 @@ const SAFE_AUTONOMOUS_TOOLS = [
   "memory_search",
   "memory_add",
   "goal_status",
+  "cron_list",
   "file_mkdir",
   "file_write",
   // Shows an existing file to the user in chat; it never changes anything on disk beyond a copy into the chat outbox.
@@ -49,14 +50,28 @@ const PHASE2_CAPABILITY_TOOLS = [
   "file_move",
   "file_rename",
   "file_run",
+  "skill_create",
   "skill_install",
   "skill_delete",
   "skill_run",
+  "plugin_marketplace",
+  "plugin_list",
+  "plugin_install",
+  "plugin_enable",
+  "plugin_describe",
+  "plugin_invoke",
+  "mcp_list",
+  "mcp_connect",
+  "mcp_remove",
   "goal_create",
   "goal_update",
 ] as const;
 
 const AUTONOMOUS_BROWSER_TOOLS = [
+  "browser_open",
+  "browser_list_browsers",
+  "browser_list_tabs",
+  "browser_select",
   "browser_navigate",
   "browser_click",
   "browser_type",
@@ -83,8 +98,12 @@ const AMBIENT_READ_ONLY_TOOLS = [
   "file_info",
   "file_read",
   "workspace_search",
+  "skill_list",
+  "skill_search",
+  "skill_read",
   "memory_search",
   "goal_status",
+  "cron_list",
   "web_search",
   "browser_navigate",
   "browser_extract",
@@ -307,6 +326,7 @@ export interface AutonomousSupervisorOptions {
   isRunActive?: (runId: string) => boolean;
   getConfig(): JsonRecord;
   log(message: string): void;
+  onEngineEvent?: (event: EngineEvent, meta: { source: "ambient" | "goal"; goalId?: number; title?: string; runId: string }) => void;
   workspaceRoot?: string;
   /** Model name for background (heartbeat-lane) runs; undefined keeps the default model. */
   backgroundModel?: () => string | undefined;
@@ -408,6 +428,7 @@ export class AutonomousSupervisor {
   private lastObservationStatus: "disabled" | "unavailable" | "observed" | "failed" | "pending" = "disabled";
   /** Prevents repeated timeouts from spawning unbounded orphaned observation calls. */
   private ambientObservationInFlight: Promise<unknown> | null = null;
+  private ambientObservationStartedAt = 0;
   /** Per-call timeout adapts after slow observations; it never limits a goal's lifetime. */
   private ambientObservationTimeoutMs = 0;
   // Provider health: consecutive failed decisions/runs and the circuit state.
@@ -757,8 +778,8 @@ export class AutonomousSupervisor {
     // A chat message that still has no execution slot after this many seconds pauses the running goal(s) (0 = never).
     const foregroundYieldSeconds = Math.max(0, Math.min(3_600, Number(proactive.foreground_yield_seconds ?? 15) || 0));
     // Reasoning level for background runs (ambient decisions and goals). Empty leaves the provider default.
-    const thinkingLevelRaw = String(proactive.thinking_level ?? "medium").trim().toLowerCase();
-    const thinkingLevel = ["off", "low", "medium", "high"].includes(thinkingLevelRaw) ? thinkingLevelRaw : "";
+    const thinkingLevelRaw = String(proactive.thinking_level ?? "adaptive").trim().toLowerCase();
+    const thinkingLevel = ["adaptive", "auto", "off", "low", "medium", "high"].includes(thinkingLevelRaw) ? thinkingLevelRaw : "adaptive";
     // One ambient decision may take at most this long; a hung one (slot wait, planner, notification) is aborted and replaced.
     const decisionMaxSeconds = Math.max(30, Math.min(3_600, Number(proactive.decision_max_seconds ?? 300) || 300));
     // A chat message whose turn is no longer alive stops holding background work after this grace (seconds).
@@ -816,6 +837,9 @@ export class AutonomousSupervisor {
 	    const allowedTools = Array.isArray(policy.allowed_tools) ? policy.allowed_tools.filter((v): v is string => typeof v === "string" && v.trim().length > 0) : [];
 	    const allowedExternalSideEffectTools = Array.isArray(policy.allowed_external_side_effect_tools) ? policy.allowed_external_side_effect_tools.filter((v): v is string => typeof v === "string" && v.trim().length > 0) : [];
 	    const agent = record(root.agent);
+	    const rawTimezone = typeof agent.timezone === "string" ? agent.timezone.trim() : "";
+	    let timezone = "UTC";
+	    try { timezone = rawTimezone ? validateTimezone(rawTimezone) : validateTimezone(Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC"); } catch { timezone = "UTC"; }
 	    const security = record(agent.security);
     const autoApproveAll = policy.auto_approve_all === true && security.sandbox_mode === true;
     const allowAllPaths = autoApproveAll && policy.allow_all_paths === true;
@@ -875,6 +899,7 @@ export class AutonomousSupervisor {
       userRequestReopenMax,
       foregroundHoldMaxSeconds,
       foregroundYieldSeconds,
+      timezone,
       thinkingLevel,
       decisionMaxSeconds,
       foregroundOrphanGraceSeconds,
@@ -1104,6 +1129,145 @@ export class AutonomousSupervisor {
     ].join("\n");
   }
 
+
+  /**
+   * Exposes persistent Cron, interval, and one-shot scheduling tools to the agent so it can
+   * create, inspect, pause, resume, and cancel scheduled tasks directly.
+   */
+  createScheduleTools(): EngineTool[] {
+    return [
+      {
+        name: "cron_create",
+        description: "Schedule a persistent recurring Cron job, fixed-interval task, or one-shot future task. For Cron jobs, pass a 5-field cron_expression (e.g. '0 9 * * *') and optional IANA timezone (defaults to agent.timezone). Requires deterministic acceptance checks inside safe_write_roots, or omits acceptance to auto-generate a safe verification report check.",
+        risk: "config_write",
+        approval: "required",
+        parameters: {
+          type: "object",
+          required: ["title"],
+          additionalProperties: false,
+          properties: {
+            title: { type: "string", minLength: 1, maxLength: 240 },
+            description: { type: "string", maxLength: 12000 },
+            cron_expression: { type: "string", maxLength: 120 },
+            timezone: { type: "string", maxLength: 128 },
+            interval_seconds: { type: "integer", minimum: 60, maximum: 31536000 },
+            due_at: { type: "string", maxLength: 64 },
+            misfire_policy: { type: "string", enum: ["skip", "run_once"] },
+            priority: { type: "integer", minimum: 0, maximum: 10 },
+            acceptance: { type: "object" },
+          },
+        },
+        execute: (input: Record<string, unknown>) => {
+          const config = this.config();
+          const title = typeof input.title === "string" ? input.title.trim() : "";
+          if (!title) throw new Error("title is required.");
+          let description = typeof input.description === "string" ? input.description.trim() : "";
+          let acceptance = input.acceptance !== undefined ? (input.acceptance as GoalAcceptanceContract | null) : null;
+          if (!acceptance && config.requireAcceptanceContract) {
+            const slug = title.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 40) || "task";
+            const reportPath = this.safeAutonomousReportPath(config.safeWriteRoots, `scheduled-reports/${slug}-${crypto.randomUUID().slice(0, 8)}.md`, "autonomy");
+            if (!reportPath) {
+              throw new Error("Acceptance contract is required and no safe_write_roots directory is available.");
+            }
+            const marker = `MIKI_SCHEDULED_TASK_EVIDENCE: ${slug}`;
+            acceptance = {
+              mode: "all",
+              checks: [
+                { type: "file_exists", path: reportPath },
+                { type: "file_contains", path: reportPath, text: marker },
+              ],
+            };
+            description = [description, `Write the execution summary and evidence to ${reportPath} containing: ${marker}`].filter(Boolean).join("\n\n");
+          }
+          const task = this.enqueueTask({
+            title,
+            description: description || undefined,
+            cronExpression: typeof input.cron_expression === "string" ? input.cron_expression : undefined,
+            timezone: typeof input.timezone === "string" ? input.timezone : undefined,
+            intervalSeconds: typeof input.interval_seconds === "number" ? input.interval_seconds : undefined,
+            dueAt: typeof input.due_at === "string" ? input.due_at : undefined,
+            misfirePolicy: input.misfire_policy === "run_once" ? "run_once" : input.misfire_policy === "skip" ? "skip" : undefined,
+            priority: typeof input.priority === "number" ? input.priority : undefined,
+            acceptance,
+          });
+          this.wake();
+          return { created: true, task };
+        },
+      },
+      {
+        name: "cron_list",
+        description: "List persistent Cron jobs, interval schedules, and queued autonomous tasks.",
+        risk: "read",
+        approval: "auto",
+        parameters: {
+          type: "object",
+          additionalProperties: false,
+          properties: {
+            limit: { type: "integer", minimum: 1, maximum: 100 },
+            offset: { type: "integer", minimum: 0 },
+          },
+        },
+        execute: (input: Record<string, unknown>) => {
+          const limit = typeof input.limit === "number" ? input.limit : 50;
+          const offset = typeof input.offset === "number" ? input.offset : 0;
+          return { tasks: this.listScheduledTasks(limit, offset) };
+        },
+      },
+      {
+        name: "cron_pause",
+        description: "Pause an active scheduled or Cron task by task_id.",
+        risk: "config_write",
+        approval: "required",
+        parameters: {
+          type: "object",
+          required: ["task_id"],
+          additionalProperties: false,
+          properties: { task_id: { type: "integer", minimum: 1 } },
+        },
+        execute: (input: Record<string, unknown>) => {
+          const task = this.pauseScheduledTask(Number(input.task_id));
+          if (!task) throw new Error("Scheduled task not found or cannot be paused in its current state.");
+          return { paused: true, task };
+        },
+      },
+      {
+        name: "cron_resume",
+        description: "Resume a paused scheduled or Cron task by task_id.",
+        risk: "config_write",
+        approval: "required",
+        parameters: {
+          type: "object",
+          required: ["task_id"],
+          additionalProperties: false,
+          properties: { task_id: { type: "integer", minimum: 1 } },
+        },
+        execute: (input: Record<string, unknown>) => {
+          const task = this.resumeScheduledTask(Number(input.task_id));
+          if (!task) throw new Error("Paused scheduled task not found.");
+          this.wake();
+          return { resumed: true, task };
+        },
+      },
+      {
+        name: "cron_cancel",
+        description: "Cancel a scheduled, queued, or paused task by task_id.",
+        risk: "config_write",
+        approval: "required",
+        parameters: {
+          type: "object",
+          required: ["task_id"],
+          additionalProperties: false,
+          properties: { task_id: { type: "integer", minimum: 1 } },
+        },
+        execute: (input: Record<string, unknown>) => {
+          const task = this.cancelScheduledTask(Number(input.task_id));
+          if (!task) throw new Error("Scheduled task not found or no longer cancellable.");
+          return { cancelled: true, task };
+        },
+      },
+    ];
+  }
+
   /** Persist a task or schedule. A null dueAt means run as soon as possible. */
   enqueueTask(input: {
     title: string;
@@ -1133,13 +1297,14 @@ export class AutonomousSupervisor {
     let timezone: string | null = null;
     let misfirePolicy: MisfirePolicy = "skip";
     let dueAt = requestedDueAt;
+    const config = this.config();
     if (scheduleType === "cron") {
       cronExpression = parseCronExpression(input.cronExpression as string).expression;
-      timezone = validateTimezone(input.timezone ?? "");
+      const requestedTz = typeof input.timezone === "string" && input.timezone.trim() ? input.timezone.trim() : config.timezone;
+      timezone = validateTimezone(requestedTz);
       misfirePolicy = normalizeMisfirePolicy(input.misfirePolicy);
       dueAt = nextCronOccurrence(cronExpression, timezone, requestedDueAt);
     }
-    const config = this.config();
     if (input.acceptance !== undefined && input.acceptance !== null && !isGoalAcceptanceContract(input.acceptance)) {
       throw new Error("The scheduled goal acceptance contract is invalid.");
     }
@@ -1154,8 +1319,10 @@ export class AutonomousSupervisor {
         throw new Error(`Acceptance file checks must remain inside configured safe write roots: ${config.safeWriteRoots.join(", ") || "none"}.`);
       }
     }
-    // -1 is the durable sentinel for no retry ceiling. Legacy per-task values are ignored.
-    const maxRetries = -1;
+    // -1 is the durable sentinel for no retry ceiling unless an explicit non-negative limit is requested.
+    const maxRetries = typeof input.maxRetries === "number" && Number.isInteger(input.maxRetries) && input.maxRetries >= 0
+      ? Math.min(100, input.maxRetries)
+      : -1;
     const idempotencyKey = input.idempotencyKey?.trim() || null;
     if (idempotencyKey) {
       const existing = this.options.db
@@ -2329,8 +2496,30 @@ export class AutonomousSupervisor {
     return { satisfied: true, missing: "", skipped: true };
   }
 
+  /** Resolve a safe report path inside configured safe_write_roots. */
+  private safeAutonomousReportPath(safeWriteRoots: string[], relativeSubpath: string, preferredRoot?: string): string | undefined {
+    const roots = preferredRoot
+      ? [preferredRoot, ...safeWriteRoots.filter((r) => r !== preferredRoot)]
+      : safeWriteRoots;
+    for (const configuredRoot of roots) {
+      const root = configuredRoot.trim().replace(/\\/g, "/").replace(/\/+$/, "");
+      if (!root) continue;
+      const candidate = root === "*"
+        ? path.posix.join(preferredRoot ?? "autonomy", relativeSubpath)
+        : preferredRoot && (root === preferredRoot || preferredRoot.startsWith(`${root}/`))
+          ? path.posix.join(preferredRoot, relativeSubpath)
+          : path.posix.join(root, relativeSubpath);
+      const probe: GoalAcceptanceContract = {
+        mode: "all",
+        checks: [{ type: "file_exists", path: candidate }],
+      };
+      if (isGoalAcceptanceContract(probe) && this.acceptancePathsWithinSafeRoots(probe, safeWriteRoots)) return candidate;
+    }
+    return undefined;
+  }
+
   /** After a verified goal, queue one goal that plans what the owner should do next. Next-step goals never chain. */
-  private queueNextStepGoal(goal: { id: number; title: string; source?: string | null }, outcome: string): void {
+  private queueNextStepGoal(config: ReturnType<AutonomousSupervisor["config"]>, goal: { id: number; title: string; source?: string | null }, outcome: string): void {
     const skipSources = new Set(["next_step", "scheduler", "curiosity", "drive", "bootstrap"]);
     if (skipSources.has(String(goal.source ?? ""))) return;
     try {
@@ -2339,7 +2528,11 @@ export class AutonomousSupervisor {
       if (db.prepare("SELECT id FROM pursue_goals WHERE source='next_step' AND title=? LIMIT 1").get(title)) return;
       const open = db.prepare("SELECT COUNT(*) AS n FROM pursue_goals WHERE source='next_step' AND status IN ('pending','active')").get() as { n: number };
       if (open.n >= 3) return;
-      const file = `identity/memory/next-steps/goal-${goal.id}.md`;
+      const file = this.safeAutonomousReportPath(config.safeWriteRoots, `next-steps/goal-${goal.id}.md`, "identity/memory");
+      if (!file) {
+        this.options.log(`Skipped next-step goal after #${goal.id}: no configured safe_write_roots can hold its verification report.`);
+        return;
+      }
       const created = this.goals.create({
         title,
         priority: AMBIENT_GOAL_PRIORITY,
@@ -2410,23 +2603,56 @@ export class AutonomousSupervisor {
           message_id: { type: "string", maxLength: 120 },
           missing: { type: "string", minLength: 5, maxLength: 1500 },
           title: { type: "string", maxLength: 100 },
+          acceptance: {
+            type: "object",
+            required: ["checks"],
+            properties: {
+              mode: { type: "string", enum: ["all", "any"] },
+              checks: { type: "array", minItems: 1 },
+            },
+          },
         },
       },
       execute: (input: Record<string, unknown>) => {
         const messageId = typeof input.message_id === "string" ? input.message_id.trim() : "";
         const candidate = candidates.find((entry) => entry.id === messageId);
         if (!candidate) throw new Error("message_id must be one of the listed user requests.");
-        if (config.requireAcceptanceContract) throw new Error("This install requires acceptance contracts; use autonomy_propose_goal with deterministic checks instead.");
         const missing = typeof input.missing === "string" ? input.missing.trim() : "";
         if (missing.length < 5) throw new Error("Say concretely what is missing or wrong.");
         const db = this.options.db;
         const open = db.prepare("SELECT id FROM pursue_goals WHERE source='user_request_audit' AND status IN ('pending','active') AND context LIKE ? LIMIT 1").get(`%"${messageId}"%`) as { id: number } | undefined;
         if (open) return { created: false, reason: `Goal #${open.id} already covers this request.` };
+
+        let acceptance: GoalAcceptanceContract | null = null;
+        let evidenceNote = "";
+        if (input.acceptance !== undefined) {
+          if (!isGoalAcceptanceContract(input.acceptance) || !this.acceptancePathsWithinSafeRoots(input.acceptance, config.safeWriteRoots)) {
+            throw new Error(`Acceptance contract must include valid independent evidence and keep file checks inside safe_write_roots (${config.safeWriteRoots.join(", ") || "none"}).`);
+          }
+          acceptance = input.acceptance;
+        } else if (config.requireAcceptanceContract) {
+          const safeSlug = messageId.replace(/[^a-zA-Z0-9_-]/g, "_").slice(0, 64) || "request";
+          const reportPath = this.safeAutonomousReportPath(config.safeWriteRoots, `reopened-requests/${safeSlug}.md`, "autonomy");
+          if (!reportPath) {
+            throw new Error("Acceptance contract is required and no safe_write_roots directory is available to store verification evidence.");
+          }
+          const marker = `MIKI_REOPENED_REQUEST_RUN_ID: ${crypto.randomUUID()}`;
+          acceptance = {
+            mode: "all",
+            checks: [
+              { type: "file_exists", path: reportPath },
+              { type: "file_contains", path: reportPath, text: marker },
+            ],
+          };
+          evidenceNote = `\n\nMANDATORY VERIFICATION EVIDENCE:\nWrite a concise summary of what you completed and verified to ${reportPath} (creating its parent directory if needed) and include this exact marker on its own line:\n${marker}`;
+        }
+
         const title = truncate(`Finish user request: ${(typeof input.title === "string" && input.title.trim()) || candidate.request}`, 140);
         const goal = this.goals.create({
           title, priority: USER_REQUEST_GOAL_PRIORITY, source: "user_request_audit", replaceExisting: false,
           context: { message_id: messageId },
-          description: `The owner asked:\n${candidate.request}\n\nA second review found it was NOT fully completed. Missing or wrong:\n${missing}\n\nFinish exactly what the owner asked for, using real tool results as evidence, and say what you verified.`,
+          acceptance,
+          description: `The owner asked:\n${candidate.request}\n\nA second review found it was NOT fully completed. Missing or wrong:\n${missing}\n\nFinish exactly what the owner asked for, using real tool results as evidence, and say what you verified.${evidenceNote}`,
         });
         db.prepare(`INSERT INTO autonomy_request_audits(message_id,session_id,passes,reopened,last_verdict,last_goal_id,updated_at) VALUES(?,?,0,1,'reopened',?,?)
           ON CONFLICT(message_id) DO UPDATE SET passes=0,reopened=reopened+1,last_verdict='reopened',last_goal_id=excluded.last_goal_id,updated_at=excluded.updated_at`)
@@ -3010,13 +3236,20 @@ export class AutonomousSupervisor {
       this.lastObservationStatus = "unavailable";
       return "Computer observation is enabled but no computer_observe tool is registered.";
     }
+    const timeoutMs = Math.max(config.observationTimeoutMs, this.ambientObservationTimeoutMs);
     if (this.ambientObservationInFlight) {
-      this.lastObservationStatus = "pending";
-      return "A previous desktop observation is still unresolved after its timeout; no duplicate observation was started.";
+      const hardAbandonMs = Math.max(timeoutMs * 3, 120_000);
+      if (this.ambientObservationStartedAt > 0 && Date.now() - this.ambientObservationStartedAt > hardAbandonMs) {
+        this.options.log("Previous ambient desktop observation exceeded hard abandonment threshold; resetting observation slot.");
+        this.ambientObservationInFlight = null;
+        this.ambientObservationStartedAt = 0;
+      } else {
+        this.lastObservationStatus = "pending";
+        return "A previous desktop observation is still unresolved after its timeout; no duplicate observation was started.";
+      }
     }
     const controller = new AbortController();
     let timer: ReturnType<typeof setTimeout> | undefined;
-    const timeoutMs = Math.max(config.observationTimeoutMs, this.ambientObservationTimeoutMs);
     const timeout = new Promise<never>((_resolve, reject) => {
       timer = setTimeout(() => {
         const error = new Error(`Ambient observation timed out after ${Math.ceil(timeoutMs / 1000)} seconds.`);
@@ -3032,11 +3265,15 @@ export class AutonomousSupervisor {
         { runId: observerRunId, callId: crypto.randomUUID(), signal: controller.signal },
       ));
       this.ambientObservationInFlight = observation;
+      this.ambientObservationStartedAt = Date.now();
       // A platform observer which ignores AbortSignal must not wedge the autonomous loop
-      // or cause another timed-out call to accumulate beside it. Release the slot only
-      // when the original promise actually settles.
+      // or cause another timed-out call to accumulate beside it. Release the slot when
+      // the original promise settles (or after the hard abandonment threshold above).
       const settleObservation = () => {
-        if (this.ambientObservationInFlight === observation) this.ambientObservationInFlight = null;
+        if (this.ambientObservationInFlight === observation) {
+          this.ambientObservationInFlight = null;
+          this.ambientObservationStartedAt = 0;
+        }
         this.releaseRunInteractiveResources(observerRunId);
       };
       void observation.then(settleObservation, settleObservation);
@@ -3224,7 +3461,11 @@ ${recentChat.map((row) => `${row.role}: ${truncate(row.content, 800)}`).join("\n
           maxWallTimeMs: config.maxRunDurationSeconds * 1000,
         } : {}),
         tools,
-        onEvent: (event) => this.observeModelEvent(config, id, event as EngineEvent),
+        onEvent: (event) => {
+          const engineEvent = event as EngineEvent;
+          this.observeModelEvent(config, id, engineEvent);
+          this.options.onEngineEvent?.(engineEvent, { source: "ambient", runId: id });
+        },
         approvalPolicy: new AutonomyPolicy({
           safeWriteRoots: config.safeWriteRoots,
           allowBrowser: config.allowBrowser,
@@ -3269,7 +3510,10 @@ ${recentChat.map((row) => `${row.role}: ${truncate(row.content, 800)}`).join("\n
         this.options.log("Ambient decision returned nothing; asking once more with a strict prompt.");
         const strict = `${prompt}\n\nYour previous reply was empty. Re-evaluate the current context: either call autonomy_propose_goal for useful work that needs execution, record a genuinely useful discovery with autonomy_share_discovery, send one meaningful owner update with autonomy_send_message, or briefly state that no useful action is currently available. Do not invent work.`;
         result = await runOnce(strict, `${runId}-retry`);
-        if (result.status === "cancelled" || this.loopAbort?.signal.aborted) return false;
+        if (result.status === "cancelled" || this.loopAbort?.signal.aborted) {
+          if (!this.loopAbort?.signal.aborted) this.ambientWakeRequested = true;
+          return false;
+        }
         if (result.status !== "completed") {
           const message = result.error || `Run ended with status ${result.status}.`;
           this.recordRunOutcomeHealth(config, classifyRunFailure({ failureKind: result.failureKind, error: message }), { turns: result.turns, error: message });
@@ -3534,8 +3778,10 @@ ${recentChat.map((row) => `${row.role}: ${truncate(row.content, 800)}`).join("\n
         const busy = this.inFlight || this.hasRunnableAutonomyTask();
         const immediateFollowUpReady = !this.paused && config.proactiveEnabled && config.llmWhenIdle
           && this.ambientWakeRequested && !this.ambientInFlight && this.ambientDueInMs(config) === 0;
-        // Do not miss a completed decision's wake if it settled before sleepInterruptible installed its resolver.
-        sleepMs = immediateFollowUpReady ? 0 : this.nextLoopSleepMs(config, busy);
+        // Avoid a 0ms tight spin when idle; honor minPollSeconds as the minimum cadence between ambient cycles.
+        sleepMs = immediateFollowUpReady
+          ? (busy ? 0 : Math.max(1000, config.minPollSeconds * 1000))
+          : this.nextLoopSleepMs(config, busy);
       } catch (error) {
         // Never let a bad config read, a transient DB error, or a tick bug kill the 24/7 loop.
         consecutiveLoopFailures += 1;
@@ -3868,6 +4114,7 @@ ${recentChat.map((row) => `${row.role}: ${truncate(row.content, 800)}`).join("\n
           this.options.db.prepare("UPDATE autonomy_goal_runs SET last_progress_at=? WHERE run_id=? AND status='running'").run(this.now(), runId);
           const engineEvent = event as EngineEvent;
           this.observeModelEvent(config, runId, engineEvent);
+          this.options.onEngineEvent?.(engineEvent, { source: "goal", goalId: goal.id, title: goal.title, runId });
           if (engineEvent.type === "tool.call") {
             const observedCall = toolEvidence.find((item) => item.id === engineEvent.call.id);
             const confirmed = engineEvent.call.effectConfirmed;
@@ -4041,7 +4288,7 @@ MANDATORY: The prior retry produced the same plan digest. Change the decompositi
           detail: truncate(result.finalText || acceptance.reason, 2200),
           runId, goalId: goal.id, kind: "result",
         });
-        if (config.nextStepGoals) this.queueNextStepGoal(goal, truncate(result.finalText || acceptance.reason, 1500));
+        if (config.nextStepGoals) this.queueNextStepGoal(config, goal, truncate(result.finalText || acceptance.reason, 1500));
       } else if (exhausted) {
         await this.notifySafe({
           event: { type: "goal_blocked", goal_id: goal.id, title: goal.title, attempts: attempt, reason },
@@ -4076,7 +4323,8 @@ MANDATORY: The prior retry produced the same plan digest. Change the decompositi
       // A timed-out tool may not have confirmed cancellation; do not automatically replay side effects.
       // A rejected credential or missing model is terminal for the goal unless the owner opted into retrying them.
       const exhausted = isTerminalGoalFailure(thrownKind, config.retryPermanentProviderErrors);
-      const nextRetryAt = exhausted ? null : new Date(Date.now() + (infraFailure ? this.infraRetrySeconds(config) : this.logicRetrySeconds(config, attempt)) * 1000).toISOString();
+      const nowMs = Date.parse(this.now()) || Date.now();
+      const nextRetryAt = exhausted ? null : new Date(nowMs + (infraFailure ? this.infraRetrySeconds(config, isRetryExhaustedRun({ error: reason })) : this.logicRetrySeconds(config, attempt)) * 1000).toISOString();
       const replanContext = this.replanner.build({
         goalId: goal.id,
         goalTitle: goal.title,

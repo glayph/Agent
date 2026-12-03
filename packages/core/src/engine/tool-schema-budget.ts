@@ -1,9 +1,9 @@
 /**
- * Keep tool metadata useful without letting schema descriptions overwhelm small
- * context windows. Large local models receive proportionally more detail.
+ * Keep tool metadata concise so schema descriptions do not bloat every LLM call,
+ * while still giving enough detail for accurate tool selection.
  */
 export function resolveToolSchemaDescriptionLimit(contextWindowTokens?: number): number {
-  if (contextWindowTokens === undefined || !Number.isFinite(contextWindowTokens)) return 12_000;
+  if (contextWindowTokens === undefined || !Number.isFinite(contextWindowTokens)) return 800;
   const normalized = Math.max(128, Math.floor(contextWindowTokens));
-  return Math.max(420, Math.min(12_000, Math.floor(normalized * 0.08)));
+  return Math.max(240, Math.min(800, Math.floor(normalized * 0.04)));
 }

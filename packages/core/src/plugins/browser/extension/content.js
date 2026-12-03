@@ -14,36 +14,64 @@
     element.labels?.[0]?.innerText || element.innerText || element.textContent ||
     element.getAttribute("placeholder") || element.getAttribute("alt") || ""
   );
+
+  // Walk light DOM + open Shadow DOM roots recursively so Web Components are discoverable.
+  const querySelectorAllDeep = (selector, root = document) => {
+    const results = [];
+    const visit = (node) => {
+      if (!node || typeof node.querySelectorAll !== "function") return;
+      for (const el of node.querySelectorAll(selector)) results.push(el);
+      for (const el of node.querySelectorAll("*")) {
+        if (el.shadowRoot) visit(el.shadowRoot);
+      }
+    };
+    visit(root);
+    return results;
+  };
+
+  const querySelectorDeep = (selector, root = document) => {
+    const direct = root.querySelector?.(selector);
+    if (direct) return direct;
+    for (const el of root.querySelectorAll?.("*") || []) {
+      if (el.shadowRoot) {
+        const found = querySelectorDeep(selector, el.shadowRoot);
+        if (found) return found;
+      }
+    }
+    return null;
+  };
+
   const find = (selector) => {
     const value = String(selector || "").trim();
     if (!value) throw new Error("A CSS selector or semantic target is required.");
     if (value.startsWith("text=")) {
       const needle = normalize(value.slice(5));
-      return [...document.querySelectorAll("button,a,[role=button],label,[role=link],input,textarea,[contenteditable=true]")]
+      return querySelectorAllDeep("button,a,[role=button],label,[role=link],input,textarea,select,[contenteditable=true]")
         .find((element) => visible(element) && (normalize(element.innerText) === needle || accessibleName(element) === needle));
     }
     if (value.startsWith("label=")) {
-      const label = [...document.querySelectorAll("label")].find((element) => normalize(element.innerText) === normalize(value.slice(6)));
+      const label = querySelectorAllDeep("label").find((element) => normalize(element.innerText) === normalize(value.slice(6)));
       return label?.control || label;
     }
-    if (value.startsWith("placeholder=")) return document.querySelector(`[placeholder="${CSS.escape(value.slice(12))}"]`);
+    if (value.startsWith("placeholder=")) return querySelectorDeep(`[placeholder="${CSS.escape(value.slice(12))}"]`);
     if (value.startsWith("role=")) {
       const match = /^role=([^\[]+)(?:\[name=(.*)\])?$/.exec(value);
       if (!match) throw new Error("Semantic role selector must be role=button[name=Save].");
       const role = match[1].trim();
       const name = normalize((match[2] || "").replace(/^['"]|['"]$/g, ""));
       const native = role === "button" ? "button" : role === "link" ? "a" : "[data-miki-role-fallback]";
-      return [...document.querySelectorAll(`[role="${CSS.escape(role)}"],${native}`)]
+      return querySelectorAllDeep(`[role="${CSS.escape(role)}"],${native}`)
         .find((element) => visible(element) && (!name || accessibleName(element) === name));
     }
-    return document.querySelector(value);
+    return querySelectorDeep(value);
   };
+
   const snapshot = () => ({
     url: location.href,
     title: document.title,
     readyState: document.readyState,
     text: (document.body?.innerText || "").slice(0, 12_000),
-    elements: [...document.querySelectorAll("button,a,input,textarea,select,[role=button],[role=link],[contenteditable=true]")]
+    elements: querySelectorAllDeep("button,a,input,textarea,select,[role=button],[role=link],[contenteditable=true]")
       .filter(visible).slice(0, 160).map((element) => ({
         tag: element.tagName.toLowerCase(), role: element.getAttribute("role") || "",
         name: accessibleName(element), type: element.getAttribute("type") || "",
@@ -79,7 +107,9 @@
       element.focus?.();
       const text = String(payload.text || "");
       if (element.isContentEditable) element.textContent = text;
-      else {
+      else if (typeof HTMLSelectElement !== "undefined" && element instanceof HTMLSelectElement) {
+        element.value = text;
+      } else {
         const prototype = element instanceof HTMLTextAreaElement ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
         const setter = Object.getOwnPropertyDescriptor(prototype, "value")?.set;
         if (!setter) throw new Error("Target element does not expose a writable value.");
@@ -107,8 +137,12 @@
   };
 
   const extensionApi = globalThis.browser || globalThis.chrome;
-  extensionApi?.runtime?.onMessage?.addListener((message) => {
-    if (message?.source !== "miki-browser-agent") return undefined;
-    return handle(message);
+  // Use callback + return true so both Chrome MV3 (chrome.runtime) and Firefox (browser.runtime) receive async responses.
+  extensionApi?.runtime?.onMessage?.addListener((message, _sender, sendResponse) => {
+    if (message?.source !== "miki-browser-agent") return false;
+    Promise.resolve(handle(message))
+      .then((result) => sendResponse(result))
+      .catch((error) => sendResponse({ __mikiError: error instanceof Error ? error.message : String(error) }));
+    return true;
   });
 })();

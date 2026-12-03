@@ -10,8 +10,15 @@ export function withMikiAgentLayer(
   nodes: MonitorNode[],
   edges: MonitorEdge[],
   now = Date.now(),
+  includeRecentCompleted = false,
 ): { nodes: MonitorNode[]; edges: MonitorEdge[] } {
-  const liveNodes = nodes.filter((node) => LIVE_TOOL_STATUSES.has(node.status))
+  const activeOnly = nodes.filter((node) => LIVE_TOOL_STATUSES.has(node.status))
+  const recentSorted = includeRecentCompleted
+    ? [...nodes].sort((a, b) => b.updatedAt - a.updatedAt).slice(0, 48)
+    : []
+  const liveNodes = activeOnly.length > 0
+    ? (includeRecentCompleted ? [...new Map([...recentSorted, ...activeOnly].map((n) => [n.id, n])).values()] : activeOnly)
+    : recentSorted
   const activeTools = liveNodes.filter((node) => Boolean(node.toolName?.trim()))
   // Do not leave a synthetic agent card or edges on an idle canvas. Completed
   // and failed records are historical data, not live execution.

@@ -104,6 +104,7 @@ export function useAddModelSubmit(options: UseAddModelSubmitOptions) {
     const modelIds = getModelIdsToSave(options.selectedModels, form.model)
     const successfulModelIds: string[] = []
     const successfulModelNames: string[] = []
+    const successfulModelIndices: number[] = []
     const failures: Record<string, string> = {}
     let defaultModelError: string | undefined
     setSaving(true)
@@ -123,7 +124,7 @@ export function useAddModelSubmit(options: UseAddModelSubmitOptions) {
                 ...(requestedName ? [requestedName] : []),
               ])
         try {
-          await addModel(
+          const created = await addModel(
             buildAddModelPayload(form, {
               modelName,
               modelId,
@@ -138,6 +139,9 @@ export function useAddModelSubmit(options: UseAddModelSubmitOptions) {
           )
           successfulModelIds.push(modelId)
           successfulModelNames.push(modelName)
+          if (typeof created.index === "number") {
+            successfulModelIndices.push(created.index)
+          }
         } catch (error) {
           failures[modelId] =
             error instanceof Error ? error.message : t("models.add.saveError")
@@ -148,7 +152,7 @@ export function useAddModelSubmit(options: UseAddModelSubmitOptions) {
         // Only the first successful model in the batch may become default.
         options.setSetAsDefault(false)
         try {
-          await setDefaultModel(successfulModelNames[0])
+          await setDefaultModel(successfulModelIndices[0] ?? successfulModelNames[0])
         } catch (error) {
           defaultModelError =
             error instanceof Error ? error.message : t("models.add.saveError")

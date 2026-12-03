@@ -11,7 +11,6 @@ export interface AddForm {
   rpm: string
   maxTokensField: string
   requestTimeout: string
-  thinkingLevel: string
   toolSchemaTransform: string
   streamingEnabled: boolean
   extraBody: string
@@ -37,7 +36,6 @@ export const EMPTY_ADD_FORM: AddForm = {
   rpm: "",
   maxTokensField: "",
   requestTimeout: "",
-  thinkingLevel: "",
   toolSchemaTransform: "",
   streamingEnabled: false,
   extraBody: "",
@@ -150,7 +148,6 @@ export function buildAddModelPayload(
     request_timeout: form.requestTimeout
       ? Number(form.requestTimeout)
       : undefined,
-    thinking_level: form.thinkingLevel.trim() || undefined,
     tool_schema_transform: form.toolSchemaTransform.trim() || undefined,
     streaming: form.streamingEnabled ? { enabled: true } : undefined,
     extra_body: options.extraBody,

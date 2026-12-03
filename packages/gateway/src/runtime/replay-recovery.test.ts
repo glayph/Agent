@@ -130,4 +130,39 @@ describe("replay sweeper", () => {
     expect(result.replayed).toBe(6)
     expect(peak).toBe(2)
   })
+
+  it("applies cooldown backoff for rate_limit failures instead of quarantining in 30 minutes, and wakes when quota resets", async () => {
+    let clock = NOW
+    let failMode = true
+    const db = chatDb()
+    const order: string[] = []
+    const sweeper = new ReplaySweeper({
+      db,
+      now: () => clock,
+      log: () => undefined,
+      isContextActive: () => false,
+      replay: async (m) => {
+        if (failMode) {
+          db.prepare("UPDATE chat_messages SET status='failed', failure_kind='rate_limit' WHERE id=?").run(m.id)
+          return { status: "failed", runId: "r" } as never
+        }
+        order.push(m.id)
+        db.prepare("UPDATE chat_messages SET status='completed', failure_kind=NULL WHERE id=?").run(m.id)
+        return outcome
+      },
+    })
+    add(db, "rl1", "c1", "failed", "2026-10-27T11:55:00.000Z", "Quota reached", "rate_limit")
+    // First 6 sweeps at 5-minute intervals: attempt 1 schedules 5m cooldown, attempt 2 schedules 15m, etc. — never quarantined at 6!
+    for (let i = 0; i < 6; i += 1) {
+      const res = await sweeper.sweep("periodic")
+      expect(res.quarantined).toBe(0)
+      clock += 5 * 60_000
+    }
+    // 5 hours later, quota resets and the agent autonomously recovers without user input
+    clock = NOW + 5 * 60 * 60_000
+    failMode = false
+    const recovered = await sweeper.sweep("periodic")
+    expect(recovered.replayed).toBe(1)
+    expect(order).toEqual(["rl1"])
+  })
 })

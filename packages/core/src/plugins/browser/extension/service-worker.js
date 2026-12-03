@@ -45,9 +45,53 @@ async function ensureContentScript(tabId) {
     else if (api.tabs?.executeScript) await api.tabs.executeScript(tabId, { file: "content.js" });
   } catch { /* already injected, restricted page, or extension permission denied; sendMessage reports the useful error */ }
 }
+
+async function dispatchTrustedKeyViaCDP(tabId, key) {
+  if (!api.debugger?.attach || !key) return false;
+  const target = { tabId };
+  try {
+    await api.debugger.attach(target, "1.3");
+    await api.debugger.sendCommand(target, "Input.dispatchKeyEvent", { type: "keyDown", key: String(key) });
+    await api.debugger.sendCommand(target, "Input.dispatchKeyEvent", { type: "keyUp", key: String(key) });
+    return true;
+  } catch {
+    return false;
+  } finally {
+    try { await api.debugger.detach(target); } catch { /* already detached */ }
+  }
+}
+
 async function callContent(tabId, action, payload) {
   await ensureContentScript(tabId);
-  return api.tabs.sendMessage(tabId, { source: "miki-browser-agent", action, payload });
+  const response = await api.tabs.sendMessage(tabId, { source: "miki-browser-agent", action, payload });
+  if (response && typeof response === "object" && typeof response.__mikiError === "string") {
+    throw new Error(response.__mikiError);
+  }
+  return response;
+}
+
+async function waitForTabComplete(tabId, timeoutMs = 15_000) {
+  try {
+    const initial = await api.tabs.get(tabId);
+    if (initial?.status === "complete") return initial;
+  } catch { return null; }
+  return new Promise((resolve) => {
+    let settled = false;
+    const finish = (tab) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      api.tabs.onUpdated.removeListener(onUpdated);
+      resolve(tab || null);
+    };
+    const onUpdated = (updatedId, changeInfo, tab) => {
+      if (updatedId === tabId && changeInfo.status === "complete") finish(tab);
+    };
+    const timer = setTimeout(() => {
+      void api.tabs.get(tabId).then(finish, () => finish(null));
+    }, timeoutMs);
+    api.tabs.onUpdated.addListener(onUpdated);
+  });
 }
 async function currentTab(params) {
   if (Number.isInteger(params.tabId)) {
@@ -70,6 +114,10 @@ async function handleRequest(message) {
       let tab;
       if (Number.isInteger(params.tabId)) tab = await api.tabs.update(params.tabId, { url: params.url, active: true });
       else tab = await api.tabs.create({ url: params.url, active: true });
+      if (tab?.id) {
+        const loaded = await waitForTabComplete(tab.id);
+        if (loaded) tab = loaded;
+      }
       await sendState();
       return { tabId: tab.id, url: tab.url || params.url, title: tab.title || "" };
     }
@@ -86,6 +134,13 @@ async function handleRequest(message) {
     case "dom.snapshot": case "dom.extract": case "dom.click": case "dom.type": case "dom.invoke": case "dom.press": case "dom.scroll": {
       const tab = await currentTab(params);
       const action = message.method.slice(4);
+      if (action === "press" && !params.target && params.key) {
+        const cdpOk = await dispatchTrustedKeyViaCDP(tab.id, params.key);
+        if (cdpOk) {
+          await sendState();
+          return { dispatched: true, trusted: true, key: params.key };
+        }
+      }
       const result = await callContent(tab.id, action, params);
       await sendState();
       return result;
@@ -162,4 +217,11 @@ api.tabs.onRemoved.addListener(() => { void sendState(); });
 api.tabs.onActivated.addListener(() => { void sendState(); });
 api.tabs.onUpdated.addListener((_id, changeInfo) => { if (changeInfo.status === "complete" || changeInfo.url) void sendState(); });
 api.windows.onFocusChanged.addListener(() => { void sendState(); });
+api.alarms?.create?.("miki-keepalive", { periodInMinutes: 0.4 });
+api.alarms?.onAlarm?.addListener((alarm) => {
+  if (alarm?.name === "miki-keepalive") {
+    if (isConnected()) send({ type: "browser.ping", at: Date.now() });
+    else void connect();
+  }
+});
 void connect();

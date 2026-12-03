@@ -240,6 +240,23 @@ describe("AutonomousSupervisor second check, next-step goals and user-request au
       await decide();
       expect(promptOf(0)).not.toContain("USER REQUEST AUDIT");
     });
+    it("creates a deterministic acceptance contract when reopening a request under require_acceptance_contract", async () => {
+      config.autonomy.tool_policy.require_acceptance_contract = true;
+      config.autonomy.tool_policy.safe_write_roots = ["autonomy"];
+      run.mockImplementation(async (request: { tools: ToolRegistry }) => {
+        const reopen = request.tools.get("autonomy_reopen_user_request");
+        expect(reopen).toBeDefined();
+        await reopen!.execute({ message_id: "u1", missing: "Missing staging server config." }, {} as never);
+        return makeResult("Reopened with contract.");
+      });
+      await decide();
+      const reopened = db.prepare("SELECT acceptance_contract, description FROM pursue_goals WHERE source='user_request_audit'").get() as { acceptance_contract: string; description: string };
+      expect(reopened.acceptance_contract).toBeTruthy();
+      const parsed = JSON.parse(reopened.acceptance_contract) as { checks: Array<{ type: string; path?: string; text?: string }> };
+      expect(parsed.checks.some((c) => c.type === "file_exists" && c.path?.startsWith("autonomy/reopened-requests/"))).toBe(true);
+      expect(parsed.checks.some((c) => c.type === "file_contains" && c.text?.includes("MIKI_REOPENED_REQUEST_RUN_ID:"))).toBe(true);
+      expect(reopened.description).toContain("MANDATORY VERIFICATION EVIDENCE");
+    });
   });
 
   describe("a stuck foreground request cannot silence the agent forever", () => {

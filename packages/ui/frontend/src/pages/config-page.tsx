@@ -1,4 +1,4 @@
-import { IconCode, IconDeviceFloppy, IconTag } from "@tabler/icons-react"
+import { IconCode, IconDeviceFloppy, IconPuzzle, IconTag } from "@tabler/icons-react"
 import { useQuery, useQueryClient } from "@tanstack/react-query"
 import { Link } from "@tanstack/react-router"
 import { useEffect, useState } from "react"
@@ -317,6 +317,8 @@ function ConfigFormView() {
 
   const handleSave = async () => {
     let configApply: Awaited<ReturnType<typeof patchAppConfig>> | undefined
+    let savedCore = false
+    let savedLauncher = false
     try {
       setSaving(true)
       const currentPassword = launcherForm.currentDashboardPassword.trim()
@@ -335,6 +337,24 @@ function ConfigFormView() {
       }
 
       if (configDirty) {
+        if (form.bypassRestrictions) {
+          if (!form.securityRiskAcceptance || !form.securityAuditLogging) {
+            throw new Error(
+              t("pages.config.unrestricted_ack_required", {
+                defaultValue:
+                  "Bypass restrictions requires acknowledging risk acceptance and enabling audit logging.",
+              }),
+            )
+          }
+          if (form.securityApprovalNote.trim().length < 12) {
+            throw new Error(
+              t("pages.config.approval_note_too_short", {
+                defaultValue:
+                  "Approval note must be at least 12 characters when bypass restrictions is enabled.",
+              }),
+            )
+          }
+        }
         const workspace = form.workspace.trim()
         const dmScope = form.dmScope.trim()
 
@@ -595,6 +615,13 @@ function ConfigFormView() {
             pre_action_double_check: form.preActionDoubleCheck,
             security: {
               bypass_restrictions: form.bypassRestrictions,
+              ...(form.bypassRestrictions
+                ? {
+                    risk_acceptance: form.securityRiskAcceptance,
+                    audit_logging: form.securityAuditLogging,
+                    approval_note: form.securityApprovalNote.trim(),
+                  }
+                : {}),
             },
           },
           agents: {
@@ -651,6 +678,7 @@ function ConfigFormView() {
           },
         })
 
+        savedCore = true
         setBaseline(form)
         queryClient.invalidateQueries({ queryKey: ["config"] })
       }
@@ -691,6 +719,7 @@ function ConfigFormView() {
         savedLauncherForm = parsedLauncher
         setLauncherForm(parsedLauncher)
         setLauncherBaseline(parsedLauncher)
+        savedLauncher = true
         queryClient.setQueryData(
           ["system", "launcher-config"],
           savedLauncherConfig,
@@ -740,9 +769,17 @@ function ConfigFormView() {
         configApply?.runtime_apply_error,
       )
     } catch (err) {
-      notify.error(
-        err instanceof Error ? err.message : t("pages.config.save_error"), { id: "config-page:error:savedLauncherConfig" }
-      )
+      const baseMsg =
+        err instanceof Error ? err.message : t("pages.config.save_error")
+      const savedParts = [
+        savedCore ? t("pages.config.core_saved_part", { defaultValue: "core settings" }) : null,
+        savedLauncher ? t("pages.config.launcher_saved_part", { defaultValue: "launcher settings" }) : null,
+      ].filter(Boolean)
+      const finalMsg =
+        savedParts.length > 0
+          ? `${t("pages.config.partial_save_prefix", { defaultValue: "Saved" })} ${savedParts.join(" & ")}, ${t("pages.config.partial_save_but", { defaultValue: "but a follow-up step failed:" })} ${baseMsg}`
+          : baseMsg
+      notify.error(finalMsg, { id: "config-page:error:savedLauncherConfig" })
     } finally {
       setSaving(false)
     }
@@ -812,7 +849,10 @@ function ConfigFormView() {
         children={
           <div className="flex items-center gap-2">
             <Button variant="outline" size="sm" asChild>
-              <Link to="/plugins" search={{ section: "catalog" }}>Plugin Center</Link>
+              <Link to="/plugins" search={{ section: "catalog" }}>
+                <IconPuzzle className="size-4" />
+                <span>{t("pages.config.plugin_center", { defaultValue: "Plugin Center" })}</span>
+              </Link>
             </Button>
             <Button
             variant="outline"

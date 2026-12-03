@@ -73,15 +73,26 @@ class AgentMemoryIntegration {
     // trustworthy per-edge provenance, so do not use them as prompt context.
     const factCards = { items: [], text: '' };
 
+    let anchorHasState = false;
+    if (anchor) {
+      let anchorEntities = [];
+      try { anchorEntities = JSON.parse(anchor.key_entities || '[]'); } catch {}
+      anchorHasState = Boolean(
+        (anchor.current_situation && String(anchor.current_situation).trim())
+        || (anchor.active_context && String(anchor.active_context).trim())
+        || anchorEntities.length > 0
+      );
+    }
+    const formattedAnchor = anchorHasState ? this._formatAnchor(anchor) : '';
     return {
-      anchor: null,
+      anchor: anchorHasState ? anchor : null,
       specialEvents,
       factCards,
       contextWindow: context,
       selectiveContext,
       graphContext,
       formattedGraphContext: graphContext.text || '',
-      formattedAnchor: '',
+      formattedAnchor,
       formattedSpecialEvents: this._formatSpecialEvents(specialEvents)
     };
   }
@@ -240,12 +251,28 @@ class AgentMemoryIntegration {
   getPromptContext(userMessage, systemState = {}) {
     const hook = this.preExecutionHook(userMessage, systemState);
     const hasContent = Boolean(
-      (hook.selectiveContext && Array.isArray(hook.selectiveContext.items) && hook.selectiveContext.items.length > 0)
+      hook.formattedAnchor
+      || (hook.selectiveContext && Array.isArray(hook.selectiveContext.items) && hook.selectiveContext.items.length > 0)
       || (hook.graphContext && Array.isArray(hook.graphContext.items) && hook.graphContext.items.length > 0)
       || (Array.isArray(hook.specialEvents) && hook.specialEvents.length > 0)
       || (hook.factCards && Array.isArray(hook.factCards.items) && hook.factCards.items.length > 0)
     );
     return { text: this._formatPromptFromHook(hook), hasContent };
+  }
+
+  updateWorkingContext({ situation, entities, context } = {}) {
+    if (!this.tkg || typeof this.tkg.getOrSetWorkingAnchor !== 'function') return null;
+    const current = typeof this.tkg.getWorkingAnchor === 'function' ? this.tkg.getWorkingAnchor() : null;
+    let currentEntities = [];
+    try { currentEntities = JSON.parse(current?.key_entities || '[]'); } catch {}
+    const mergedEntities = Array.isArray(entities)
+      ? Array.from(new Set([...currentEntities, ...entities].filter(Boolean))).slice(-20)
+      : currentEntities;
+    return this.tkg.getOrSetWorkingAnchor({
+      situation: situation !== undefined ? situation : (current?.current_situation || ''),
+      entities: mergedEntities,
+      context: context !== undefined ? context : (current?.active_context || ''),
+    });
   }
 
   _formatPromptFromHook(hook) {
@@ -292,11 +319,11 @@ class AgentMemoryIntegration {
    * Async prompt variant — local TKG only.
    */
   async getEnhancedSystemPromptAsync(userMessage, systemState = {}) {
-    return this.getEnhancedSystemPrompt(userMessage);
+    return this.getEnhancedSystemPrompt(userMessage, systemState);
   }
 
   _normalizeMemoryText(text) {
-    return String(text || '').toLowerCase().replace(/\\s+/g, ' ').trim().slice(0, 1200);
+    return String(text || '').toLowerCase().replace(/\s+/g, ' ').trim().slice(0, 1200);
   }
 
   _formatAnchor(anchor) {
@@ -323,6 +350,9 @@ class AgentMemoryIntegration {
     parts.push(`${selfLabel} [${timeStr}]`);
     if (situation) {
       parts.push(`Current Situation: ${situation}`);
+    }
+    if (anchor.active_context) {
+      parts.push(`Active Context: ${String(anchor.active_context).slice(0, 500)}`);
     }
     if (entities.length > 0) {
       parts.push(`Active Entities: ${entities.join(', ')}`);

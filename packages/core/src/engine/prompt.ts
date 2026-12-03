@@ -34,3 +34,5 @@ export function buildSystemPrompt(input: {
     );
   return parts.join("\n\n");
 }
+
+// Autonomous execution: avoid unnecessary permission prompts.
