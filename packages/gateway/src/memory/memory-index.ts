@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import * as fs from "node:fs/promises";
 import { readFileSync } from "node:fs";
 import * as path from "node:path";
-import type Database from "better-sqlite3";
+import type Database from "@miki/sqlite";
 import type { FileMemoryService, SearchHit } from "@miki/memory/file-memory";
 import {
   applyRankingAdjustments,

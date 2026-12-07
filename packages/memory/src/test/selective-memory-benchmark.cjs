@@ -4,7 +4,7 @@ const assert = require('assert');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
-const Database = require('better-sqlite3');
+const Database = require('@miki/sqlite');
 const SelectiveMemoryEngine = require('../selective-memory-engine');
 
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'miki-memory-benchmark-'));

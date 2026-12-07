@@ -1,4 +1,5 @@
 import {
+  emptyDoc,
   extractDoc,
   mergeDocs,
   renderDoc,
@@ -22,14 +23,14 @@ describe("extractDoc (heuristic summarisation)", () => {
     expect(doc.turns).toBe(2);
   });
 
-  it("recognises decision/preference language in English and Bengali", () => {
+  it("does not infer decisions from wording in any language", () => {
     const turns: TurnLike[] = [
       { role: "user", content: "Remember that I always prefer TypeScript over JavaScript." },
       { role: "user", content: "আমার নাম মিকি, এবং আমি সবসময় বাংলায় উত্তর পছন্দ করি।" },
     ];
     const doc = extractDoc(turns);
-    expect(doc.decisions.some((d) => /prefer TypeScript/i.test(d))).toBe(true);
-    expect(doc.decisions.some((d) => /বাংলায়/.test(d))).toBe(true);
+    expect(doc.decisions).toEqual([]);
+    expect(doc.topics).toHaveLength(2);
   });
 
   it("counts tool calls and marks failures from the following tool result", () => {
@@ -41,7 +42,7 @@ describe("extractDoc (heuristic summarisation)", () => {
           { id: "c1", function: { name: "file_write", arguments: '{"path":"a.ts"}' } },
         ],
       },
-      { role: "tool", name: "file_write", tool_call_id: "c1", content: "Error: permission denied" },
+      { role: "tool", name: "file_write", tool_call_id: "c1", content: "permission denied", is_error: true },
     ];
     const doc = extractDoc(turns);
     expect(doc.tools["file_write"]).toEqual({ n: 1, failed: 1 });
@@ -74,11 +75,8 @@ describe("extractDoc (heuristic summarisation)", () => {
 
 describe("mergeDocs", () => {
   it("combines tool counts and de-duplicates topics/decisions", () => {
-    const a = extractDoc([{ role: "user", content: "Use pnpm for this repo, always." }]);
-    const b = extractDoc([
-      { role: "user", content: "Use pnpm for this repo, always." },
-      { role: "user", content: "We will always enable strict mode in tsconfig." },
-    ]);
+    const a = { ...emptyDoc(), turns: 1, decisions: ["Use pnpm for this repo, always."] };
+    const b = { ...emptyDoc(), turns: 2, decisions: ["Use pnpm for this repo, always.", "We will always enable strict mode in tsconfig."] };
     const merged = mergeDocs(a, b);
     expect(merged.decisions.filter((d) => /pnpm/i.test(d))).toHaveLength(1);
     expect(merged.decisions.some((d) => /strict mode/i.test(d))).toBe(true);
@@ -106,14 +104,12 @@ describe("renderDoc", () => {
 });
 
 describe("extractDurableFacts", () => {
-  it("returns only decision-like lines, capped at 10", () => {
+  it("never picks facts out of the conversation by wording", () => {
     const turns: TurnLike[] = [
       { role: "user", content: "Just chatting about the weather today." },
       { role: "user", content: "Decided: we will ship on Fridays from now on." },
     ];
-    const facts = extractDurableFacts(turns);
-    expect(facts.some((f) => /ship on Fridays/i.test(f))).toBe(true);
-    expect(facts.some((f) => /weather/i.test(f))).toBe(false);
+    expect(extractDurableFacts(turns)).toEqual([]);
   });
 });
 

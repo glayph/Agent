@@ -14,7 +14,7 @@ import {
 import path from "node:path"
 import { tmpdir } from "node:os"
 import crypto from "node:crypto"
-import type Database from "better-sqlite3"
+import type Database from "@miki/sqlite"
 
 export type ProcessStatus = "running" | "exited" | "killed" | "failed_to_start" | "interrupted"
 

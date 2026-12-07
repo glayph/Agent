@@ -15,7 +15,7 @@ concurrency:
   cancel-in-progress: true
 
 env:
-  NODE_VERSION: "22.23.2"
+  NODE_VERSION: "24.x"
 
 jobs:
   build:
@@ -49,29 +49,12 @@ jobs:
         with:
           go-version: "1.26.x"
 
-      - name: Setup MSVC
-        if: matrix.platform == 'windows-x64'
-        uses: ilammy/msvc-dev-cmd@v1
-
-      - name: Install Linux native prerequisites
-        if: startsWith(matrix.platform, 'linux-')
-        shell: bash
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends build-essential cmake pkg-config
-
-      - name: Install Windows native prerequisites
-        if: matrix.platform == 'windows-x64'
-        shell: pwsh
-        run: choco install cmake --installargs 'ADD_CMAKE_TO_PATH=System' --no-progress -y
-
       - name: Build and verify
         env:
-          MIKI_LLAMA_BUILD_JOBS: "2"
           MIKI_VERIFY_SKIP_BACKEND_TESTS: ${{ matrix.platform == 'windows-x64' && '1' || '0' }}
         run: node scripts/build-local.mjs --ci
 
-      - name: Verify better-sqlite3 native binding
+      - name: Verify @miki/sqlite (node:sqlite) binding
         run: npm run test:native
 
       - name: Configure release path (Linux)
@@ -87,8 +70,6 @@ jobs:
           "MIKI_RELEASE_DIR=$releaseDir" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
 
       - name: Build offline release package
-        env:
-          MIKI_LLAMA_BUILD_JOBS: "2"
         run: node scripts/build-local.mjs --ci --skip-install --skip-verify --release
 
       - name: Upload Linux offline artifacts

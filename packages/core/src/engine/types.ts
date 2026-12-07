@@ -213,7 +213,7 @@ export interface ApprovalGate {
 // ---------------------------------------------------------------------------
 
 export type PlanStepStatus =
-  "pending" | "running" | "done" | "failed" | "skipped";
+  "pending" | "running" | "done" | "failed" | "needs_review" | "skipped";
 
 export interface PlanStep {
   id: string;
@@ -255,8 +255,8 @@ export interface ToolCallRecord {
   /** The current plan sub-goal this individual tool action is intended to advance. */
   actionGoal?: string;
   /** Independent semantic check of whether this action achieved its intended result. */
-  actionVerification?: { status: "verified" | "needs_more_evidence" | "failed"; reason: string; evidence: string[] };
-  /** Two independent intent checks completed before this action was allowed to execute. */
+  actionVerification?: { status: "verified" | "needs_more_evidence" | "failed" | "unavailable"; reason: string; evidence: string[] };
+  /** One or more independent intent checks completed before this action was allowed to execute. */
   preActionVerification?: { status: "passed" | "blocked" | "unavailable"; checks: Array<{ pass: 1 | 2; status: "proceed" | "block" | "unavailable"; reason: string }> };
   id: string;
   name: string;

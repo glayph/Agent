@@ -62,11 +62,11 @@ function AgentNodeInner({ data }: NodeProps) {
       />
 
       <motion.div
-        layout
-        transition={{ type: "spring", stiffness: 320, damping: 28, mass: 0.6 }}
+        initial={{ opacity: 0, scale: 0.86, y: 10 }}
+        transition={{ type: "spring", stiffness: 540, damping: 34, mass: 0.45 }}
         animate={monitorNodeMotionTarget(node.status, accent)}
         className={cn(
-          "overflow-hidden rounded-xl border border-white/[0.06] bg-[#181a20] select-none",
+          "monitor-node-surface will-change-transform overflow-hidden rounded-xl border select-none",
           "font-mono",
         )}
         style={{
@@ -88,15 +88,14 @@ function AgentNodeInner({ data }: NodeProps) {
             >
               {/* Title bar */}
               <div
-                className="flex items-center gap-2 px-3 py-2"
+                className="monitor-node-title flex items-center gap-2 px-3 py-2"
                 style={{
                   background: `linear-gradient(90deg, ${accent}22, transparent)`,
-                  borderBottom: "1px solid rgba(255,255,255,0.06)",
                 }}
               >
                 <Icon size={13} style={{ color: accent }} />
                 <span
-                  className="truncate text-[11px] font-semibold tracking-wide text-white/90"
+                  className="monitor-node-title-text truncate text-[11px] font-semibold tracking-wide"
                   title={activityTitle(node)}
                 >
                   {activityTitle(node)}
@@ -107,37 +106,37 @@ function AgentNodeInner({ data }: NodeProps) {
               </div>
 
               {/* Body */}
-              <div className="flex flex-1 flex-col gap-1.5 overflow-hidden px-3 py-2 text-[10.5px] leading-tight text-white/60">
+              <div className="monitor-node-body flex flex-1 flex-col gap-1.5 overflow-hidden px-3 py-2 text-[10.5px] leading-tight">
                 <div className="flex items-center justify-between">
-                  <span className="text-white/35">Activity</span>
+                  <span className="monitor-node-label">Activity</span>
                   <span style={{ color: accent }}>
                     {node.displayName || NODE_TYPE_LABEL[node.type]}
                   </span>
                 </div>
                 <div className="flex items-center justify-between">
-                  <span className="text-white/35">Status</span>
+                  <span className="monitor-node-label">Status</span>
                   <span style={{ color: statusColor }} className="capitalize">
                     {activityStatusLabel(node.status)}
                   </span>
                 </div>
                 {duration && (
                   <div className="flex items-center justify-between">
-                    <span className="text-white/35">Duration</span>
-                    <span className="text-white/70">{duration}</span>
+                    <span className="monitor-node-label">Duration</span>
+                    <span className="monitor-node-value">{duration}</span>
                   </div>
                 )}
                 {node.parallel && (
                   <div className="flex items-center justify-between">
-                    <span className="text-white/35">Mode</span>
-                    <span className="text-white/70">Parallel</span>
+                    <span className="monitor-node-label">Mode</span>
+                    <span className="monitor-node-value">Parallel</span>
                   </div>
                 )}
                 <p
                   className={cn(
                     "mt-1 line-clamp-3 text-[11px] leading-4 break-words",
                     node.status === "failed"
-                      ? "text-red-300/80"
-                      : "text-white/50",
+                      ? "text-destructive/85"
+                      : "monitor-node-summary",
                   )}
                 >
                   {activitySummary(node)}
@@ -146,7 +145,7 @@ function AgentNodeInner({ data }: NodeProps) {
 
               {/* Progress bar for running state */}
               {isActive && (
-                <div className="h-[2px] w-full overflow-hidden bg-white/5">
+                <div className="monitor-node-progress-track h-[2px] w-full overflow-hidden">
                   <motion.div
                     className="h-full"
                     style={{ background: accent }}

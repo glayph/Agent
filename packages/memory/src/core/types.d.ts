@@ -296,7 +296,7 @@ export interface TemporalKnowledgeGraph {
   _uuid(): string;
   MEMORY_CATEGORIES: MemoryCategory[];
   learningStore: LearningStore | null;
-  db: import("better-sqlite3").Database;
+  db: import("@miki/sqlite").Database;
 }
 
 export interface AgentMemoryIntegration {
@@ -371,7 +371,7 @@ export interface MikiMemoryModule {
     options?: { scope?: Record<string, string>; graphMemory?: unknown },
   ) => AgentMemoryIntegration;
   LearningStore: new (
-    db: import("better-sqlite3").Database,
+    db: import("@miki/sqlite").Database,
     options?: { scope?: Record<string, string> },
   ) => LearningStore;
   MemoryConsolidationDaemon: new (

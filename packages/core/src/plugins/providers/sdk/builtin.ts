@@ -5,5 +5,4 @@
 export {
   builtinProviderPlugins,
   geminiProviderPlugin,
-  llamaCppProviderPlugin,
 } from "../builtin/index.js";

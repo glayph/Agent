@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto"
-import type Database from "better-sqlite3"
+import type Database from "@miki/sqlite"
 import type { ChatMediaDelivery } from "./chat-send-file-tool.js"
 import type { RunStream } from "./stream-hub.js"
 

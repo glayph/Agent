@@ -1,4 +1,4 @@
-import Database from "better-sqlite3";
+import Database from "@miki/sqlite";
 import { SqliteAuditLog } from "./audit-log.js";
 
 describe("sqlite audit log", () => {

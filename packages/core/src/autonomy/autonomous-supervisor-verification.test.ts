@@ -1,4 +1,4 @@
-import Database from "better-sqlite3";
+import Database from "@miki/sqlite";
 import { GoalStore } from "../api/goals-router.js";
 import { AutonomousSupervisor, parseAuditVerdict } from "./autonomous-supervisor.js";
 import { ToolRegistry } from "../engine/tool-registry.js";

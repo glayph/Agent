@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import fs from 'node:fs'; import path from 'node:path'
+import { fileURLToPath, pathToFileURL } from 'node:url'
 import { buildWorld, j, row } from './common.mjs'
 import { startStub, kind, goalBrain, toolCount, FIVE_STEP } from './stub-llm.mjs'
 let pass = 0, fail = 0
@@ -72,7 +73,8 @@ console.log('\n### T4b proposal tool: validation, de-dup, caps; policy not weake
   w.db.prepare("UPDATE pursue_goals SET status='completed'").run()
   for (let i = 0; i < 7; i++) w.db.prepare("INSERT INTO pursue_goals(title,status,source,created_at,updated_at) VALUES(?,?,?,?,?)").run('old ' + i, 'completed', 'ambient_proposal', new Date().toISOString(), new Date().toISOString())
   check('T4b daily cap (10/24h) is enforced', () => assert.throws(() => mk().tool.execute(ok({ title: 'Eleventh goal today' })), /Daily proposal limit/))
-  const { AutonomyPolicy } = await import(`file://${process.env.MIKI_SRC || new URL('../../', import.meta.url).pathname}/packages/core/src/autonomy/autonomy-policy.ts`)
+  const srcRoot = process.env.MIKI_SRC ? path.resolve(process.env.MIKI_SRC) : path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..')
+  const { AutonomyPolicy } = await import(pathToFileURL(path.join(srcRoot, 'packages', 'core', 'src', 'autonomy', 'autonomy-policy.ts')).href)
   const pol = new AutonomyPolicy({ capabilityProfile: 'safe', safeWriteRoots: ['autonomy', 'identity/memory'] })
   check('T4b policy: generic goal_create STILL blocked in the safe profile', () => assert.equal(pol.decide({ name: 'goal_create', risk: 'config_write', approval: 'required' }, {}).mode, 'block'))
   check('T4b policy: terminal_run STILL blocked in the safe profile', () => assert.equal(pol.decide({ name: 'terminal_run', risk: 'destructive' }, {}).mode, 'block'))

@@ -1,5 +1,5 @@
 import * as os from "node:os"
-import type Database from "better-sqlite3"
+import type Database from "@miki/sqlite"
 import type { ChatTurnOutcome } from "../chat/chat-turn-runner.js"
 import type { DurableTaskStore } from "@miki/core/tasks"
 

@@ -60,7 +60,7 @@ function compile() {
 const CHILD = `
 import fs from "node:fs";
 import path from "node:path";
-import Database from "better-sqlite3";
+import Database from "@miki/sqlite";
 import readline from "node:readline";
 import { ChannelRuntimeManager } from "./channels/channel-runtime.js";
 import { ChannelDeliveryStore } from "./channels/outbox.js";
@@ -273,7 +273,7 @@ const scenarios = {
   // 8. Recovery replay itself fails transiently: the incident stays open and replay is retried after stable green checks.
   async recoveryReplay() {
     const { RecoveryManager } = await import(path.join(buildDir, "recovery-manager.js"));
-    const Database = require("better-sqlite3");
+    const Database = require("@miki/sqlite");
     const db = new Database(":memory:");
     let healthy = false; let attempts = 0;
     const recovery = new RecoveryManager({
@@ -292,7 +292,7 @@ const scenarios = {
   // 9. Two backups in one timestamp slot must not overwrite one another.
   async backupCollision() {
     const { DatabaseBackups, listBackups } = await import(path.join(buildDir, "process-safety.js"));
-    const Database = require("better-sqlite3");
+    const Database = require("@miki/sqlite");
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "miki-backup-collision-"));
     const db = new Database(path.join(dir, "runtime.sqlite"));
     try {
@@ -309,7 +309,7 @@ const scenarios = {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "miki-chaos-db-"));
     try {
       const file = path.join(dir, "miki-runtime.sqlite");
-      const Database = require("better-sqlite3");
+      const Database = require("@miki/sqlite");
       const db = new Database(file); db.exec("CREATE TABLE t(v)"); db.prepare("INSERT INTO t VALUES('kept')").run();
       await new DatabaseBackups(db, path.join(dir, "backups"), () => {}).backupNow();
       db.close();
@@ -325,7 +325,7 @@ const scenarios = {
   },
 };
 
-function openDb(file) { const Database = require("better-sqlite3"); return new Database(file); }
+function openDb(file) { const Database = require("@miki/sqlite"); return new Database(file); }
 function assertEqual(actual, expected, what) {
   if (JSON.stringify(actual) !== JSON.stringify(expected)) throw new Error(`${what}: expected ${JSON.stringify(expected)}, got ${JSON.stringify(actual)}`);
 }

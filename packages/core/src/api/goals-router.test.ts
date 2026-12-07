@@ -1,4 +1,4 @@
-import Database from "better-sqlite3";
+import Database from "@miki/sqlite";
 import { createGoalTools, GoalStore, normalizeGoalAcceptance } from "./goals-router.js";
 
 describe("persistent goal tool adapters", () => {

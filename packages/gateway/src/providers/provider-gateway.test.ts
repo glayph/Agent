@@ -4,9 +4,8 @@ import { ProviderGateway } from "./provider-gateway.js";
 describe("ProviderGateway", () => {
   const gateway = new ProviderGateway();
 
-  it("recognizes local provider aliases without exposing registry access to the Agent", () => {
-    expect(gateway.isLocalProviderId("llama-cpp")).toBe(true);
-    expect(gateway.isLocalProviderId("local")).toBe(true);
+  it("does not register a local provider", () => {
+    expect(gateway.providerIdForModel("llama.cpp/local-model")).toBeUndefined();
   });
 
   it("creates an OpenAI-compatible transport for a legacy provider route", () => {

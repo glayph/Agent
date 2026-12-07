@@ -323,7 +323,7 @@ function SpeechToTextModelsPanel() {
               <p className="text-muted-foreground mt-1 text-sm">
                 {t(
                   "models.speech.description",
-                  "Local voice-to-text is optional. Install a model below or configure your own compatible runtime; nothing is downloaded automatically.",
+                  "Local voice-to-text is on by default. If the local model is missing, the Voice button downloads the default model automatically on first use; you can also install another model below or configure your own compatible runtime.",
                 )}
               </p>
             </div>

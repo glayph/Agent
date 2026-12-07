@@ -180,6 +180,15 @@ describe("runtime config schema", () => {
     );
   });
 
+  it("allows enabled speech-to-text without a runtime when auto_install is on", () => {
+    const result = validateRuntimeConfig({
+      speech_to_text: { enabled: true, auto_install: true, models: [] },
+    });
+    expect(
+      result.errors.map((item) => item.code),
+    ).not.toContain("missing_speech_to_text_runtime");
+  });
+
   it("rejects unsafe or incomplete speech-to-text configuration", () => {
     const missingRuntime = validateRuntimeConfig({
       speech_to_text: { enabled: true },

@@ -2,18 +2,34 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {
   computeRestartDelay,
+  DEFAULT_BREAKER_COOLDOWN_MS,
   DEFAULT_MAX_BACKOFF_MS,
+  DEFAULT_MAX_RESTARTS,
   DEFAULT_RESTART_RESET_AFTER_MS,
   MAX_BACKOFF_CEILING_MS,
   resolveMaxBackoffMs,
+  resolveMaxRestarts,
   resolvePositiveDuration,
+  restartLimitReached,
 } from "./miki-24-7-policy.mjs";
 import * as policy from "./miki-24-7-policy.mjs";
 
-test("restarts are unlimited: no restart limit exists in the policy", () => {
-  assert.equal(policy.resolveMaxRestarts, undefined);
-  assert.equal(policy.restartLimitReached, undefined);
-  assert.equal(policy.DEFAULT_MAX_RESTARTS, undefined);
+test("a crash loop trips the restart limit, and the limit can be turned off", () => {
+  assert.equal(DEFAULT_MAX_RESTARTS, 5);
+  assert.equal(DEFAULT_BREAKER_COOLDOWN_MS, 1_800_000);
+  assert.equal(resolveMaxRestarts(undefined), 5);
+  assert.equal(resolveMaxRestarts(""), 5);
+  assert.equal(resolveMaxRestarts("not-a-number"), 5);
+  assert.equal(resolveMaxRestarts("-1"), 5);
+  assert.equal(resolveMaxRestarts("3"), 3);
+  assert.equal(resolveMaxRestarts("0"), 0);
+  // The breaker trips exactly at the limit, never before it.
+  assert.equal(restartLimitReached(4, 5), false);
+  assert.equal(restartLimitReached(5, 5), true);
+  assert.equal(restartLimitReached(99, 5), true);
+  assert.equal(restartLimitReached(99, 0), false);
+  assert.equal(restartLimitReached(99), true);
+  assert.equal(policy.resolveMaxRestarts, resolveMaxRestarts);
 });
 
 test("backoff cap defaults to and never exceeds three minutes", () => {

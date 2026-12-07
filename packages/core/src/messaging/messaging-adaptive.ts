@@ -60,6 +60,7 @@ export interface MessageGroupState {
   nextSequence: number;
   emitted: Set<string>;
   lastProgressAt: number;
+  lastProgressContent?: string;
 }
 
 export const DEFAULT_ADAPTIVE_MESSAGING_CONFIG: AdaptiveMessagingConfig = {
@@ -191,6 +192,24 @@ export function chooseMessagingStrategy(
   return "single";
 }
 
+export function shouldSuppressUnnecessaryMessage(
+  candidate: OutputCandidate,
+  capabilities: ChannelMessagingCapabilities,
+  config: Partial<AdaptiveMessagingConfig> = DEFAULT_ADAPTIVE_MESSAGING_CONFIG,
+): boolean {
+  const cfg = normalizeMessagingConfig(config);
+  if (!cfg.avoidUnnecessaryMessages) return false;
+  const content = candidate.content.trim();
+  if (!content) return true;
+
+  if ((candidate.kind === "progress" || candidate.kind === "status") && candidate.final !== true) {
+    if (!cfg.enableProgressMessages || !capabilities.supportsProgress) return true;
+    if (candidate.longRunning === false) return true;
+  }
+
+  return false;
+}
+
 export function planAdaptiveOutput(
   candidate: OutputCandidate,
   capabilities = getChannelMessagingCapabilities(candidate.channel),
@@ -199,6 +218,7 @@ export function planAdaptiveOutput(
   const cfg = normalizeMessagingConfig(config);
   const content = candidate.content.trim();
   if (!content) return [];
+  if (shouldSuppressUnnecessaryMessage(candidate, capabilities, cfg)) return [];
   const strategy = chooseMessagingStrategy(candidate, capabilities, cfg);
   const groupId = `${candidate.runId ?? "conversation"}:${candidate.id}`;
   const base = {
@@ -239,7 +259,9 @@ export class AdaptiveMessageCoordinator {
   ) {}
 
   plan(candidate: OutputCandidate, capabilities?: ChannelMessagingCapabilities): PlannedOutputMessage[] {
-    const planned = planAdaptiveOutput(candidate, capabilities ?? getChannelMessagingCapabilities(candidate.channel), this.config);
+    const cfg = normalizeMessagingConfig(this.config);
+    const resolvedCapabilities = capabilities ?? getChannelMessagingCapabilities(candidate.channel);
+    const planned = planAdaptiveOutput(candidate, resolvedCapabilities, cfg);
     const groupId = planned[0]?.groupId;
     if (!groupId) return [];
     const state = this.groups.get(groupId) ?? {
@@ -248,6 +270,19 @@ export class AdaptiveMessageCoordinator {
       emitted: new Set<string>(),
       lastProgressAt: 0,
     };
+    const isTransientProgress = (candidate.kind === "progress" || candidate.kind === "status") && candidate.final !== true;
+    const normalizedContent = candidate.content.trim().toLowerCase().replace(/\s+/g, " ");
+    if (cfg.avoidUnnecessaryMessages && isTransientProgress) {
+      if (state.lastProgressContent === normalizedContent) {
+        this.groups.set(groupId, state);
+        return [];
+      }
+      if (!progressAllowed(state, candidate.createdAt ?? Date.now(), cfg.progressIntervalMs)) {
+        this.groups.set(groupId, state);
+        return [];
+      }
+      state.lastProgressContent = normalizedContent;
+    }
     const filtered = planned.filter((item) => !state.emitted.has(item.id));
     this.groups.set(groupId, state);
     return filtered;
@@ -262,6 +297,9 @@ export class AdaptiveMessageCoordinator {
     };
     state.emitted.add(message.id);
     state.nextSequence = Math.max(state.nextSequence, message.sequence + 1);
+    if (message.kind === "progress" || message.kind === "status") {
+      state.lastProgressContent = message.content.trim().toLowerCase().replace(/\s+/g, " ");
+    }
     this.groups.set(message.groupId, state);
   }
 

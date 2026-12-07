@@ -132,6 +132,12 @@ async function json<T>(path: string, init?: RequestInit): Promise<T> {
 
 export const getAutonomyStatus = () => json<AutonomyStatus>("/api/autonomy/status")
 
+/** Global operator stop: autonomous work is paused, in-flight goal runs are aborted, the gateway keeps serving chat. */
+export const pauseAutonomy = () => json<{ ok: boolean; autonomous: AutonomyStatus }>("/api/autonomy/pause", { method: "POST" })
+
+/** Global operator resume: autonomous work continues and the supervisor loop wakes up at once. */
+export const resumeAutonomy = () => json<{ ok: boolean; autonomous: AutonomyStatus }>("/api/autonomy/resume", { method: "POST" })
+
 export interface AutonomousActivity {
   fetched_at: string
   provider: {

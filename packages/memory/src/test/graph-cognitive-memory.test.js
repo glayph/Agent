@@ -4,7 +4,7 @@ const assert = require('assert');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
-const Database = require('better-sqlite3');
+const Database = require('@miki/sqlite');
 const GraphCognitiveMemory = require('../graph-cognitive-memory');
 
 const dbPath = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'miki-graph-memory-')), 'memory.db');

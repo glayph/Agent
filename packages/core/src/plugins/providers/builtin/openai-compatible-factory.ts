@@ -27,6 +27,24 @@ function credential(context: MikiProviderContext): string {
   return context.credentials?.apiKey || context.credentials?.default || "";
 }
 
+function stripProviderPrefix(modelId: string, prefixes: readonly string[]): string {
+  const trimmed = modelId.trim();
+  const lower = trimmed.toLowerCase();
+  for (const prefix of prefixes) {
+    const token = `${prefix.toLowerCase()}/`;
+    if (lower.startsWith(token)) return trimmed.slice(token.length);
+  }
+  return trimmed;
+}
+
+function resolveRuntimeProvider(
+  base: ProviderTransportConfig,
+  context: MikiProviderContext,
+): ProviderTransportConfig {
+  const customBaseUrl = context.credentials?.baseUrl?.trim();
+  return customBaseUrl ? { ...base, baseUrl: customBaseUrl } : base;
+}
+
 function model(id: string): MikiProviderModel {
   return {
     id,
@@ -104,9 +122,7 @@ export function createOpenAICompatibleProvider(
           ...provider,
           baseUrl: request.provider.baseUrl || provider.baseUrl,
         },
-        model: request.model.includes("/")
-          ? request.model.slice(request.model.indexOf("/") + 1)
-          : request.model,
+        model: stripProviderPrefix(request.model, [definition.id, ...definition.aliases]),
         // Credentials are resolved per invocation and are intentionally not
         // stored on request.context.
         apiKey: request.credentials.apiKey || request.credentials.default || "",
@@ -114,12 +130,13 @@ export function createOpenAICompatibleProvider(
         extra: request.extra,
         timeoutMs: request.timeoutMs,
         timeoutScale: request.timeoutScale,
+        onTextDelta: request.onTextDelta,
         signal: request.signal,
       });
     },
     async listModels(context) {
       const discovered = await providerClient(
-        provider,
+        resolveRuntimeProvider(provider, context),
         credential(context),
         10_000,
       ).models.list();
@@ -131,7 +148,7 @@ export function createOpenAICompatibleProvider(
     async testConnection(context): Promise<ProviderConnectionResult> {
       const started = Date.now();
       const result: ProviderConnectionResult = await providerClient(
-        provider,
+        resolveRuntimeProvider(provider, context),
         credential(context),
         10_000,
       )

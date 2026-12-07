@@ -147,3 +147,30 @@ export function scriptDeadlineMs(requestedSeconds: unknown): number {
     : DEFAULT_SCRIPT_DEADLINE_SECONDS;
   return seconds * 1000;
 }
+
+/** Combine an optional parent AbortSignal with a hard timeout so internal auxiliary LLM calls never hang forever. */
+export function withBoundedSignal(
+  parentSignal: AbortSignal | undefined,
+  timeoutMs = 45_000,
+): { signal: AbortSignal; cleanup: () => void } {
+  const controller = new AbortController();
+  const onParentAbort = () => controller.abort(parentSignal?.reason);
+  if (parentSignal) {
+    if (parentSignal.aborted) controller.abort(parentSignal.reason);
+    else parentSignal.addEventListener("abort", onParentAbort, { once: true });
+  }
+  const ms = Number.isFinite(timeoutMs) && timeoutMs > 0 ? Math.floor(timeoutMs) : 45_000;
+  const timer = setTimeout(() => {
+    const err = new Error(`Auxiliary model request timed out after ${ms}ms`);
+    err.name = "LLMTimeoutError";
+    controller.abort(err);
+  }, ms);
+  timer.unref?.();
+  return {
+    signal: controller.signal,
+    cleanup: () => {
+      clearTimeout(timer);
+      parentSignal?.removeEventListener("abort", onParentAbort);
+    },
+  };
+}

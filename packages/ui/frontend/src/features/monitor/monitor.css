@@ -7,6 +7,51 @@
   background: var(--background);
 }
 
+/* Node surfaces follow the active app theme in both light and dark mode. */
+.agent-monitor-flow .monitor-node-surface {
+  background: color-mix(in srgb, var(--card) 94%, var(--primary) 6%);
+  border-color: color-mix(in srgb, var(--border) 88%, var(--primary) 12%);
+  color: var(--card-foreground);
+  box-shadow: 0 2px 10px color-mix(in srgb, var(--foreground) 12%, transparent);
+}
+
+.agent-monitor-flow .monitor-node-title {
+  border-bottom: 1px solid color-mix(in srgb, var(--border) 74%, transparent);
+}
+
+.agent-monitor-flow .monitor-node-title-text {
+  color: var(--card-foreground);
+}
+
+.agent-monitor-flow .monitor-node-body {
+  color: color-mix(in srgb, var(--card-foreground) 72%, transparent);
+}
+
+.agent-monitor-flow .monitor-node-label {
+  color: color-mix(in srgb, var(--muted-foreground) 82%, transparent);
+}
+
+.agent-monitor-flow .monitor-node-value {
+  color: color-mix(in srgb, var(--card-foreground) 86%, transparent);
+}
+
+.agent-monitor-flow .monitor-node-summary {
+  color: color-mix(in srgb, var(--card-foreground) 64%, transparent);
+}
+
+.agent-monitor-flow .monitor-node-progress-track {
+  background: color-mix(in srgb, var(--border) 48%, transparent);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .agent-monitor-flow .monitor-node-surface,
+  .agent-monitor-flow .monitor-node-surface * {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}
+
 .agent-monitor-flow .react-flow__renderer {
   background: transparent;
 }

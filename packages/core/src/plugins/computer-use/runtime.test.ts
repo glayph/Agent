@@ -4,6 +4,9 @@ import path from "node:path";
 import { normalizeBrowserUrl } from "../browser/runtime.js";
 import {
   ComputerAgent,
+  COMPUTER_TYPE_MAX_CHARS,
+  escapeTextForSendKeys,
+  requireScreenCoordinate,
   linuxX11UnavailableReason,
   normalizeHotkeyForSendKeys,
   normalizeHotkeyForXdotool,
@@ -141,5 +144,46 @@ describe("computer-use tools", () => {
     expect(png[1]).toBe(80);
     expect(png[2]).toBe(78);
     expect(png[3]).toBe(71);
+  });
+});
+
+describe("computer-use typing, waiting and coordinate validation", () => {
+  it("escapes literal text for Windows SendKeys", () => {
+    expect(escapeTextForSendKeys("a+b")).toBe("a{+}b");
+    expect(escapeTextForSendKeys("50% (x)\n")).toBe("50{%} {(}x{)}{ENTER}");
+    expect(escapeTextForSendKeys("{x}~^[]")).toBe("{{}x{}}{~}{^}{[}{]}");
+    expect(escapeTextForSendKeys("\tA\r\n")).toBe("{TAB}A{ENTER}");
+    expect(escapeTextForSendKeys("বাংলা")).toBe("বাংলা");
+  });
+
+  it("rejects coordinates that cannot be real screen positions", () => {
+    expect(requireScreenCoordinate(10.4, "x")).toBe(10);
+    expect(requireScreenCoordinate("25", "x")).toBe(25);
+    for (const bad of [Number.NaN, Number.POSITIVE_INFINITY, "abc", undefined, null, 40_000, -40_000]) {
+      expect(() => requireScreenCoordinate(bad, "x")).toThrow();
+    }
+  });
+
+  it("validates click, drag, move and type input before touching the OS", async () => {
+    const agent = new ComputerAgent();
+    expect(JSON.parse(await agent.clickAt({ x: "a", y: 1 })).ok).toBe(false);
+    expect(JSON.parse(await agent.clickAt({ x: 1, y: 999_999 })).ok).toBe(false);
+    expect(JSON.parse(await agent.drag({ from_x: 1, from_y: 1, to_x: Number.NaN, to_y: 1 })).ok).toBe(false);
+    expect(JSON.parse(await agent.move({ x: 5 })).ok).toBe(false);
+    expect(JSON.parse(await agent.type({ text: "" })).ok).toBe(false);
+    const tooLong = JSON.parse(await agent.type({ text: "x".repeat(COMPUTER_TYPE_MAX_CHARS + 1) }));
+    expect(tooLong.ok).toBe(false);
+    expect(tooLong.error).toContain("limited");
+  });
+
+  it("waits a bounded, cancellable time", async () => {
+    const agent = new ComputerAgent();
+    const waited = JSON.parse(await agent.wait({ milliseconds: 20 }));
+    expect(waited).toMatchObject({ ok: true, data: { waitedMs: 20, capped: false } });
+    expect(JSON.parse(await agent.wait({ seconds: 0.01 })).data.waitedMs).toBe(10);
+    expect(JSON.parse(await agent.wait({ milliseconds: -1 })).ok).toBe(false);
+    const controller = new AbortController();
+    setTimeout(() => controller.abort(), 10);
+    expect(JSON.parse(await agent.wait({ milliseconds: 5_000 }, controller.signal)).ok).toBe(false);
   });
 });

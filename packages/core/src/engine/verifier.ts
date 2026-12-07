@@ -1,5 +1,5 @@
 import type { EngineLLMClient, EngineMessage } from "./types.js";
-import { errorMessage, truncate } from "./util.js";
+import { errorMessage, truncate, withBoundedSignal } from "./util.js";
 
 export interface AnswerVerdict {
   /** True when the draft answer needs no change. */
@@ -23,8 +23,8 @@ export interface VerifyAnswerInput {
 /** The newest tool outputs, trimmed, so the verifier can check claims against real evidence. */
 export function buildEvidence(
   messages: EngineMessage[],
-  maxMessages = 10,
-  maxChars = 700,
+  maxMessages = 6,
+  maxChars = 450,
 ): string {
   const tools = messages.filter((message) => message.role === "tool");
   if (tools.length <= maxMessages) {
@@ -77,6 +77,7 @@ export function parseVerdict(text: string): AnswerVerdict | null {
  * (the draft is then accepted as-is; verification never blocks an answer).
  */
 export async function verifyAnswer(input: VerifyAnswerInput): Promise<AnswerVerdict | null> {
+  const bounded = withBoundedSignal(input.signal, 45_000);
   try {
     const evidence = buildEvidence(input.messages, input.maxEvidenceMessages, input.maxEvidenceChars);
     const response = await input.llm.complete(
@@ -84,21 +85,19 @@ export async function verifyAnswer(input: VerifyAnswerInput): Promise<AnswerVerd
         {
           role: "system",
           content:
-            "You are the verification module of an autonomous agent. Check a draft answer against the user's request and the tool evidence. " +
-            "Report only concrete problems: a claim the evidence does not support, a tool failure presented as success, a part of the request that was ignored, or a contradiction with the evidence. " +
-            "Do not nitpick style, length or wording. If the draft is accurate and complete, it is ok. " +
-            'Reply with ONLY a JSON object: {"ok":true|false,"issues":["short, specific problem"]}. Use an empty issues list when ok.',
+            "Draft verifier: check the draft against the request and tool evidence for concrete errors (unsupported claims, hidden tool failures, missed requirements). " +
+            'Do not nitpick style. Reply ONLY JSON: {"ok":true|false,"issues":["short problem"]}.',
         },
         {
           role: "user",
           content: [
-            `User request:\n${truncate(input.goal, 2_000)}`,
-            `Tool evidence (newest last):\n${evidence || "(no tool output)"}`,
-            `Draft answer:\n${truncate(input.answer, 4_000)}`,
+            `Request:\n${truncate(input.goal, 1_000)}`,
+            `Tool evidence:\n${evidence || "(no tool output)"}`,
+            `Draft:\n${truncate(input.answer, 2_500)}`,
           ].join("\n\n"),
         },
       ],
-      { json: true, toolChoice: "none", temperature: 0, signal: input.signal },
+      { json: true, toolChoice: "none", temperature: 0, maxCompletionTokens: 250, signal: bounded.signal },
     );
     const text = response.choices?.[0]?.message?.content;
     const verdict = parseVerdict(typeof text === "string" ? text : "");
@@ -108,5 +107,7 @@ export async function verifyAnswer(input: VerifyAnswerInput): Promise<AnswerVerd
     if (input.signal?.aborted) throw error;
     input.onError?.(errorMessage(error));
     return null;
+  } finally {
+    bounded.cleanup();
   }
 }

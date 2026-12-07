@@ -9,11 +9,12 @@ const root = path.resolve(__dirname, "..");
 const targets = [
   "dist",
   "packages/config/dist",
+  "packages/memory/dist",
   "packages/core/dist",
   "packages/gateway/dist",
+  "packages/cli/dist",
   "packages/ui/frontend/dist",
   "packages/ui/legacy-go-compat/dist",
-  "packages/Miki-cli/dist",
   "packages/ui/frontend/node_modules/node_modules",
 ];
 

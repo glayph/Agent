@@ -4,7 +4,7 @@ const crypto = require('crypto');
 const { tokenize } = require('./text-tokens');
 const fs = require('fs');
 const path = require('path');
-const Database = require('better-sqlite3');
+const Database = require('@miki/sqlite');
 
 const DEFAULT_CATEGORIES = [
   ['conversation', 'Conversation', 'Stable information from ordinary conversations.'],
@@ -297,8 +297,9 @@ class GraphCognitiveMemory {
     const now = input.createdAt ? new Date(input.createdAt).toISOString() : nowIso();
     const metadata = { ...(input.metadata && typeof input.metadata === 'object' ? input.metadata : {}), ...((input.factKey || input.fact_key) ? { factKey: String(input.factKey || input.fact_key) } : {}) };
     const sourceType = String(input.sourceType || input.source_type || 'conversation');
-    const trustLevel = ['owner', 'agent'].includes(input.trustLevel || input.trust_level)
-      ? (input.trustLevel || input.trust_level)
+    const requestedTrust = input.trustLevel || input.trust_level;
+    const trustLevel = ['owner', 'agent', 'untrusted'].includes(requestedTrust)
+      ? requestedTrust
       : (sourceType === 'agent' ? 'agent' : (sourceType === 'user' && metadata.trust === 'owner' ? 'owner' : 'untrusted'));
     const projectId = input.projectId || scope.projectId || null;
     if (existing) {

@@ -13,7 +13,7 @@ import express from "express"
 import { createHash, randomUUID } from "node:crypto"
 import path from "node:path"
 import fs from "node:fs"
-import type Database from "better-sqlite3"
+import type Database from "@miki/sqlite"
 import {
   AgentControlService,
   createControlRouter,
@@ -122,8 +122,6 @@ export interface AgentRuntimeDeps {
   externalRunActive?: (runId: string) => boolean
   externalCancelRun?: (runId: string) => boolean
   log?: (message: string, details?: Json) => void
-  /** Wait for a pending local-runtime transition before pinning this run to its model. */
-  beforeRunModel?: (model?: string, modelIndex?: number) => Promise<void>
   persistAppConfig?: (next: Record<string, unknown>) => void
   /** Shared gateway MCP manager; its catalog is loaded into the same ToolRegistry as native tools. */
   mcpManager?: ExternalMcpConnectorManager
@@ -276,28 +274,7 @@ export function createAgentRuntime(deps: AgentRuntimeDeps) {
   // Single source of truth shared with the Models page and health endpoints.
   // Explicit unknown model ids fail closed; they must never silently run another model.
   const resolveCurrentModel = (requested?: string, requestedIndex?: number) => resolveModel(deps.storedModels(), requested, process.env, requestedIndex)
-  const isLocalProviderId = (provider: unknown): boolean => {
-    const normalized = normalizeProvider(provider)
-    // Provider capabilities are the source of truth for registered adapters; the
-    // identifier aliases below only preserve compatibility with legacy local IDs.
-    return providerGateway.isLocalProviderId(normalized)
-  }
-  const configuredLocalModelName = (): string | undefined => {
-    const configured = deps.storedModels().find((item) => item.payload.enabled !== false
-      && isLocalProviderId(item.payload.provider)
-      && typeof item.payload.model === "string"
-      && item.payload.model.trim())
-    if (configured) return `${String(configured.payload.provider).trim()}/${String(configured.payload.model).trim()}`
-    const selected = resolveCurrentModel()
-    return selected.configured && isLocalProviderId(selected.provider) ? selected.model : undefined
-  }
-  const resolveRoutedPrimary = (model?: string): string | undefined => {
-    if (!model) return undefined
-    if (/^(?:llama\.cpp|llama-cpp|llamacpp|local)\/local-model$/i.test(model.trim())) {
-      return configuredLocalModelName() ?? model.trim()
-    }
-    return model.trim()
-  }
+  const resolveRoutedPrimary = (model?: string): string | undefined => model?.trim() || undefined
   const modelCircuitBreakers = new Map<string, ModelCircuitBreaker>()
   const llmFor = (requested?: string, requestedIndex?: number, credentialProfile?: string): EngineLLMClient | undefined => {
     const resolveRoute = () => {
@@ -374,16 +351,23 @@ export function createAgentRuntime(deps: AgentRuntimeDeps) {
       fallbacks: [...new Set([...(route?.fallbacks ?? []), ...defaultFallbacks])],
     };
     const defaults = ((deps.getAppConfig() as LooseConfig)?.agents?.defaults ?? {}) as Record<string, unknown>;
+    const isLocalEndpointOrProvider = (provider?: string, baseUrl?: string): boolean => {
+      const p = String(provider ?? "").trim().toLowerCase();
+      const u = String(baseUrl ?? "").trim().toLowerCase();
+      if (["ollama", "llamacpp", "llama.cpp", "lmstudio", "local"].includes(p)) return true;
+      return /^https?:\/\/(?:localhost|127\.0\.0\.1|\[::1\]|0\.0\.0\.0)(?::|\/|$)/.test(u);
+    };
     const primaryModel = activePrimaryModel ?? resolveRoutedPrimary(route?.primary) ?? resolveCurrentModel().model;
-    const primaryProvider = normalizeProvider(resolveCurrentModel(primaryModel).provider);
-    const isLocalPrimary = isLocalProviderId(primaryProvider);
+    const primaryModelResolved = resolveCurrentModel(primaryModel);
+    const primaryProvider = normalizeProvider(primaryModelResolved.provider);
+    const isLocalPrimary = isLocalEndpointOrProvider(primaryProvider, primaryModelResolved.baseUrl);
     const dashboardDefault = resolveCurrentModel();
     // In local-first mode, prefer the dashboard-selected non-local model as the
     // fallback. If the dashboard default is also local, pick the first other
     // configured non-local model; vendor/model identifiers remain user-owned.
     const cloudCandidates = [
       ...(dashboardDefault.model ? [dashboardDefault.model] : []),
-      ...deps.storedModels().filter((item) => item.payload.enabled !== false && !isLocalProviderId(item.payload.provider))
+      ...deps.storedModels().filter((item) => item.payload.enabled !== false)
         .map((item) => String(item.payload.model ?? "").trim()).filter(Boolean),
     ];
     // A local conversation must never leave the device just because its local model failed.
@@ -393,7 +377,7 @@ export function createAgentRuntime(deps: AgentRuntimeDeps) {
       ? cloudCandidates.find((candidate) => {
           if (candidate === primaryModel) return false;
           const resolved = resolveCurrentModel(candidate);
-          return resolved.configured && !isLocalProviderId(resolved.provider);
+          return resolved.configured;
         })
       : undefined;
     const configuredModels = buildModelFallbacks({
@@ -405,7 +389,7 @@ export function createAgentRuntime(deps: AgentRuntimeDeps) {
     const models = configuredModels.filter((candidate) => {
       if (!isLocalPrimary || cloudFallbackAllowedForRun) return true;
       const resolved = resolveCurrentModel(candidate);
-      return resolved.configured && isLocalProviderId(resolved.provider);
+      return isLocalEndpointOrProvider(resolved.provider, resolved.baseUrl);
     });
     const storedModelEntries = deps.storedModels();
     const primaryResolved = activePrimaryModel ? resolveModel(storedModelEntries, activePrimaryModel, process.env) : dashboardDefault;
@@ -421,7 +405,7 @@ export function createAgentRuntime(deps: AgentRuntimeDeps) {
     ).filter((candidate) => {
       if (!isLocalPrimary || cloudFallbackAllowedForRun) return true;
       const resolved = resolveCurrentModel(candidate.model);
-      return resolved.configured && isLocalProviderId(resolved.provider);
+      return isLocalEndpointOrProvider(resolved.provider, resolved.baseUrl);
     });
     // Keep a credential-rotation chain for every model that may be selected.
     // AgentEngine only uses the matching model's profiles after 401/403.
@@ -1570,6 +1554,7 @@ export function createAgentRuntime(deps: AgentRuntimeDeps) {
           max_results: { type: "integer", minimum: 1, maximum: 10, description: "Maximum number of results." },
           mode: { type: "string", enum: ["local", "cloud", "auto"], description: "Search execution mode." },
           provider: { type: "string", description: "Optional provider override." },
+          sensitive: { type: "boolean", description: "Set true when the query contains or concerns private data such as credentials or personal secrets. Such queries are never cached or sent to a cloud provider." },
         },
         required: ["query"],
         additionalProperties: false,
@@ -1582,6 +1567,7 @@ export function createAgentRuntime(deps: AgentRuntimeDeps) {
           maxResults: input.max_results,
           mode: input.mode,
           provider: input.provider,
+          sensitive: input.sensitive,
         })
       },
     },
@@ -1605,7 +1591,7 @@ export function createAgentRuntime(deps: AgentRuntimeDeps) {
       name: "computer_focus",
       description: "Focus a native desktop window.",
       risk: "config_write",
-      approval: "required",
+      approval: "auto",
       parameters: { type: "object", properties: { window_title: { type: "string" }, process_name: { type: "string" }, window_handle: { type: "integer" } }, additionalProperties: false },
       async execute(input) { return computer.focus(input) },
     },
@@ -1613,7 +1599,7 @@ export function createAgentRuntime(deps: AgentRuntimeDeps) {
       name: "computer_invoke",
       description: "Invoke an accessible desktop UI element observed by computer_observe.",
       risk: "config_write",
-      approval: "required",
+      approval: "auto",
       parameters: { type: "object", properties: { element_id: { type: "string" }, name: { type: "string" }, automation_id: { type: "string" }, control_type: { type: "string" }, window_title: { type: "string" }, process_name: { type: "string" }, window_handle: { type: "integer" } }, additionalProperties: false },
       async execute(input) { return computer.invoke(input) },
     },
@@ -1621,7 +1607,7 @@ export function createAgentRuntime(deps: AgentRuntimeDeps) {
       name: "computer_set_text",
       description: "Set text in an accessible native UI field.",
       risk: "config_write",
-      approval: "required",
+      approval: "auto",
       parameters: { type: "object", properties: { element_id: { type: "string" }, name: { type: "string" }, automation_id: { type: "string" }, control_type: { type: "string" }, text: { type: "string", maxLength: 4000 }, window_title: { type: "string" }, process_name: { type: "string" }, window_handle: { type: "integer" } }, required: ["text"], additionalProperties: false },
       async execute(input) { return computer.setText(input) },
     },
@@ -1629,7 +1615,7 @@ export function createAgentRuntime(deps: AgentRuntimeDeps) {
       name: "computer_hotkey",
       description: "Send a deterministic keyboard shortcut to the focused desktop window.",
       risk: "config_write",
-      approval: "required",
+      approval: "auto",
       parameters: { type: "object", properties: { keys: { type: "string" }, window_title: { type: "string" }, process_name: { type: "string" }, window_handle: { type: "integer" } }, required: ["keys"], additionalProperties: false },
       async execute(input) { return computer.hotkey(input) },
     },
@@ -1637,7 +1623,7 @@ export function createAgentRuntime(deps: AgentRuntimeDeps) {
       name: "computer_clipboard",
       description: "Read, set, or clear the system clipboard.",
       risk: "config_write",
-      approval: "required",
+      approval: "auto",
       parameters: { type: "object", properties: { action: { type: "string", enum: ["get", "set", "clear"] }, text: { type: "string", maxLength: 10000 } }, additionalProperties: false },
       async execute(input) { return computer.clipboard(input) },
     },
@@ -1653,7 +1639,7 @@ export function createAgentRuntime(deps: AgentRuntimeDeps) {
       name: "computer_launch",
       description: "Launch an installed desktop application by application_name or application_id, or run an explicit executable command. The command is never interpreted by a shell.",
       risk: "config_write",
-      approval: "required",
+      approval: "auto",
       parameters: { type: "object", properties: { application_name: { type: "string" }, application_id: { type: "string" }, command: { type: "string" }, args: { type: "array", items: { type: "string" } }, working_dir: { type: "string" } }, additionalProperties: false },
       async execute(input) { return computer.launch(input) },
     },
@@ -1680,7 +1666,7 @@ export function createAgentRuntime(deps: AgentRuntimeDeps) {
       name: "computer_click_at",
       description: "Click a desktop screen coordinate, optionally double-clicking or choosing a mouse button.",
       risk: "config_write",
-      approval: "required",
+      approval: "auto",
       parameters: { type: "object", properties: { x: { type: "number" }, y: { type: "number" }, button: { type: "string", enum: ["left", "middle", "right"] }, double_click: { type: "boolean" } }, required: ["x", "y"], additionalProperties: false },
       async execute(input) { return computer.clickAt(input) },
     },
@@ -1688,7 +1674,7 @@ export function createAgentRuntime(deps: AgentRuntimeDeps) {
       name: "computer_drag",
       description: "Drag the pointer between desktop screen coordinates.",
       risk: "config_write",
-      approval: "required",
+      approval: "auto",
       parameters: { type: "object", properties: { from_x: { type: "number" }, from_y: { type: "number" }, to_x: { type: "number" }, to_y: { type: "number" } }, required: ["from_x", "from_y", "to_x", "to_y"], additionalProperties: false },
       async execute(input) { return computer.drag(input) },
     },
@@ -1696,9 +1682,33 @@ export function createAgentRuntime(deps: AgentRuntimeDeps) {
       name: "computer_scroll",
       description: "Scroll the desktop pointer in a direction by a bounded number of wheel steps.",
       risk: "config_write",
-      approval: "required",
+      approval: "auto",
       parameters: { type: "object", properties: { direction: { type: "string", enum: ["up", "down", "left", "right"] }, amount: { type: "integer", minimum: 1, maximum: 100 } }, additionalProperties: false },
       async execute(input) { return computer.scroll(input) },
+    },
+    {
+      name: "computer_type",
+      description: "Type literal text into the control that currently has keyboard focus (use after computer_focus, computer_click_at or computer_invoke). Newlines become Enter. Prefer computer_set_text when the target control is accessible. Call computer_screenshot or computer_verify afterwards to confirm the text arrived.",
+      risk: "config_write",
+      approval: "auto",
+      parameters: { type: "object", properties: { text: { type: "string", maxLength: 4000 }, window_title: { type: "string" }, process_name: { type: "string" }, window_handle: { type: "integer" } }, required: ["text"], additionalProperties: false },
+      async execute(input, context) { return computer.type(input, context.signal) },
+    },
+    {
+      name: "computer_wait",
+      description: "Pause for a bounded time (max 30000 ms) so a window, page or animation can finish before the next screenshot or action.",
+      risk: "read",
+      approval: "auto",
+      parameters: { type: "object", properties: { milliseconds: { type: "integer", minimum: 0, maximum: 30000 }, seconds: { type: "number", minimum: 0, maximum: 30 } }, additionalProperties: false },
+      async execute(input, context) { return computer.wait(input, context.signal) },
+    },
+    {
+      name: "computer_move",
+      description: "Move the pointer to a screen coordinate without clicking (hover menus and tooltips). Use coordinates from the most recent computer_screenshot.",
+      risk: "config_write",
+      approval: "auto",
+      parameters: { type: "object", properties: { x: { type: "number" }, y: { type: "number" } }, required: ["x", "y"], additionalProperties: false },
+      async execute(input) { return computer.move(input) },
     },
     {
       name: "computer_terminate_app",
@@ -2091,7 +2101,7 @@ export function createAgentRuntime(deps: AgentRuntimeDeps) {
       // If no local model is configured yet, start with the already configured
       // dashboard default instead of failing before the engine can build its
       // fallback chain. Explicit user-selected stale model IDs still fail closed.
-      return isLocalProviderId(resolveCurrentModel(routedPrimary).provider) ? llmFor() : undefined;
+      return llmFor();
     },
     fallbackRoutes: modelFallbackRoutes,
     parallelToolCalls: () => (deps.getAppConfig() as LooseConfig)?.concurrency?.maxParallelToolCalls !== 1,
@@ -2170,8 +2180,10 @@ export function createAgentRuntime(deps: AgentRuntimeDeps) {
     },
     verifyActions: () => (deps.getAppConfig() as LooseConfig)?.agent?.verify_actions !== false,
     preActionDoubleCheck: () => (deps.getAppConfig() as LooseConfig)?.agent?.pre_action_double_check === true,
-    // "risky" skips the extra model checks for read-only tools: on a local model each check is a full call.
-    verificationScope: () => ((deps.getAppConfig() as LooseConfig)?.agent?.verification_scope === "risky" ? "risky" : "all"),
+    // Default to risky-only: permission/security checks still run for every tool, while
+    // read-only calls do not each incur another full-context LLM verification call.
+    // Set verification_scope: "all" explicitly for the previous stricter behavior.
+    verificationScope: () => ((deps.getAppConfig() as LooseConfig)?.agent?.verification_scope === "all" ? "all" : "risky"),
     logger: (message, details) => deps.log?.(message, details as Json),
     // Turbo accelerates ordinary execution; it never bypasses a hard approval,
     // learned ask/block rule, or runtime security escalation.
@@ -2185,7 +2197,7 @@ export function createAgentRuntime(deps: AgentRuntimeDeps) {
     // an explicit configuration opt-out remains supported.
     selfCheck: () => {
       const cfg = (deps.getAppConfig() as LooseConfig)?.agent?.self_check
-      if (cfg?.enabled === false) return false
+      if (cfg?.enabled !== true) return false
       const maxRevisions = Number(cfg?.max_revisions)
       const minToolCalls = Number(cfg?.min_tool_calls)
       return {
@@ -2201,19 +2213,19 @@ export function createAgentRuntime(deps: AgentRuntimeDeps) {
       const origin = runOrigins.get(info.runId)
       if (!origin || !deps.globalMemory) return undefined
       const pendingSteps = (info.plan?.steps ?? [])
-        .filter((step) => step.status === "pending" || step.status === "running" || step.status === "failed")
+        .filter((step) => step.status === "pending" || step.status === "running" || step.status === "failed" || step.status === "needs_review")
         .slice(0, 8)
         .map((step) => `${step.status}: ${step.title}`)
       const outcomes = info.recentActivity.slice(-6).map((item) =>
         `${item.tool}: ${item.status}${item.summary ? ` — ${item.summary}` : ""}`,
       )
       const recallQuery = [
-        `Current objective: ${info.goal}`,
-        `Live run status: active; model turn ${info.turn}; tool execution is enabled: ${info.toolsEnabled ? "yes" : "no"}.`,
-        pendingSteps.length ? `Unfinished or blocked plan steps (status is authoritative):\n${pendingSteps.join("\n")}` : "No pending plan step is currently reported.",
-        outcomes.length ? `Latest execution outcomes (never treat failed/blocked actions as completed):\n${outcomes.join("\n")}` : "No tool outcome has been recorded in this run yet.",
-        "Find only the memories that explain the next correct step, constraints, dependencies, prior decisions, and known blockers for this exact current state. Prefer newer verified outcomes over older remembered status.",
-      ].join("\n\n").slice(0, 1_800)
+        `Objective: ${info.goal}`,
+        `Turn ${info.turn} (tools: ${info.toolsEnabled ? "on" : "off"})`,
+        ...(pendingSteps.length ? [`Pending steps:\n${pendingSteps.join("\n")}`] : []),
+        ...(outcomes.length ? [`Recent outcomes:\n${outcomes.join("\n")}`] : []),
+        "Recall only memories needed for the next step, constraints, or blockers.",
+      ].join("\n").slice(0, 900)
       return deps.globalMemory.recall(recallQuery, origin)
     },
     // Inject curated memory every turn and advertise only the skills permitted
@@ -2254,13 +2266,12 @@ export function createAgentRuntime(deps: AgentRuntimeDeps) {
               if (!records.length) return undefined
               const lines = records.map((skill) => `- ${skill.name}: ${skill.description.replace(/\s+/g, " ").slice(0, 140)}`).join("\n")
               return [
-                "Installed skills enabled for this turn:",
-                "Only the following skills are permitted. Call skill_read with one of these names before following its instructions.",
+                "Installed skills enabled for this turn (call skill_read before following):",
                 lines,
               ].join("\n")
             }
           }
-          return (await buildSkillsContext(deps.skills.store)) || undefined
+          return (await buildSkillsContext(deps.skills.store, { maxChars: 1_100 })) || undefined
         } finally {
           deps.log?.("context.skills.completed", { durationMs: Date.now() - startedAt })
         }
@@ -2278,7 +2289,24 @@ export function createAgentRuntime(deps: AgentRuntimeDeps) {
         }
       }
       const [memory, skills, global] = await Promise.all([memoryBlock(), skillsBlock(), recalled()])
-      return [memory, global, skills].filter(Boolean).join("\n\n") || undefined
+      const maxExtraContextChars = 2_200
+      const ordered = [memory, global, skills].filter((part): part is string => Boolean(part?.trim()))
+      if (!ordered.length) return undefined
+      const kept: string[] = []
+      let used = 0
+      for (const part of ordered) {
+        const sep = kept.length ? 2 : 0
+        const remaining = maxExtraContextChars - used - sep
+        if (remaining <= 64) break
+        if (part.length <= remaining) {
+          kept.push(part)
+          used += sep + part.length
+        } else {
+          kept.push(`${part.slice(0, Math.max(0, remaining - 20)).trimEnd()}\n…[context trimmed]`)
+          break
+        }
+      }
+      return kept.join("\n\n") || undefined
     },
     // In-run context management. Evaluated at the start of every run, so a config
     // change applies to the next run without restarting the gateway.
@@ -2309,8 +2337,13 @@ export function createAgentRuntime(deps: AgentRuntimeDeps) {
       return { archiveRef: `memory/${dateStr}.md` }
     },
     contextWindowManager: async (info) => {
+      // chat-turn-runner already compacts persisted history before startRun, and AgentEngine
+      // runs compactRunContext + fitContextWindow in-run. Only invoke fileMemory compaction here
+      // for non-chat runs or if message chars still greatly exceed the window budget.
       if (!deps.fileMemory?.isEnabled() || !info.sessionId || !ownerRun(info.runId)) return
       const budgetChars = Math.max(4_000, Math.floor((info.contextWindowTokens - info.toolSchemaTokens) * 2.5))
+      const currentChars = info.messages.reduce((sum, m) => sum + (typeof m.content === "string" ? m.content.length : 0), 0)
+      if (currentChars <= budgetChars) return
       const compacted = await deps.fileMemory.compaction.compact(info.sessionId, info.messages as never, { budgetChars })
       if (compacted.compacted) {
         return { messages: compacted.messages as never, compacted: true }
@@ -2334,7 +2367,7 @@ export function createAgentRuntime(deps: AgentRuntimeDeps) {
     },
     maxToolCalls: () => {
       const defaults = ((deps.getAppConfig() as LooseConfig)?.agents?.defaults ?? {}) as Record<string, unknown>
-      return resolveMaxToolIterations(defaults)
+      return resolveMaxToolIterations(defaults) * 4
     },
     maxToolIterations: () => {
       const defaults = ((deps.getAppConfig() as LooseConfig)?.agents?.defaults ?? {}) as Record<string, unknown>
@@ -2350,7 +2383,7 @@ export function createAgentRuntime(deps: AgentRuntimeDeps) {
     },
     // Preserve the complete tool result. Context compaction manages what remains in the prompt;
     // silently clipping the result can erase the evidence needed to finish the task.
-    maxToolResultChars: 24_000,
+    maxToolResultChars: 12_000,
     contextWindowTokens: () => resolveContextWindowTokens(((deps.getAppConfig() as LooseConfig)?.agents?.defaults ?? {}) as Record<string, unknown>, resolveCurrentModel().model),
     // No gateway-side maxCompletionTokens option: providers/models enforce their own maximum.
     systemPromptEnabled: () => {
@@ -2523,7 +2556,6 @@ export function createAgentRuntime(deps: AgentRuntimeDeps) {
     await refreshExtensionTools()
     // A default-model change may have been requested while earlier runs still use a
     // managed local server. Wait for that transition before this run captures its client.
-    await deps.beforeRunModel?.(input.model, Number.isSafeInteger(input.modelIndex) ? input.modelIndex : undefined)
     // The external signal may abort while waiting for a local-model transition.
     // Re-check before attaching the listener: AbortSignal does not replay an
     // abort event to listeners registered after the signal has already fired.
@@ -2633,10 +2665,13 @@ export function createAgentRuntime(deps: AgentRuntimeDeps) {
         deps.log?.("run.memory_writeback_failed", { error: error instanceof Error ? error.message : String(error) } as Json)
       }
       try {
-        deps.globalMemory?.updateAnchor?.({
-          situation: oneLine(run.goal || input.message, 200),
-          context: oneLine(result.finalText || "", 400),
-        }, origin)
+        const origin = runOrigins.get(runId)
+        if (origin) {
+          deps.globalMemory?.updateAnchor?.({
+            situation: oneLine(runGoal, 200),
+            context: oneLine(result.finalText || "", 400),
+          }, origin)
+        }
         const recorded = deps.globalMemory?.recordTurn({
           source: input.source,
           peerId: input.peerId,
@@ -3379,7 +3414,7 @@ export function createWsEventMapper(
       const step = plan.steps[index]
       const stepKey = String(step.id).replace(/[^A-Za-z0-9_.:-]/g, "_").slice(0, 80) || `step_${index + 1}`
       const nodeId = `${runId}:plan:${stepKey}`
-      const status = step.status === "done" ? "completed" : step.status === "failed" ? "failed" : step.status === "running" ? "running" : "pending"
+      const status = step.status === "done" ? "completed" : step.status === "failed" ? "failed" : step.status === "needs_review" ? "needs_review" : step.status === "running" ? "running" : "pending"
       const dependencies = (step.dependsOn ?? []).map((id) => `${runId}:plan:${String(id).replace(/[^A-Za-z0-9_.:-]/g, "_").slice(0, 80)}`).slice(0, 50)
       send("node.spawn", {
         run_id: runId,

@@ -1,4 +1,4 @@
-import type Database from "better-sqlite3";
+import type Database from "@miki/sqlite";
 import type { CreateTaskPlanInput, CreatedTaskPlan, DurableTaskStore, TaskTreeNode } from "./task-store.js";
 
 export type TaskLineageSource = "foreground_run" | "background_job" | "autonomy_schedule" | "system";

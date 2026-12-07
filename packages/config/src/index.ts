@@ -133,8 +133,8 @@ export interface SecretStatusItem {
 
 // Keep the provider-qualified identifier aligned with the low-cost Flash
 // fallback used by the Miki runtime and dashboard readiness contract.
-export const DEFAULT_GEMINI_MODEL = "gemini/gemini-3.5-flash-lite";
-export const DEFAULT_GEMINI_PROVIDER = "gemini";
+export const DEFAULT_OPENAI_MODEL = "gpt-5-mini";
+export const DEFAULT_OPENAI_PROVIDER = "openai";
 
 const SECRET_KEYS = [
   "GEMINI_API_KEY",
@@ -155,23 +155,21 @@ export const settings: RuntimeConfig & {
   coreHost: string;
 } = {
   dataDir: process.env.MIKI_DATA_DIR || "./data",
-  // Gemini is the safe, explicit default. MIKI_MODEL may select Gemini or
-  // the local llama.cpp plugin only.
-  model: process.env.MIKI_MODEL || DEFAULT_GEMINI_MODEL,
-  defaultModel: process.env.MIKI_MODEL || DEFAULT_GEMINI_MODEL,
+  // OpenAI is the default cloud provider; MIKI_MODEL/MIKI_PROVIDER may override it.
+  model: process.env.MIKI_MODEL || DEFAULT_OPENAI_MODEL,
+  defaultModel: process.env.MIKI_MODEL || DEFAULT_OPENAI_MODEL,
   temperature: 0.2,
   defaultTemperature: Number(process.env.DEFAULT_TEMPERATURE || 0.7) || 0.7,
   maxTokens: 4096,
   defaultMaxTokens: Number(process.env.DEFAULT_MAX_TOKENS || 4096) || 4096,
-  provider: process.env.MIKI_PROVIDER || DEFAULT_GEMINI_PROVIDER,
+  provider: process.env.MIKI_PROVIDER || DEFAULT_OPENAI_PROVIDER,
   corePort: Number(process.env.CORE_PORT || 8000) || 8000,
   coreHost: process.env.CORE_HOST || "127.0.0.1",
   getSupportedModels() {
     return [
-      DEFAULT_GEMINI_MODEL,
-      "gemini/gemini-3.6-flash",
-      "gemini/gemini-3.5-flash",
-      "llama.cpp/local-model",
+      DEFAULT_OPENAI_MODEL,
+      "gpt-4.1-mini",
+      "gemini/gemini-3.5-flash-lite",
     ];
   },
   setModel(model: string) {

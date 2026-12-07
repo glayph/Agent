@@ -1,5 +1,5 @@
 import { TaskExecutionError } from "../tasks/task-errors.js";
-import Database from "better-sqlite3";
+import Database from "@miki/sqlite";
 import { GoalStore } from "../api/goals-router.js";
 import { ToolRegistry } from "../engine/tool-registry.js";
 import { AutonomousSupervisor, classifyFailure } from "./autonomous-supervisor.js";

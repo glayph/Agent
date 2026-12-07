@@ -1,5 +1,4 @@
 import fs from "node:fs";
-import os from "node:os";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
@@ -7,7 +6,6 @@ import { fileURLToPath } from "node:url";
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const isWindows = process.platform === "win32";
 const npm = isWindows ? "npm.cmd" : "npm";
-const cmake = isWindows ? "cmake.exe" : "cmake";
 const args = new Set(process.argv.slice(2));
 const skipInstall = args.has("--skip-install");
 const skipVerify = args.has("--skip-verify");
@@ -40,16 +38,8 @@ function commandAvailable(command) {
   return result.status === 0;
 }
 function checkPrerequisites() {
-  if (!commandAvailable(npm)) fail(`${npm} is required. Install Node.js 20 or newer and npm.`);
-  if (!commandAvailable(cmake)) {
-    fail(`${cmake} is required for the native llama.cpp runtime. Install CMake and a C/C++ compiler, then rerun this command.`);
-  }
-  if (!isWindows && !commandAvailable("c++") && !commandAvailable("g++") && !commandAvailable("clang++")) {
-    fail("A C++ compiler is required on Linux. Install build-essential or an equivalent compiler toolchain.");
-  }
-  if (isWindows && !process.env.VCINSTALLDIR && !process.env.VisualStudioVersion) {
-    log("MSVC environment was not detected in this shell; CMake may still locate an installed Visual Studio toolchain.");
-  }
+  if (!commandAvailable(npm)) fail(`${npm} is required. Install Node.js >=22.19.0 and npm.`);
+  // SQLite uses Node's built-in node:sqlite via @miki/sqlite; no CMake or C++ toolchain is required.
 }
 function packageJson() {
   return JSON.parse(fs.readFileSync(path.join(root, "package.json"), "utf8"));
@@ -59,12 +49,10 @@ function main() {
   log(`Starting reproducible ${process.platform}-${process.arch} build for Agent Miki ${manifest.version}.`);
   checkPrerequisites();
   if (!skipInstall) {
-    run(npm, ["ci", "--ignore-scripts"], { env: { ...process.env, npm_config_audit: "false", npm_config_fund: "false" } });
-    run(npm, ["rebuild", "better-sqlite3"]);
+    run(npm, ["ci"], { env: { ...process.env, npm_config_audit: "false", npm_config_fund: "false" } });
   }
-  const jobs = process.env.MIKI_LLAMA_BUILD_JOBS || String(Math.max(1, Math.min(2, os.cpus().length)));
   run(npm, ["run", "build:all"], {
-    env: { ...process.env, MIKI_LLAMA_BUILD_JOBS: jobs, ...(ci ? { CI: "true" } : {}) },
+    env: { ...process.env, ...(ci ? { CI: "true" } : {}) },
   });
   if (!skipVerify) run(npm, ["run", "verify"]);
   if (release) {

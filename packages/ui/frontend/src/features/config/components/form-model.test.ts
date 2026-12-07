@@ -85,6 +85,11 @@ describe("config page form model", () => {
     })
   })
 
+  it("uses the bounded 60-second ambient decision interval when no value is configured", () => {
+    expect(buildFormFromConfig({}).heartbeatInterval).toBe("60")
+    expect(buildFormFromConfig({ heartbeat: { proactive: { decision_interval_seconds: 15 } } }).heartbeatInterval).toBe("15")
+  })
+
   it("maps the second pre-action verification switch while keeping one check as the default", () => {
     const defaultForm = buildFormFromConfig({})
     const enabledForm = buildFormFromConfig({ agent: { pre_action_double_check: true } })

@@ -62,7 +62,7 @@ describe("SkillSearchEngine", () => {
       "utf-8",
     );
     fs.writeFileSync(
-      path.join(categoryDir, "SKILL.md"),
+      path.join(categoryDir, "SKILL.txt"),
       [
         "---",
         "name: goal-completion",

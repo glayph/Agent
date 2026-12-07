@@ -1,4 +1,4 @@
-import Database from "better-sqlite3"
+import Database from "@miki/sqlite"
 import { TOOL_TRACE_HEADER, buildToolTraceJson, clipTurnForRecall, ensureToolTraceColumn, formatToolTraceBlock, redactTraceText } from "./chat-tool-trace.js"
 
 describe("chat tool trace helpers", () => {

@@ -3,7 +3,7 @@ import { mkdtempSync, existsSync } from "node:fs"
 import os from "node:os"
 import path from "node:path"
 import { execFileSync } from "node:child_process"
-import Database from "better-sqlite3"
+import Database from "@miki/sqlite"
 import { ProcessManager } from "./process-manager.js"
 import { createTerminalTools } from "../plugins/tools/terminal-tool.js"
 

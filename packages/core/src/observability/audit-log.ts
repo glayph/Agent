@@ -1,4 +1,4 @@
-import Database from "better-sqlite3";
+import Database from "@miki/sqlite";
 import * as fs from "fs";
 import * as path from "path";
 import { redactSecrets } from "@miki/config";

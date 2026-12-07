@@ -1,7 +1,7 @@
 import { mkdtempSync, rmSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import Database from "better-sqlite3";
+import Database from "@miki/sqlite";
 import { consumeFeedbackRateLimit, feedbackLearningInput, feedbackNoteFor, findAnswerForFeedback, mayBeFollowUpFeedback, parseFollowUpClassification, preferenceNote, previousAnswerFor, requestContextHash, isDurablePreferenceFeedback } from "./answer-feedback.js";
 
 function chatDb() {

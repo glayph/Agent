@@ -567,7 +567,7 @@ await check("files: a failing script returns 422 with the error line; bad target
 })
 
 await check("files: runs are recorded in the audit table", async () => {
-  const Database = (await import("better-sqlite3")).default
+  const Database = (await import("@miki/sqlite")).default
   const db = new Database(path.join(tmp, "data", "miki-runtime.sqlite"), { readonly: true })
   const rows = db.prepare("SELECT file,status,source,exit_code FROM file_runs ORDER BY id").all()
   db.close()

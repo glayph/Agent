@@ -47,4 +47,36 @@ describe("adaptive messaging", () => {
     expect(coordinator.canEmitProgress("run-1:progress", 2500)).toBe(false);
     expect(coordinator.canEmitProgress("run-1:progress", 4000)).toBe(true);
   });
+
+  test("avoidUnnecessaryMessages suppresses non-final progress on unsupported channels or short runs", () => {
+    const suppressedEmail = planAdaptiveOutput({
+      id: "p1",
+      channel: "email",
+      kind: "progress",
+      content: "Working on it...",
+      final: false,
+      longRunning: true,
+    });
+    expect(suppressedEmail).toHaveLength(0);
+
+    const suppressedShort = planAdaptiveOutput({
+      id: "p2",
+      channel: "telegram",
+      kind: "status",
+      content: "Checking...",
+      final: false,
+      longRunning: false,
+    });
+    expect(suppressedShort).toHaveLength(0);
+
+    const allowedLong = planAdaptiveOutput({
+      id: "p3",
+      channel: "telegram",
+      kind: "progress",
+      content: "Running extended analysis...",
+      final: false,
+      longRunning: true,
+    });
+    expect(allowedLong).toHaveLength(1);
+  });
 });

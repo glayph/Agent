@@ -1,0 +1,25 @@
+{
+  "name": "@miki/sqlite",
+  "version": "1.0.0",
+  "description": "Zero-native-build synchronous SQLite adapter backed by Node.js built-in node:sqlite",
+  "main": "./index.cjs",
+  "types": "./index.d.cts",
+  "exports": {
+    ".": {
+      "import": {
+        "types": "./index.d.mts",
+        "default": "./index.mjs"
+      },
+      "require": {
+        "types": "./index.d.cts",
+        "default": "./index.cjs"
+      },
+      "default": "./index.cjs"
+    },
+    "./package.json": "./package.json"
+  },
+  "engines": {
+    "node": ">=22.19.0"
+  },
+  "license": "MIT"
+}

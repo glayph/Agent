@@ -131,10 +131,11 @@ function ensureRuntime() {
 
   const onlyCliMissing = missing.length === 1 && missing[0][0] === "cli";
   const script = onlyCliMissing ? "build:cli" : "build";
-  const result = spawnSync("npm", ["run", script], {
+  const npmCommand = process.platform === "win32" ? "npm.cmd" : "npm";
+  const result = spawnSync(npmCommand, ["run", script], {
     cwd: PROJECT_ROOT,
     stdio: "inherit",
-    shell: false,
+    shell: process.platform === "win32",
   });
   if (result.status !== 0) {
     process.exit(result.status ?? 1);

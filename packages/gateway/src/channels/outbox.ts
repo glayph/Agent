@@ -1,4 +1,4 @@
-import type Database from "better-sqlite3"
+import type Database from "@miki/sqlite"
 
 /**
  * Durable delivery state for external chat channels (Telegram / Discord / Slack).
@@ -229,7 +229,7 @@ export class ChannelDeliveryStore {
     return Boolean(row?.found)
   }
 
-  rowsForMessage(chatMessageId: string, kind: OutboxKind): OutboxRow[] {
+  rowsForMessage(chatMessageId: string, kind: OutboxKind = "reply"): OutboxRow[] {
     return this.db.prepare("SELECT * FROM channel_outbox WHERE chat_message_id=? AND kind=? ORDER BY channel,address,part_index")
       .all(chatMessageId, kind) as OutboxRow[]
   }

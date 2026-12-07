@@ -17,8 +17,13 @@ function isRecord(value: unknown): value is JsonObject {
 export function normalizeGeminiSchema(value: unknown): JsonObject {
   if (!isRecord(value)) return { type: "object", properties: {} };
 
+  const pickNonNullBranch = (branches: unknown[]): unknown =>
+    branches.find((item) => isRecord(item) && item.type !== "null")
+    ?? branches.find((item) => isRecord(item))
+    ?? branches[0];
+
   if (Array.isArray(value.oneOf) && value.oneOf.length > 0) {
-    const first = value.oneOf.find((item) => isRecord(item)) ?? value.oneOf[0];
+    const first = pickNonNullBranch(value.oneOf);
     const normalized = normalizeGeminiSchema(first);
     if (typeof value.description === "string")
       normalized.description = value.description;
@@ -26,7 +31,7 @@ export function normalizeGeminiSchema(value: unknown): JsonObject {
   }
 
   if (Array.isArray(value.anyOf) && value.anyOf.length > 0) {
-    const first = value.anyOf.find((item) => isRecord(item)) ?? value.anyOf[0];
+    const first = pickNonNullBranch(value.anyOf);
     const normalized = normalizeGeminiSchema(first);
     if (typeof value.description === "string")
       normalized.description = value.description;

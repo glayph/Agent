@@ -1,4 +1,4 @@
-import Database from "better-sqlite3"
+import Database from "@miki/sqlite"
 import express from "express"
 import { describe, expect, it, beforeEach } from "vitest"
 import { createMonitorHistoryRouter, ensureMonitorHistorySchema, persistMonitorEvent, persistSystemHealthSample, pruneMonitorHistory, pruneSystemHealthSamples } from "./monitor-history.js"
@@ -30,6 +30,20 @@ describe("server-side monitor history", () => {
     for (const forbidden of ["private plan", "private-key", "hunter2", "private page content", "private action", "private error", "private output", "secret-key"]) expect(serialized).not.toContain(forbidden)
     expect(events[1]?.payload_json).toBe(JSON.stringify({ run_id: "run-a", node_id: "run-a:call-1", label: "browser_navigate", status: "running", level: 0, parallel: false, parent_node_ids: [] }))
     expect(events[2]?.payload_json).toContain("provider failed api_key=[REDACTED]")
+  })
+
+  it("persists and returns plan nodes that need independent verification review", async () => {
+    emit(db, "session-a", 1, "node.run_start", {})
+    emit(db, "session-a", 2, "node.spawn", {
+      node_id: "run-a:plan:s1",
+      node_type: "workflow",
+      label: "plan_step_1",
+      display_name: "Plan step 1 — needs review",
+      status: "needs_review",
+      level: 0,
+    })
+    const node = db.prepare("SELECT status,display_name FROM monitor_nodes WHERE node_id=?").get("run-a:plan:s1") as { status: string; display_name: string }
+    expect(node).toEqual({ status: "needs_review", display_name: "Plan step 1 — needs review" })
   })
 
   it("persists safe trace correlation metadata and exposes a scoped execution trace", async () => {

@@ -2,10 +2,10 @@
 //   MIKI_DATA_DIR=/path/to/data node --import ./register.mjs diagnose-live.mjs [path/to/miki-runtime.sqlite]
 // NOTE: environment variables are read from THIS shell. The gateway may have been started with a different environment
 // (service unit, launcher script, .env) — compare with the "model" block of GET /api/autonomy/status on the running gateway.
-import fs from 'node:fs'; import path from 'node:path'
+import fs from 'node:fs'; import path from 'node:path'; import { fileURLToPath } from 'node:url'
 import { DatabaseSync } from 'node:sqlite'
 import { resolveModel, describeResolution } from './common.mjs'
-const SRC = new URL('../../', import.meta.url).pathname
+const SRC = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..')
 const dataRoot = process.env.MIKI_DATA_DIR ? path.resolve(process.env.MIKI_DATA_DIR) : path.join(process.env.MIKI_WORKSPACE_DIR ? path.resolve(process.env.MIKI_WORKSPACE_DIR) : SRC, 'data')
 const dbFile = process.argv[2] || path.join(dataRoot, 'miki-runtime.sqlite')
 const mask = (k) => (k ? `<set, ${String(k).length} chars>` : '<empty>')

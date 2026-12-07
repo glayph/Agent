@@ -11,7 +11,6 @@
   "scripts": {
     "build": "npm run build:all",
     "test:recovery-chaos": "node scripts/recovery-chaos.mjs",
-    "build:llama": "node scripts/build-llama.mjs",
     "build:cli": "node scripts/build-cli.mjs",
     "build:go-backend": "node scripts/build-go-backend.mjs",
     "build:all": "npm run test:architecture-layout && npm run test:native && npm run clean --workspaces --if-present && npm run build --workspace=@miki/config && npm run build --workspace=@miki/memory && npm run build --workspace=@miki/core && npm run build --workspace=@miki/gateway && npm run build:frontend && npm run build:cli && npm run test:skills",
@@ -21,12 +20,6 @@
     "build:release:windows": "node scripts/build-offline-release.mjs",
     "build:local": "node scripts/build-local.mjs",
     "build:local:release": "node scripts/build-local.mjs --release",
-    "model:list": "node scripts/miki-model.mjs list",
-    "model:status": "node scripts/miki-model.mjs status",
-    "model:auto": "node scripts/miki-model.mjs auto",
-    "model:install": "node scripts/miki-model.mjs install",
-    "model:remove": "node scripts/miki-model.mjs remove",
-    "model:smoke": "node scripts/model-smoke.mjs",
     "test:native": "node scripts/test-native-sqlite.mjs",
     "test:skills": "node scripts/test-bundled-skills.mjs",
     "test:cli-readonly": "node scripts/test-cli-readonly.mjs",
@@ -37,11 +30,10 @@
     "runtime:24-7": "node scripts/miki-24-7.mjs",
     "runtime:24-7:check": "node scripts/miki-24-7.mjs --check",
     "test:supervisor": "node scripts/miki-24-7.integration.test.mjs",
-    "test:gateway": "node --experimental-vm-modules node_modules/jest/bin/jest.js --config=jest.config.cjs --runInBand --runTestsByPath packages/gateway/src/memory/memory-index.test.ts packages/gateway/src/chat/chat-attachments.test.ts packages/gateway/src/chat/chat-send-file-tool.test.ts packages/gateway/src/chat/chat-media-route.test.ts packages/gateway/src/chat/chat-media-delivery.test.ts packages/gateway/src/runtime/async-route.test.ts packages/gateway/src/security/error-middleware.test.ts packages/gateway/src/providers/provider-error.test.ts packages/gateway/src/providers/provider-gateway.test.ts packages/gateway/src/providers/model-resolution.test.ts packages/gateway/src/security/secret-scan-rules.test.ts packages/gateway/src/runtime/process-manager.test.ts packages/gateway/src/chat/stream-hub.test.ts packages/gateway/src/chat/chat-turn-runner.test.ts packages/gateway/src/chat/chat-tool-trace.test.ts packages/gateway/src/channels/session-lane.test.ts packages/gateway/src/runtime/local-runtime-gate.test.ts packages/gateway/src/channels/channel-runtime.test.ts packages/gateway/src/agent/answer-feedback.test.ts packages/gateway/src/agent/learned-behavior.test.ts packages/gateway/src/files/zip-archive.test.ts packages/gateway/src/security/ws-origin.test.ts packages/gateway/src/security/local-request.test.ts packages/gateway/src/config/ignored-config.test.ts packages/gateway/src/monitoring/notice-fallback.test.ts packages/gateway/src/channels/webhook-ingress.test.ts packages/gateway/src/channels/outbox.test.ts packages/gateway/src/monitoring/health.test.ts packages/gateway/src/runtime/replay-recovery.test.ts packages/gateway/src/runtime/recovery-learning.test.ts packages/gateway/src/runtime/process-safety.test.ts packages/gateway/src/channels/channel-probe.test.ts packages/gateway/src/plugins/tools/tool-call-wire.test.ts packages/gateway/src/runtime/run-resource-lock.test.ts && vitest run --root . packages/gateway/src/providers/model-retry.test.ts packages/gateway/src/security/session-cookie.test.ts packages/gateway/src/agent/agent-runtime-stream-retry.test.ts packages/gateway/src/runtime/global-resource-arbiter.test.ts packages/gateway/src/runtime/run-artifact-collector.test.ts",
+    "test:gateway": "node --experimental-vm-modules node_modules/jest/bin/jest.js --config=jest.config.cjs --runInBand --runTestsByPath packages/gateway/src/memory/memory-index.test.ts packages/gateway/src/chat/chat-attachments.test.ts packages/gateway/src/chat/chat-send-file-tool.test.ts packages/gateway/src/chat/chat-media-route.test.ts packages/gateway/src/chat/chat-media-delivery.test.ts packages/gateway/src/runtime/async-route.test.ts packages/gateway/src/security/error-middleware.test.ts packages/gateway/src/providers/provider-error.test.ts packages/gateway/src/providers/provider-gateway.test.ts packages/gateway/src/providers/model-resolution.test.ts packages/gateway/src/security/secret-scan-rules.test.ts packages/gateway/src/runtime/process-manager.test.ts packages/gateway/src/chat/stream-hub.test.ts packages/gateway/src/chat/chat-turn-runner.test.ts packages/gateway/src/chat/chat-tool-trace.test.ts packages/gateway/src/channels/session-lane.test.ts packages/gateway/src/channels/channel-runtime.test.ts packages/gateway/src/agent/answer-feedback.test.ts packages/gateway/src/agent/learned-behavior.test.ts packages/gateway/src/files/zip-archive.test.ts packages/gateway/src/security/ws-origin.test.ts packages/gateway/src/security/local-request.test.ts packages/gateway/src/config/ignored-config.test.ts packages/gateway/src/monitoring/notice-fallback.test.ts packages/gateway/src/channels/webhook-ingress.test.ts packages/gateway/src/channels/outbox.test.ts packages/gateway/src/monitoring/health.test.ts packages/gateway/src/runtime/replay-recovery.test.ts packages/gateway/src/runtime/recovery-learning.test.ts packages/gateway/src/runtime/process-safety.test.ts packages/gateway/src/channels/channel-probe.test.ts packages/gateway/src/plugins/tools/tool-call-wire.test.ts packages/gateway/src/runtime/run-resource-lock.test.ts && vitest run --root . packages/gateway/src/providers/model-retry.test.ts packages/gateway/src/security/session-cookie.test.ts packages/gateway/src/agent/agent-runtime-stream-retry.test.ts packages/gateway/src/runtime/global-resource-arbiter.test.ts packages/gateway/src/runtime/run-artifact-collector.test.ts",
     "soak": "node scripts/soak-agent.mjs",
     "test": "npm run test --workspaces --if-present",
     "verify": "node scripts/run-verify.mjs",
-    "verify:workflow": "node scripts/validate-workflow-manifest.mjs",
     "verify:release": "node scripts/run-release-verify.mjs",
     "platform:qualify": "node scripts/platform-qualification.mjs",
     "benchmark:score": "node scripts/benchmark-score-gate.mjs --write",
@@ -70,9 +62,17 @@
     "eslint-config-prettier": "^10.1.8",
     "eslint-plugin-prettier": "^5.5.4",
     "globals": "^17.11.0",
-    "jest": "^29.7.0",
+    "jest": "^30.5.2",
     "ts-jest": "^29.1.0",
     "typescript": "^5.9.3",
     "vitest": "^4.1.8"
+  },
+  "overrides": {
+    "postcss-selector-parser@6.0.10": "^6.1.6",
+    "glob@>=9.0.0 <=14.0.5": "^14.0.7",
+    "minimatch@>=7.0.0 <=11.0.7": "^11.0.10"
+  },
+  "allowScripts": {
+    "@parcel/watcher@2.6.0": false
   }
 }

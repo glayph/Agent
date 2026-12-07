@@ -1,4 +1,4 @@
-import Database from "better-sqlite3";
+import Database from "@miki/sqlite";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -31,7 +31,7 @@ async function waitFor(condition: () => boolean, timeoutMs = 4000, stepMs = 10) 
 function setup(script: ScriptedReply[], configGuard?: () => void) {
   const workspace = fs.mkdtempSync(path.join(os.tmpdir(), "miki-e2e-"));
   fs.mkdirSync(path.join(workspace, "identity"));
-  fs.writeFileSync(path.join(workspace, "identity", "HEARTBEAT.md"), "- [notify] Report workspace entries\n");
+  fs.writeFileSync(path.join(workspace, "identity", "HEARTBEAT.txt"), "- [notify] Report workspace entries\n");
 
   const db = new Database(":memory:");
   db.exec(`

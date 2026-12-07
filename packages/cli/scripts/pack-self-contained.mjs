@@ -5,8 +5,7 @@ import { spawnSync } from "node:child_process";
 
 // Assembles a fully self-contained publishable bundle inside
 // packages/cli/dist/pack/, so that `npm pack` / `npm publish` on this single
-// package ships 100% of Agent Miki: gateway, core (incl. the bundled
-// llama.cpp native binary when present), memory, config, installer, skills,
+// package ships 100% of Agent Miki: gateway, core, memory, config, skills,
 // the built frontend, and the compiled TypeScript terminal dashboard.
 //
 // A single published bin command, `miki`, is the only public entry point.
@@ -21,9 +20,11 @@ const repoRoot = path.resolve(cliDir, "..", "..");
 const packDir = path.join(cliDir, "dist", "pack");
 
 function run(command, args, options = {}) {
-  const result = spawnSync(command, args, {
+  const resolvedCommand =
+    process.platform === "win32" && command === "npm" ? "npm.cmd" : command;
+  const result = spawnSync(resolvedCommand, args, {
     stdio: "inherit",
-    shell: false,
+    shell: process.platform === "win32" && resolvedCommand.toLowerCase().endsWith(".cmd"),
     ...options,
   });
   if (result.status !== 0) {
@@ -49,12 +50,6 @@ function copyRecursive(source, destination) {
 // ran `npm run build` and `prepare-runtime-package.mjs` themselves, e.g. in
 // CI where those are separate, cacheable steps.
 const skipBuild = process.env.MIKI_PACK_SKIP_BUILD === "1";
-const skipNativeRebuild = process.env.MIKI_PACK_SKIP_NATIVE_REBUILD === "1";
-
-if (!skipNativeRebuild) {
-  console.log("[pack-self-contained] Rebuilding better-sqlite3 for the packaging Node.js runtime...");
-  run("npm", ["rebuild", "better-sqlite3"], { cwd: repoRoot });
-}
 
 if (!skipBuild) {
   console.log("[pack-self-contained] Building the full Agent Miki runtime...");
@@ -80,8 +75,8 @@ copyRecursive(runtimeSource, packDir);
 // consistent, minimal package.json. The actual published manifest is still
 // packages/cli/package.json; this is for completeness/debugging only.
 const cliPkg = JSON.parse(fs.readFileSync(path.join(cliDir, "package.json"), "utf-8"));
-const typescriptCliExists = fs.existsSync(path.join(packDir, "packages", "cli", "dist", "cli.js"));
-if (!typescriptCliExists) throw new Error("TypeScript CLI artifact is missing from the runtime bundle.");
-console.log("[pack-self-contained] TypeScript dashboard CLI included: no Go toolchain is required.");
+const nodeCliExists = fs.existsSync(path.join(packDir, "packages", "cli", "agent.js"));
+if (!nodeCliExists) throw new Error("Node CLI fallback is missing from the runtime bundle.");
+console.log("[pack-self-contained] Node CLI fallback included: no Go toolchain is required.");
 
 console.log(`[pack-self-contained] Ready: ${path.relative(repoRoot, packDir)} (v${cliPkg.version})`);

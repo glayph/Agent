@@ -1,4 +1,4 @@
-import Database from "better-sqlite3"
+import Database from "@miki/sqlite"
 import { RecoveryManager } from "./recovery-manager.js"
 import { ReplaySweeper, type ReplayCandidate } from "./replay-sweeper.js"
 

@@ -1,16 +1,6 @@
 export * from "./safe-fetch.js";
 export * from "./contracts.js";
 export * from "./llm-client.js";
-export {
-  configureLocalModels,
-  ensureLocalRuntime,
-  getLocalRuntimeHealth,
-  getLocalModelContextTokens,
-  refreshLocalServerContext,
-  stopLocalRuntime,
-  synchronizeLocalRuntimeForModel,
-} from "./builtin/llama.cpp/runtime/local-runtime.js";
-export type { LocalRuntimeTransition, LocalRuntimeHealth } from "./builtin/llama.cpp/runtime/local-runtime.js";
 export * from "./errors.js";
 export * from "./catalog.js";
 export * from "./openai-compatible-adapter.js";
@@ -43,5 +33,4 @@ export * from "./model-router.js";
 export {
   builtinProviderPlugins,
   geminiProviderPlugin,
-  llamaCppProviderPlugin,
 } from "./builtin/index.js";

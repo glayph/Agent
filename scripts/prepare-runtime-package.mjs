@@ -21,8 +21,6 @@ const removeOptions = {
 
 const packageNames = [
   "config",
-  "installer",
-  "skills",
   "core",
   "gateway",
 ];
@@ -266,6 +264,12 @@ for (const name of sourceOnlyPackageNames) {
     path.join(packageDir, "src"),
     path.join(runtimePackageDir, "src"),
   );
+  // The package exposes the compiled file-memory service through its
+  // ./file-memory export; gateway runtime imports that export directly.
+  copyRecursive(
+    path.join(packageDir, "dist"),
+    path.join(runtimePackageDir, "dist"),
+  );
   copyRecursive(
     path.join(packageDir, "package.json"),
     path.join(runtimePackageDir, "package.json"),
@@ -275,6 +279,7 @@ for (const name of sourceOnlyPackageNames) {
   const pkgNmDir = path.join(stagingRoot, "node_modules", pkg.name);
   fs.mkdirSync(path.dirname(pkgNmDir), { recursive: true });
   copyRecursive(path.join(runtimePackageDir, "src"), path.join(pkgNmDir, "src"));
+  copyRecursive(path.join(runtimePackageDir, "dist"), path.join(pkgNmDir, "dist"));
   copyRecursive(path.join(runtimePackageDir, "package.json"), path.join(pkgNmDir, "package.json"));
 }
 
@@ -301,6 +306,11 @@ const devExcludePrefixes = new Set([
   "turbo", "ts-jest", "ts-node",
   // Also skip large test/build tooling
   "webpack", "esbuild", "parcel", "swc",
+  // Frontend build-time dependencies are already compiled into the bundled UI.
+  "@tabler", "@rolldown", "@tailwindcss", "@fontsource-variable",
+  "lightningcss-linux-arm64-gnu", "lightningcss-linux-arm64-musl",
+  "framer-motion", "motion-dom", "@radix-ui", "@shadcn", "@xyflow",
+  "caniuse-lite", "prettier-plugin-tailwindcss",
 ]);
 const scopedDevExcludes = new Set([
   "types", "typescript-eslint", "eslint", "jest", "babel", "vitejs", "trivago",

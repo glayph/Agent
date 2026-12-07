@@ -1,5 +1,6 @@
 import { IconLoader2 } from "@tabler/icons-react"
 import type { ReactNode } from "react"
+import { useTranslation } from "react-i18next"
 
 import { GlobalHeaderActions } from "@/app/layout/global-header-actions"
 import { cn } from "@/lib/utils"
@@ -33,6 +34,8 @@ export function WorkspaceHeader({
   workingLabel = "Agent is working",
   onWorkingClick,
 }: WorkspaceHeaderProps) {
+  const { t } = useTranslation()
+  const openNavLabel = t("navigation.openNavigation", { defaultValue: "Open navigation" })
   const statusSummary = statuses.map((status) => status.label).join(", ")
 
   return (
@@ -42,8 +45,8 @@ export function WorkspaceHeader({
     >
       <SidebarTrigger
         className="text-muted-foreground hover:bg-primary/10 hover:text-primary md:hidden"
-        aria-label="Open navigation"
-        title="Open navigation"
+        aria-label={openNavLabel}
+        title={openNavLabel}
       />
 
       <div className="flex min-w-0 flex-1 items-center gap-2 overflow-hidden">

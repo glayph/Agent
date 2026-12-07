@@ -4,7 +4,6 @@ import { useTranslation } from "react-i18next"
 
 import {
   secondaryNavigation,
-  sidebarNavigationOrder,
   utilityNavigation,
   type AppNavigationItem,
 } from "@/app/layout/app-navigation"
@@ -13,6 +12,9 @@ import {
   Sidebar,
   SidebarContent,
   SidebarFooter,
+  SidebarGroup,
+  SidebarGroupContent,
+  SidebarGroupLabel,
   SidebarHeader,
   SidebarMenu,
   SidebarMenuItem,
@@ -25,15 +27,14 @@ function isActivePath(pathname: string, url: string): boolean {
   return pathname === url || (url !== "/" && pathname.startsWith(`${url}/`))
 }
 
-const WORKSPACE_SIDEBAR_TOGGLE_EVENT = "Miki:toggle-workspace-sidebar"
-
 const navigationById = new Map(
   secondaryNavigation.map((item) => [item.id, item] as const),
 )
-const orderedSidebarItems: AppNavigationItem[] = sidebarNavigationOrder.flatMap((id) => {
-  const item = navigationById.get(id)
-  return item ? [item] : []
-})
+const sidebarSections = [
+  { id: "workspace", titleKey: "navigation.workspace_group", itemIds: ["chat", "drive", "memory"] },
+  { id: "agent", titleKey: "navigation.agent_group", itemIds: ["monitor", "activity", "skills", "tools"] },
+  { id: "system", titleKey: "navigation.system_group", itemIds: ["models", "channels", "plugins", "config", "health"] },
+] as const
 
 function NavList({
   items,
@@ -106,17 +107,11 @@ export function AppSidebar({ ...props }: React.ComponentProps<typeof Sidebar>) {
   }, [isMobile, setOpenMobile])
 
   const handleNavClick = React.useCallback((
-    item: AppNavigationItem,
-    event: React.MouseEvent<HTMLAnchorElement>,
+    _item: AppNavigationItem,
+    _event: React.MouseEvent<HTMLAnchorElement>,
   ) => {
-    if (item.url === "/" && currentPath === "/" && !isMobile) {
-      event.preventDefault()
-      window.dispatchEvent(new Event(WORKSPACE_SIDEBAR_TOGGLE_EVENT))
-      return
-    }
-
     closeMobileSidebar()
-  }, [closeMobileSidebar, currentPath, isMobile])
+  }, [closeMobileSidebar])
 
   return (
     <Sidebar
@@ -126,41 +121,63 @@ export function AppSidebar({ ...props }: React.ComponentProps<typeof Sidebar>) {
       className="miki-sidebar border-r"
     >
       <SidebarHeader className={cn("miki-sidebar__header relative flex h-[var(--app-topbar-height)] items-center border-b px-2", showLabels ? "justify-between" : "justify-center")}>
-        <Link
-          to="/"
-          onClick={closeMobileSidebar}
-          className={cn("miki-sidebar__brand-row flex min-w-0 items-center gap-2 rounded-md p-0 transition-colors", showLabels ? "justify-start" : "justify-center")}
-          aria-label="Miki"
-          title="Miki"
-        >
-          <span className="miki-sidebar__brand" aria-hidden="true">
-            <img
-              src="/icon.png"
-              alt=""
-              draggable={false}
-              loading="eager"
-              decoding="async"
-              className="size-full rounded-[inherit] object-cover"
-            />
-          </span>
-          {showLabels && (
+        {showLabels && (
+          <Link
+            to="/"
+            onClick={closeMobileSidebar}
+            className="miki-sidebar__brand-row flex min-w-0 items-center justify-start gap-2 rounded-md p-0 transition-colors"
+            aria-label="Miki"
+            title="Miki"
+          >
+            <span className="miki-sidebar__brand" aria-hidden="true">
+              <img
+                src="/icon.png"
+                alt=""
+                draggable={false}
+                loading="eager"
+                decoding="async"
+                className="size-full rounded-[inherit] object-cover"
+              />
+            </span>
             <span className="miki-sidebar__brand-label">
               <strong>Agent Miki</strong>
               <small>{t("navigation.control")}</small>
             </span>
-          )}
-        </Link>
-        <SidebarTrigger className={cn("miki-sidebar__toggle shrink-0", !showLabels && "absolute top-1.5 right-1")} aria-label="Toggle sidebar" title="Toggle sidebar" />
+          </Link>
+        )}
+        <SidebarTrigger
+          className="miki-sidebar__toggle shrink-0"
+          aria-label={t("navigation.toggleSidebar", { defaultValue: "Toggle sidebar" })}
+          title={t("navigation.toggleSidebar", { defaultValue: "Toggle sidebar" })}
+        />
       </SidebarHeader>
 
-      <SidebarContent className="miki-sidebar__content px-2 py-2.5">
-        <NavList
-          items={orderedSidebarItems}
-          currentPath={currentPath}
-          onClick={handleNavClick}
-          t={t}
-          showLabels={showLabels}
-        />
+      <SidebarContent className="miki-sidebar__content">
+        <div className="miki-sidebar__sections">
+          {sidebarSections.map((section) => {
+            const items = section.itemIds
+              .map((id) => navigationById.get(id))
+              .filter((item): item is AppNavigationItem => Boolean(item))
+            if (!items.length) return null
+
+            return (
+              <SidebarGroup key={section.id} className="miki-sidebar__section">
+                <SidebarGroupLabel className="miki-sidebar__section-label">
+                  {t(section.titleKey)}
+                </SidebarGroupLabel>
+                <SidebarGroupContent>
+                  <NavList
+                    items={items}
+                    currentPath={currentPath}
+                    onClick={handleNavClick}
+                    t={t}
+                    showLabels={showLabels}
+                  />
+                </SidebarGroupContent>
+              </SidebarGroup>
+            )
+          })}
+        </div>
       </SidebarContent>
 
       {utilityNavigation.length > 0 && (

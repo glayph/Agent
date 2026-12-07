@@ -348,7 +348,6 @@ describe("ProviderPluginRegistry", () => {
       builtinProviderPlugins.map((provider) => provider.manifest.id),
     ).toEqual([
       "gemini",
-      "llama.cpp",
       "openai",
       "openai-compatible",
       "openrouter",

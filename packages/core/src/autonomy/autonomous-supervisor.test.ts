@@ -1,4 +1,4 @@
-import Database from "better-sqlite3";
+import Database from "@miki/sqlite";
 import { spawn, spawnSync, type ChildProcess } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
@@ -6,6 +6,7 @@ import path from "node:path";
 import { GoalStore } from "../api/goals-router.js";
 import { AutonomousSupervisor, classifyFailure, similarFailure } from "./autonomous-supervisor.js";
 import { ToolRegistry } from "../engine/tool-registry.js";
+import { TaskExecutionError } from "../tasks/task-errors.js";
 
 
 /** The second-check / next-step / request-audit features add model calls; these legacy-mechanics tests count calls, so they run with the features off (autonomous-supervisor-verification.test.ts covers them on). */
@@ -104,6 +105,32 @@ describe("AutonomousSupervisor", () => {
     expect(supervisor.status().proactive_loop.llm_call_lifecycle.autonomous_follow_up_enabled).toBe(false);
     supervisor.resume();
     (supervisor as any).running = false;
+  });
+
+  it("keeps the operator pause across a restart and clears it only on resume", () => {
+    const makeSupervisor = () => new AutonomousSupervisor({
+      db,
+      agent: { run },
+      tools: makeTools(),
+      activeRunCount,
+      getConfig: () => withLegacyProactive(config),
+      log: (message) => logs.push(message),
+      now: () => "2026-01-01T00:00:00.000Z",
+    });
+
+    supervisor.pause();
+    expect(supervisor.status().paused).toBe(true);
+
+    // A crash or a supervisor restart must not silently resume an unattended agent.
+    const restarted = makeSupervisor();
+    expect(restarted.status().paused).toBe(true);
+    expect(restarted.runtimeAwarenessContext()).toContain("Paused by operator: yes");
+
+    restarted.resume();
+    expect(restarted.status().paused).toBe(false);
+
+    const afterResume = makeSupervisor();
+    expect(afterResume.status().paused).toBe(false);
   });
 
   it("wakes autonomy when a detached background process finishes", () => {
@@ -678,7 +705,7 @@ describe("AutonomousSupervisor", () => {
   it("records heartbeat checklist state and queue health", async () => {
     const workspace = fs.mkdtempSync(path.join(os.tmpdir(), "miki-heartbeat-"));
     fs.mkdirSync(path.join(workspace, "identity"));
-    fs.writeFileSync(path.join(workspace, "identity", "HEARTBEAT.md"), "- [notify] Check for stuck tasks in the command queue\n");
+    fs.writeFileSync(path.join(workspace, "identity", "HEARTBEAT.txt"), "- [notify] Check for stuck tasks in the command queue\n");
     supervisor = new AutonomousSupervisor({
       db, agent: { run }, tools: makeTools(), activeRunCount, getConfig: () => withLegacyProactive(config),
       log: (message) => logs.push(message), now: () => "2026-01-01T00:00:00.000Z", workspaceRoot: workspace,
@@ -688,7 +715,7 @@ describe("AutonomousSupervisor", () => {
     expect(heartbeat.status).toBe("completed");
     expect(supervisor.listScheduledTasks(10).map((t: any) => t.title)).toContain("Heartbeat: Check for stuck tasks in the command queue");
     const row = db.prepare("SELECT checklist_path,checklist,queued_tasks,blocked_goals,verifier_flags,recovered_tasks,idle_minutes,probe_ok FROM autonomy_heartbeat_cycles ORDER BY cycle_id DESC LIMIT 1").get() as { checklist_path: string; checklist: string; queued_tasks: number; blocked_goals: number; verifier_flags: number; recovered_tasks: number; idle_minutes: number; probe_ok: number };
-    expect(row.checklist_path).toBe("identity/HEARTBEAT.md");
+    expect(row.checklist_path).toBe("identity/HEARTBEAT.txt");
     expect(row.checklist).toContain("Check for stuck tasks");
     expect(row.queued_tasks).toBe(0);
     expect(row.blocked_goals).toBe(0);
@@ -927,8 +954,15 @@ describe("AutonomousSupervisor", () => {
 
     const decide = (trigger: "startup" | "idle") => (supervisor as any).runAmbientDecision(trigger) as Promise<boolean>;
 
-    it("defaults idle LLM decisions on when older or incomplete config omits the setting", () => {
-      expect(supervisor.status().proactive_loop).toMatchObject({ enabled: true, startup_decision: true, llm_when_idle: true });
+    it("defaults idle LLM decisions on while keeping unsolicited conversation off", () => {
+      expect(supervisor.status().proactive_loop).toMatchObject({ enabled: true, startup_decision: true, llm_when_idle: true, conversation_initiation: false });
+      const resolved = (supervisor as any).config();
+      expect(resolved.shareMinImportance).toBe(3);
+      expect(resolved.shareMaxPerDay).toBe(10);
+      expect(resolved.shareMinGapMinutes).toBe(30);
+      expect(resolved.decisionIntervalSeconds).toBe(100); // explicitly configured by this test fixture
+      expect(resolved.nextStepGoals).toBe(false);
+      expect(resolved.curiosityEnabled).toBe(false);
     });
 
     it("honors an explicit opt-out from idle decisions", () => {
@@ -1005,15 +1039,15 @@ describe("AutonomousSupervisor", () => {
       expect(run).toHaveBeenCalledTimes(2);
     });
 
-    it("immediately schedules the next ambient LLM decision after a completed cycle", async () => {
+    it("respects the quiet decision interval when an ambient cycle queues no work", async () => {
       expect(await decide("startup")).toBe(false);
       expect(run).toHaveBeenCalledTimes(1);
-      expect((supervisor as any).ambientWakeRequested).toBe(true);
-      expect((supervisor as any).ambientDueInMs((supervisor as any).config())).toBe(0);
+      expect((supervisor as any).ambientWakeRequested).toBe(false);
+      expect((supervisor as any).ambientDueInMs((supervisor as any).config())).toBeGreaterThan(0);
 
       nowMs += 1;
       expect(await decide("idle")).toBe(false);
-      expect(run).toHaveBeenCalledTimes(2);
+      expect(run).toHaveBeenCalledTimes(1);
     });
 
     it("wakes immediately on a meaningful event without waiting for the quiet-environment interval", async () => {
@@ -1025,15 +1059,14 @@ describe("AutonomousSupervisor", () => {
       expect(run).toHaveBeenCalledTimes(2);
     });
 
-    it("continues after a no-work ambient answer without waiting for the quiet interval", async () => {
+    it("does not tight-loop after a no-work ambient answer", async () => {
       run.mockResolvedValue(makeResult("No useful work is available right now."));
       expect(await decide("startup")).toBe(false);
       expect(run).toHaveBeenCalledTimes(1);
-      expect((supervisor as any).ambientWakeRequested).toBe(true);
+      expect((supervisor as any).ambientWakeRequested).toBe(false);
       nowMs += 1;
       expect(await decide("idle")).toBe(false);
-      expect(run).toHaveBeenCalledTimes(2);
-      expect((supervisor as any).ambientWakeRequested).toBe(true);
+      expect(run).toHaveBeenCalledTimes(1);
     });
 
     it("does not let a forced configuration wake bypass provider failure backoff", async () => {
@@ -1145,7 +1178,7 @@ describe("AutonomousSupervisor", () => {
       afterEach(() => fs.rmSync(workspace, { recursive: true, force: true }));
 
       it("puts INTERESTS and earlier discoveries in the idle prompt and asks for a curiosity cycle", async () => {
-        write("identity/INTERESTS.md", "# INTERESTS\n\n- Quantum error correction\n- Home espresso machines\n");
+        write("identity/INTERESTS.txt", "# INTERESTS\n\n- Quantum error correction\n- Home espresso machines\n");
         build();
         db.prepare("INSERT INTO autonomy_discoveries(created_at, title, title_hash, summary, importance) VALUES(?,?,?,?,?)").run("2025-12-31T00:00:00.000Z", "Old finding about espresso", "h", "s", 3);
         await decide("startup");
@@ -1160,7 +1193,7 @@ describe("AutonomousSupervisor", () => {
 
       it("does not solicit or accept curiosity work when curiosity is disabled", async () => {
         setConfig(proactive({ curiosity: { enabled: false } }));
-        write("identity/INTERESTS.md", "# INTERESTS\n\n- Quantum error correction\n");
+        write("identity/INTERESTS.txt", "# INTERESTS\n\n- Quantum error correction\n");
         build();
         await decide("startup");
         expect(lastPrompt()).toContain("Curiosity is disabled by configuration");
@@ -1200,8 +1233,8 @@ describe("AutonomousSupervisor", () => {
         expect(Number(db.prepare("SELECT COUNT(*) AS c FROM pursue_goals WHERE status IN ('pending','active')").get()?.c)).toBe(4);
       });
 
-      it("reads DRIVES.md front-matter and shows urge growing with time, capped at max_urge, strongest first", async () => {
-        write("identity/DRIVES.md", driveFile());
+      it("reads DRIVES.txt front-matter and shows urge growing with time, capped at max_urge, strongest first", async () => {
+        write("identity/DRIVES.txt", driveFile());
         build();
         await decide("startup");
         expect(lastPrompt()).toMatch(/- learn_environment: urge 0\.0\/10 - Learn my surroundings/);
@@ -1216,7 +1249,7 @@ describe("AutonomousSupervisor", () => {
       });
 
       it("resets a drive's urge through autonomy_drive_done and counts how often it was pursued", async () => {
-        write("identity/DRIVES.md", driveFile());
+        write("identity/DRIVES.txt", driveFile());
         build();
         await decide("startup");
         nowMs += 4 * 3_600_000;
@@ -1232,7 +1265,7 @@ describe("AutonomousSupervisor", () => {
       });
 
       it("rejects an unknown drive name", async () => {
-        write("identity/DRIVES.md", driveFile());
+        write("identity/DRIVES.txt", driveFile());
         build();
         let error: Error | undefined;
         run.mockImplementationOnce(async (request: { tools: ToolRegistry }) => {
@@ -1252,7 +1285,7 @@ describe("AutonomousSupervisor", () => {
           expect(run).not.toHaveBeenCalled();
           const row = db.prepare("SELECT title, source, priority, acceptance_contract FROM pursue_goals").get() as { title: string; source: string; priority: number; acceptance_contract: string };
           expect(row).toMatchObject({ title: "Explore my environment", source: "drive", priority: 9 });
-          expect(JSON.parse(row.acceptance_contract).checks).toEqual([{ type: "file_exists", path: "identity/memory/environment.md" }]);
+          expect(JSON.parse(row.acceptance_contract).checks).toEqual([{ type: "file_exists", path: "identity/memory/environment.txt" }]);
         });
 
         it("requires a screenshot only when the live computer capability probe confirms it is available", async () => {
@@ -1294,7 +1327,7 @@ describe("AutonomousSupervisor", () => {
           expect(await decide("startup")).toBe(true);
           expect(probeSignal?.aborted).toBe(true);
           const row = db.prepare("SELECT acceptance_contract FROM pursue_goals").get() as { acceptance_contract: string };
-          expect(JSON.parse(row.acceptance_contract).checks).toEqual([{ type: "file_exists", path: "identity/memory/environment.md" }]);
+          expect(JSON.parse(row.acceptance_contract).checks).toEqual([{ type: "file_exists", path: "identity/memory/environment.txt" }]);
         });
 
         it("does not repeat once it exists, and not when memory is not empty", async () => {
@@ -1564,7 +1597,7 @@ describe("AutonomousSupervisor", () => {
     beforeEach(() => {
       dir = fs.mkdtempSync(path.join(os.tmpdir(), "miki-hb-"));
       fs.mkdirSync(path.join(dir, "identity"));
-      config = { autonomy: { enabled: true, tool_policy: { require_acceptance_contract: false } }, heartbeat: { enabled: true, checklist_path: "identity/HEARTBEAT.md", checklist_tasks: { interval_seconds: 120 } } };
+      config = { autonomy: { enabled: true, tool_policy: { require_acceptance_contract: false } }, heartbeat: { enabled: true, checklist_path: "identity/HEARTBEAT.txt", checklist_tasks: { interval_seconds: 120 } } };
       supervisor = new AutonomousSupervisor({
         db, agent: { run }, tools: makeTools(), activeRunCount, workspaceRoot: dir,
         getConfig: () => withLegacyProactive(config), log: (m) => logs.push(m), now: () => "2026-01-01T00:00:00.000Z",
@@ -1573,7 +1606,7 @@ describe("AutonomousSupervisor", () => {
     afterEach(() => fs.rmSync(dir, { recursive: true, force: true }));
 
     it("queues one recurring task per checklist line, idempotently, skipping comments and [noop]", () => {
-      fs.writeFileSync(path.join(dir, "identity/HEARTBEAT.md"), "# c\n- [notify] Check stuck tasks\n- [noop] ignore me\n- Review verifier flags\n");
+      fs.writeFileSync(path.join(dir, "identity/HEARTBEAT.txt"), "# c\n- [notify] Check stuck tasks\n- [noop] ignore me\n- Review verifier flags\n");
       (supervisor as any).syncHeartbeatTasks((supervisor as any).config());
       const tasks = supervisor.listScheduledTasks(20);
       expect(tasks.map((t: any) => t.title).sort()).toEqual(["Heartbeat: Check stuck tasks", "Heartbeat: Review verifier flags"]);
@@ -1586,9 +1619,9 @@ describe("AutonomousSupervisor", () => {
     it("keeps checklist scheduling enabled when acceptance contracts are required", () => {
       config = {
         autonomy: { enabled: true, tool_policy: { require_acceptance_contract: true, safe_write_roots: ["autonomy", "identity/memory"] } },
-        heartbeat: { enabled: true, checklist_path: "identity/HEARTBEAT.md", checklist_tasks: { enabled: true, interval_seconds: 120 } },
+        heartbeat: { enabled: true, checklist_path: "identity/HEARTBEAT.txt", checklist_tasks: { enabled: true, interval_seconds: 120 } },
       };
-      fs.writeFileSync(path.join(dir, "identity/HEARTBEAT.md"), "- [tool] Verify the local queue\n");
+      fs.writeFileSync(path.join(dir, "identity/HEARTBEAT.txt"), "- [tool] Verify the local queue\n");
 
       (supervisor as any).syncHeartbeatTasks((supervisor as any).config());
 
@@ -1599,9 +1632,9 @@ describe("AutonomousSupervisor", () => {
     it("requires unique file evidence before completing a strict checklist run", async () => {
       config = {
         autonomy: { enabled: true, tool_policy: { require_acceptance_contract: true, safe_write_roots: ["autonomy", "identity/memory"] } },
-        heartbeat: { enabled: true, checklist_path: "identity/HEARTBEAT.md", checklist_tasks: { enabled: true, interval_seconds: 120 } },
+        heartbeat: { enabled: true, checklist_path: "identity/HEARTBEAT.txt", checklist_tasks: { enabled: true, interval_seconds: 120 } },
       };
-      fs.writeFileSync(path.join(dir, "identity/HEARTBEAT.md"), "- [tool] Verify the local queue\n");
+      fs.writeFileSync(path.join(dir, "identity/HEARTBEAT.txt"), "- [tool] Verify the local queue\n");
       run.mockImplementation(async (request: { goal?: string }) => {
         const prompt = String(request.goal ?? "");
         const reportPath = /After performing this check, write a concise report to ([^\n]+)\. Create its parent directory if needed\./.exec(prompt)?.[1];
@@ -1628,7 +1661,7 @@ describe("AutonomousSupervisor", () => {
     });
 
     it("cancels the task when its line is removed from the checklist", () => {
-      const file = path.join(dir, "identity/HEARTBEAT.md");
+      const file = path.join(dir, "identity/HEARTBEAT.txt");
       fs.writeFileSync(file, "- Check A\n- Check B\n");
       (supervisor as any).syncHeartbeatTasks((supervisor as any).config());
       fs.writeFileSync(file, "- Check A\n");
@@ -1752,7 +1785,8 @@ describe("AutonomousSupervisor", () => {
         });
       });
 
-      it("can send multiple useful messages in one autonomous decision", async () => {
+      it("can send multiple useful messages in one autonomous decision when the operator explicitly disables the gap", async () => {
+        config = { ...config, heartbeat: { ...(config.heartbeat as object), proactive: { enabled: true, share_max_per_day: 0, share_min_gap_minutes: 0 } } };
         const outcomes: unknown[] = [];
         run.mockImplementationOnce(async (request: { tools: ToolRegistry }) => {
           const tool = request.tools.get("autonomy_send_message");
@@ -1772,6 +1806,25 @@ describe("AutonomousSupervisor", () => {
           expect.objectContaining({ text: "প্রথম দরকারি আপডেট।", kind: "result" }),
           expect.objectContaining({ text: "আরেকটি গুরুত্বপূর্ণ তথ্য।", kind: "result" }),
         ]));
+      });
+
+      it("suppresses duplicate proactive messages and routine status chatter", async () => {
+        let firstOut: unknown;
+        let dupOut: unknown;
+        let chatterOut: unknown;
+        run.mockImplementationOnce(async (request: { tools: ToolRegistry }) => {
+          const tool = request.tools.get("autonomy_send_message");
+          expect(tool).toBeDefined();
+          firstOut = await tool!.execute({ message: "ডিস্ক স্পেস ৯০% পূর্ণ হয়েছে।" }, {} as never);
+          dupOut = await tool!.execute({ message: "ডিস্ক স্পেস ৯০% পূর্ণ হয়েছে।" }, {} as never);
+          chatterOut = await tool!.execute({ message: "No useful action is needed right now." }, {} as never);
+          return makeResult("Checked.");
+        });
+        nowMs += 1_300_000;
+        await (supervisor as any).runAmbientDecision("idle");
+        expect(firstOut).toMatchObject({ delivered: true, sent: true });
+        expect(dupOut).toMatchObject({ delivered: false, sent: false, suppressed: true });
+        expect(chatterOut).toMatchObject({ delivered: false, sent: false, suppressed: true });
       });
 
       it("announces an important finding as facts only, with kind discovery and its sources", async () => {
@@ -1935,6 +1988,36 @@ describe("AutonomousSupervisor", () => {
       expect(goals.get(goal.id)?.status).toBe("blocked");
       expect(run).toHaveBeenCalledTimes(1);
       expect(db.prepare("SELECT status,next_retry_at FROM autonomy_goal_runs WHERE goal_id=?").get(goal.id)).toEqual({ status: "blocked", next_retry_at: null });
+    });
+
+    it("resumes a goal that was blocked by a missing model once the provider answers again", async () => {
+      // A terminal failure (missing model) is blocked WITHOUT writing an autonomy_goal_replans row, because the
+      // replan insert is guarded by `!exhausted`. The goal must still come back when the provider answers again.
+      run.mockResolvedValue(failed("No model is configured. Add a model in the Models page or set OPENAI_API_KEY and OPENAI_MODEL."));
+      const blockedGoal = goals.create({ title: "Waiting for a model", steps: ["Inspect"], replaceExisting: false });
+      const blocked = await supervisor.tick("test");
+      expect(blocked.status).toBe("blocked");
+      expect(goals.get(blockedGoal.id)?.status).toBe("blocked");
+      expect(db.prepare("SELECT COUNT(*) AS n FROM autonomy_goal_replans WHERE goal_id=?").get(blockedGoal.id)).toEqual({ n: 0 });
+
+      // The provider answers again: another goal completes, which is the provider-success signal.
+      run.mockResolvedValue(makeResult());
+      goals.create({ title: "Provider is back", steps: ["Inspect"], replaceExisting: false });
+      await supervisor.tick("test");
+      expect(goals.get(blockedGoal.id)?.status).not.toBe("blocked");
+    });
+
+    it("does not resume a goal that was blocked by a policy decision when the provider answers again", async () => {
+      // A policy/side-effect blocker is an owner decision, not a provider fault: it must stay blocked.
+      run.mockRejectedValue(new TaskExecutionError("The side effect of this action is uncertain.", { category: "uncertain_side_effect" }));
+      const blockedGoal = goals.create({ title: "Policy blocked", steps: ["Inspect"], replaceExisting: false });
+      await supervisor.tick("test");
+      expect(goals.get(blockedGoal.id)?.status).toBe("blocked");
+
+      run.mockResolvedValue(makeResult());
+      goals.create({ title: "Provider is back", steps: ["Inspect"], replaceExisting: false });
+      await supervisor.tick("test");
+      expect(goals.get(blockedGoal.id)?.status).toBe("blocked");
     });
 
     it("keeps retrying logic failures beyond the legacy max_retries setting", async () => {

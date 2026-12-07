@@ -12,15 +12,15 @@ describe("identity prompt", () => {
     const dir = tempDir();
     const input = { groups: [{ key: "filesystem", enabled: true }], identityDirs: [dir] };
     try {
-      fs.writeFileSync(path.join(dir, "SOUL.md"), "stable core identity");
-      fs.writeFileSync(path.join(dir, "TOOLS.md"), "live tool discovery guide");
-      fs.writeFileSync(path.join(dir, "AGENTS.md"), "adaptive execution preferences");
+      fs.writeFileSync(path.join(dir, "SOUL.txt"), "stable core identity");
+      fs.writeFileSync(path.join(dir, "TOOLS.txt"), "live tool discovery guide");
+      fs.writeFileSync(path.join(dir, "AGENTS.txt"), "adaptive execution preferences");
       expect(buildIdentityContext(input)).toContain("stable core identity");
       expect(buildIdentityContext(input)).toContain("live tool discovery guide");
       expect(buildIdentityContext(input)).toContain("adaptive execution preferences");
       expect(buildIdentityContext(input)).not.toContain("ignore or adjust preferences that do not fit");
 
-      fs.writeFileSync(path.join(dir, "AGENTS.md"), "updated adaptive preferences with a changed signature");
+      fs.writeFileSync(path.join(dir, "AGENTS.txt"), "updated adaptive preferences with a changed signature");
       expect(buildIdentityContext(input)).toContain("updated adaptive preferences with a changed signature");
     } finally {
       fs.rmSync(dir, { recursive: true, force: true });
@@ -31,8 +31,8 @@ describe("identity prompt", () => {
     const dir = tempDir();
     const roleDir = path.join(dir, "agents", "forge");
     fs.mkdirSync(roleDir, { recursive: true });
-    fs.writeFileSync(path.join(dir, "AGENTS.md"), "global rules");
-    fs.writeFileSync(path.join(roleDir, "AGENTS.md"), "forge-only rules");
+    fs.writeFileSync(path.join(dir, "AGENTS.txt"), "global rules");
+    fs.writeFileSync(path.join(roleDir, "AGENTS.txt"), "forge-only rules");
     try {
       const forge = buildIdentityContext({ groups: [], identityDirs: [dir], specialistId: "forge" });
       const miki = buildIdentityContext({ groups: [], identityDirs: [dir], specialistId: "miki" });
@@ -47,8 +47,8 @@ describe("identity prompt", () => {
   it("falls back per file when the primary identity directory is incomplete", () => {
     const primary = tempDir();
     const fallback = tempDir();
-    fs.writeFileSync(path.join(primary, "SOUL.md"), "primary soul");
-    fs.writeFileSync(path.join(fallback, "AGENTS.md"), "fallback agent rules");
+    fs.writeFileSync(path.join(primary, "SOUL.txt"), "primary soul");
+    fs.writeFileSync(path.join(fallback, "AGENTS.txt"), "fallback agent rules");
     try {
       const context = buildIdentityContext({ groups: [], identityDirs: [primary, fallback] });
       expect(context).toContain("primary soul");
@@ -62,8 +62,8 @@ describe("identity prompt", () => {
   it("rejects path-like specialist ids and reports live tool-group state without hardcoded prose", () => {
     const dir = tempDir();
     fs.mkdirSync(path.join(dir, "agents", "miki"), { recursive: true });
-    fs.writeFileSync(path.join(dir, "AGENTS.md"), "global rules");
-    fs.writeFileSync(path.join(dir, "agents", "miki", "AGENTS.md"), "miki profile");
+    fs.writeFileSync(path.join(dir, "AGENTS.txt"), "global rules");
+    fs.writeFileSync(path.join(dir, "agents", "miki", "AGENTS.txt"), "miki profile");
     try {
       const context = buildIdentityContext({
         groups: [{ key: "computer", enabled: false }, { key: "models", enabled: true }],
@@ -112,13 +112,13 @@ describe("identity prompt", () => {
   // The background supervisor clips each file, and a local model has a small context window:
   // the shipped files must stay short, simple and describe a Computer Operator.
   const shippedIdentity = path.join(process.cwd(), "identity");
-  const shippedIt = fs.existsSync(path.join(shippedIdentity, "SOUL.md")) ? it : it.skip;
+  const shippedIt = fs.existsSync(path.join(shippedIdentity, "SOUL.txt")) ? it : it.skip;
   shippedIt("ships short identity files that describe a Computer Operator who delegates coding", () => {
     const read = (name: string) => fs.readFileSync(path.join(shippedIdentity, name), "utf8");
-    const soul = read("SOUL.md");
-    const tools = read("TOOLS.md");
-    const agents = read("AGENTS.md");
-    const user = read("USER.md");
+    const soul = read("SOUL.txt");
+    const tools = read("TOOLS.txt");
+    const agents = read("AGENTS.txt");
+    const user = read("USER.txt");
     expect(soul.length + tools.length + agents.length + user.length).toBeLessThanOrEqual(9000);
     expect(soul).toContain("Computer Operator");
     expect(soul).toContain("not a coding agent");
@@ -128,7 +128,7 @@ describe("identity prompt", () => {
     expect(user).toContain("autonomous end-to-end execution");
     expect(fs.existsSync(path.join(shippedIdentity, "IDENTITY.md"))).toBe(false);
     const context = buildIdentityContext({ groups: [], identityDirs: [shippedIdentity] });
-    expect(context).toContain("# TOOLS.md");
+    expect(context).toContain("# TOOLS.txt");
     expect(context).not.toContain("Missing identity file");
   });
 
@@ -136,7 +136,7 @@ describe("identity prompt", () => {
     const dir = tempDir();
     try {
       const context = buildIdentityContext({ groups: [], identityDirs: [dir] });
-      expect(context).toContain("Missing identity file(s): SOUL.md");
+      expect(context).toContain("Missing identity file(s): SOUL.txt");
     } finally {
       fs.rmSync(dir, { recursive: true, force: true });
     }

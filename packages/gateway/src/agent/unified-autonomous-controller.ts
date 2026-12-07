@@ -1,4 +1,4 @@
-import type Database from "better-sqlite3"
+import type Database from "@miki/sqlite"
 import { getLifecycleBus } from "@miki/core/hooks"
 
 export type UnifiedControllerHealth = {

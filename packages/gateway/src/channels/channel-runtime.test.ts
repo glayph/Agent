@@ -1,5 +1,5 @@
 import { EventEmitter } from "node:events";
-import Database from "better-sqlite3";
+import Database from "@miki/sqlite";
 import { ChannelRuntimeManager, channelSettings, isChannelSenderAllowed, parseAllowFrom } from "./channel-runtime.js";
 import { ChannelDeliveryStore } from "./outbox.js";
 

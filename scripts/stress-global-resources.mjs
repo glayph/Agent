@@ -35,7 +35,7 @@ function compileArbiter() {
 }
 
 function workerSource(workerIndex) {
-  return `import Database from 'better-sqlite3';
+  return `import Database from '@miki/sqlite';
 import { GlobalResourceArbiter } from ${JSON.stringify(pathToFileURL(arbiterPath).href)};
 const db = new Database(${JSON.stringify(dbPath)});
 db.pragma('busy_timeout = 10000');
@@ -63,7 +63,7 @@ db.close();`;
 }
 
 compileArbiter();
-const Database = require("better-sqlite3");
+const Database = require("@miki/sqlite");
 const bootstrapDb = new Database(dbPath);
 bootstrapDb.pragma("journal_mode = WAL");
 bootstrapDb.pragma("busy_timeout = 10000");
@@ -91,7 +91,7 @@ try {
     });
   })));
   const totalCompleted = results.reduce((sum, item) => sum + item.completed, 0);
-  const db = createRequire(import.meta.url)("better-sqlite3");
+  const db = createRequire(import.meta.url)("@miki/sqlite");
   const verify = new db(dbPath, { readonly: true });
   const remaining = Number(verify.prepare("SELECT COUNT(*) AS count FROM stress_guard").get().count);
   const remainingLeases = Number(verify.prepare("SELECT COUNT(*) AS count FROM miki_global_resource_leases").get().count);

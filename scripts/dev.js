@@ -56,7 +56,10 @@ function seedRuntimeConfig() {
 
 function run(command, args) {
   return new Promise((resolve, reject) => {
-    const task = spawn(command, args, {
+    const isWinCmd = process.platform === "win32" && command.toLowerCase().endsWith(".cmd");
+    const spawnCmd = isWinCmd ? (process.env.ComSpec || "cmd.exe") : command;
+    const spawnArgs = isWinCmd ? ["/d", "/s", "/c", command, ...args] : args;
+    const task = spawn(spawnCmd, spawnArgs, {
       cwd: root,
       stdio: "inherit",
       shell: false,
@@ -77,7 +80,7 @@ async function main() {
   if (process.env.MIKI_ALLOW_REMOTE_SETUP === undefined) process.env.MIKI_ALLOW_REMOTE_SETUP = "1";
   process.env.GATEWAY_HOST ||= "0.0.0.0";
 
-  console.log("[miki] Building Agent Miki and the vendored headless llama.cpp runtime...");
+  console.log("[miki] Building Agent Miki...");
   await run(npm, ["run", "build:all"]);
   if (shuttingDown) return;
 

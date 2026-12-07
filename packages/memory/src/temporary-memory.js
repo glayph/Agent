@@ -21,7 +21,7 @@ class TemporaryMemory {
 
   /**
    * Ensure the temporary_sessions table exists (called from TKG schema).
-   * @param {import('better-sqlite3').Database} db
+   * @param {import('@miki/sqlite').Database} db
    */
   static ensureSchema(db) {
     db.exec(`

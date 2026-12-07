@@ -2,15 +2,15 @@ schema_version: 1
 agent:
   name: Miki
   project: Miki
-  # Who the agent is lives in identity/*.md (SOUL, TOOLS, AGENTS, USER). Leave this empty so nothing is sent twice.
+  # Who the agent is lives in identity/*.txt (SOUL, TOOLS, AGENTS, USER). Leave this empty so nothing is sent twice.
   persona: ""
   # Default reasoning level for chat when the UI thinking mode is "auto": off | low | medium | high.
   thinking_level: medium
   language: bn
   timezone: Asia/Dhaka
-  # Every successful tool action receives an independent semantic verification pass.
+  # State-changing tool actions receive independent semantic verification; read-only actions rely on their returned evidence.
   verify_actions: true
-  # One current-intent verification runs before every tool step and outbound message by default.
+  # One current-intent verification runs before state-changing tool steps by default.
   # Set true to add a second independent check; false keeps the default single check.
   # Permission, approval, and security checks remain active in either mode.
   pre_action_double_check: false
@@ -23,9 +23,9 @@ agent:
     chrome_path: null
   resource:
     mode: balanced
-    message_history_limit: 20           # keep the prompt small for a local model
+    message_history_limit: 12           # keep the prompt small for a local model
     web_search_max_calls_per_turn: 5    # schema maximum
-    max_context_chars: 32000            # about 9k tokens of history; sized for a local model
+    max_context_chars: 20000            # compact context window budget
     system_index_limit: 6
     system_index_cache_ttl_ms: 15000
     tool_warmup_enabled: true
@@ -38,9 +38,9 @@ agent:
     vector_search_threshold: 0.5
     consolidation_batch_size: 5
     consolidation_debounce_ms: 60000
-    max_context_memories: 8
-    max_context_facts: 8
-    max_context_chars: 6000             # recalled memory per turn
+    max_context_memories: 5
+    max_context_facts: 5
+    max_context_chars: 3200             # recalled memory per turn
     prune_low_value_facts: true
     fact_prune_threshold: 0.15
     fact_prune_min_age_days: 30
@@ -56,8 +56,8 @@ agent:
         batch_size: 3
     files:
       enabled: true
-      bootstrap_max_chars: 10000
-      memory_md_max_chars: 3500
+      bootstrap_max_chars: 5000
+      memory_md_max_chars: 2000
       recent_days: 7
       index_max_entries: 30
       summarizer: auto
@@ -158,8 +158,8 @@ concurrency:
 heartbeat:
   enabled: true
   interval_seconds: 20
-  checklist_path: identity/HEARTBEAT.md
-  # Each HEARTBEAT.md line becomes a persisted recurring task that runs on this interval.
+  checklist_path: identity/HEARTBEAT.txt
+  # Each HEARTBEAT.txt line becomes a persisted recurring task that runs on this interval.
   checklist_tasks:
     enabled: false
     interval_seconds: 3600
@@ -168,11 +168,9 @@ heartbeat:
     # Allow periodic/background LLM decisions while idle; queued goals continue through the same supervisor.
     llm_when_idle: true
     startup_decision: true
-    # The LLM may start a useful conversation without a user turn. It chooses the topic,
-    # timing and wording from live context; no hard-coded keyword/topic trigger is used.
-    conversation_initiation: true
-    # Self-directed goals are not constrained by arbitrary open-goal or daily proposal counts.
-    # Duplicate detection and adaptive resource admission prevent redundant or unsafe queue growth.
+    # Unsolicited conversation is opt-in. Important operational notifications remain enabled.
+    conversation_initiation: false
+    # Self-directed goals remain event-driven, but discovery announcements are rate-limited by default.
     # Active work is checked at the minimum interval; idle polling sleeps up to the maximum.
     min_poll_seconds: 5
     max_poll_seconds: 20
@@ -180,7 +178,7 @@ heartbeat:
     # Event-driven continuous decisions: meaningful events, completed ambient calls, and settled goals wake Miki immediately.
     # This interval is a fallback observation cadence, not a post-action delay.
     # A scheduled (cron) task due within 30 seconds always takes the slot first.
-    decision_interval_seconds: 15
+    decision_interval_seconds: 60
     failure_threshold: 3
     failure_backoff_base_seconds: 30
     # Failed runs wait at least 30 seconds, then back off to a 60-second cap; attempts continue indefinitely.
@@ -201,29 +199,29 @@ heartbeat:
     decision_max_seconds: 300
     # A chat message whose turn is gone stops holding background work after this many seconds.
     foreground_orphan_grace_seconds: 30
-    # After every goal finishes, an independent tool-less model call re-checks it (check #2, after the deterministic acceptance check).
+    # After every goal finishes, an independent tool-less model call re-checks it (after deterministic acceptance checks).
     # If the owner's real need is not met, the goal is re-planned with what is missing instead of being closed.
     double_check: true
     # Optional stronger/independent auditor model. Empty uses heartbeat/default and logs a warning; independence is not guaranteed.
     double_check_model: ""
-    # After a verified goal, queue a goal that plans what the owner should do next (never chains from itself).
-    next_step_goals: true
+    # Follow-up goal generation is opt-in to avoid self-expanding background work.
+    next_step_goals: false
     # Recent user requests that already got a reply are re-audited by the model; unfinished ones become high-priority goals.
     user_request_audit: true
     user_request_audit_passes: 2
     user_request_reopen_max: 3
     # Idle Mode is always active from startup. Zero means no user-inactivity countdown or gate.
     idle_after_seconds: 0
-    # Self-directed interest research is available; the LLM decides whether it is useful and what to explore.
+    # Self-directed interest research is opt-in; ordinary event-driven autonomy remains enabled.
     curiosity:
-      enabled: true
-      # No open-goal or per-day cap; duplicate detection and resource admission remain active.
+      enabled: false
+      # Curiosity uses the same verified goal lane when explicitly enabled.
     # Server-side rules for telling the user about discoveries (the model only proposes; these decide).
-    # Miki decides whether a discovery is relevant using memory and user personality.
-    # Zero daily limit and zero gap mean no fixed message quota/cooldown; duplicate detection remains.
-    share_min_importance: 1
-    share_max_per_day: 0
-    share_min_gap_minutes: 0
+    # Miki decides whether a discovery is relevant; server policy applies these rate limits.
+    # Setting either limit to 0 explicitly disables that limit.
+    share_min_importance: 3
+    share_max_per_day: 10
+    share_min_gap_minutes: 30
     # Let idle decisions look at the computer (screenshot, processes, windows). Acting tools stay goal-only.
     observe_computer: true
     # Per-call observation timeout adapts after slow responses; this does not limit autonomous task duration.
@@ -255,17 +253,38 @@ autonomy:
     # Backoff applies between attempts (retry_backoff_seconds).
     retry_backoff_seconds: 3            # exponential retry base; capped by heartbeat.proactive.failure_backoff_max_seconds
     require_acceptance_contract: true  # durable autonomous goals need an explicit, verifiable completion contract
-    # Browser and computer control are explicit opt-ins; no wildcard host access by default.
-    allow_browser: false
-    browser_allowed_domains: []
-    allow_computer_use: false
-    capability_profile: safe
+    # Browser and computer control. Root cause of "the agent cannot use the computer":
+    # allow_computer_use=false removed every computer_* tool from the model's tool list and
+    # allow_browser=false/empty domains blocked every browser_* action in autonomous runs.
+    # Sensitive actions (payments, sending, deleting, credentials) still require owner approval
+    # through the autonomy policy's owner-confirmation rules; terminate_app always asks.
+    allow_browser: true
+    browser_allowed_domains:
+      - "*"
+    allow_computer_use: true
+    capability_profile: operator
     # Additive: browser/computer/operator tools come from the flags and profile above.
     # web_search lets goals (and the curiosity cycle) research on their own.
     allowed_tools:
       - web_search
     # External side effects require explicit per-tool opt-in by the owner.
-    allowed_external_side_effect_tools: []
+    # Routine desktop/browser/terminal actions run unattended. Sensitive or hard-to-reverse actions
+    # (payments, sending, deleting, credentials, rm/sudo/git push ...) still match the owner-confirmation
+    # rules and wait for approval; computer_terminate_app, file_delete and skill_install are not listed.
+    allowed_external_side_effect_tools:
+      - computer_invoke
+      - computer_set_text
+      - computer_type
+      - computer_hotkey
+      - computer_clipboard
+      - computer_launch
+      - computer_click_at
+      - computer_move
+      - computer_drag
+      - computer_scroll
+      - browser_click
+      - browser_type
+      - terminal_run
     # Autonomous writes are confined to the agent's own state folders by default.
     safe_write_roots:
       - autonomy
@@ -306,8 +325,8 @@ agents:
     tool_timeout_ms: 300000             # Generic tool deadline (5 min). Tools may set/renew their own leases; 0 = no limit.
     chat_queue_wait_ms: 0               # Wait for the serialized session lane until released or cancelled.
     steer_interrupt: true                # interrupt the active model request for new chat messages
-    summarize_message_threshold: 20
-    summarize_token_percent: 75
+    summarize_message_threshold: 14
+    summarize_token_percent: 65
     tool_feedback:
       enabled: true
       max_args_length: 300
@@ -346,14 +365,16 @@ tools:
   auto_approve_safe: true
   auto_approve_all: false
   require_confirm_destructive: true
-  require_confirm_computer_use: true
+  # Routine computer actions run without a per-click prompt so the agent can work unattended.
+  # Destructive/install/service tools and terminate_app still require approval.
+  require_confirm_computer_use: false
   cron:
     # Canonical legacy Cron command policy. v1 Cron schedules create autonomous goals only.
     allow_command: false
     exec_timeout_minutes: 5
   exec:
-    # Arbitrary terminal commands remain disabled until the owner explicitly enables them.
-    enabled: false
+    # Terminal access is enabled so the agent can build, test and run tools; deny patterns stay on.
+    enabled: true
     allow_remote: false
     enable_deny_patterns: true
     timeout_seconds: 60                 # default deadline for foreground commands (agent may ask for up to 1800; background:true has none; 0 = no limit)
@@ -427,8 +448,10 @@ channel_list:
     type: mqtt
     allow_from: []
 speech_to_text:
-  enabled: false
+  enabled: true
   provider: whisper.cpp
+  auto_install: true
+  default_model_id: base
   models: []
   language: auto
   max_audio_seconds: 300

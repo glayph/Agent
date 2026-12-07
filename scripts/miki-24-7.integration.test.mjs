@@ -93,17 +93,61 @@ async function startWebhook() {
   return { events, server, url: `http://127.0.0.1:${server.address().port}/hook` };
 }
 
-// A gateway that crashes on every start must be restarted without limit. The
-// old behaviour (failed state after the restart limit) is gone, and the crash
-// notification is still sent for every crash.
+// A gateway that crashes on every start must trip the crash-loop breaker after the
+// configured number of consecutive restarts: the supervisor stays alive, the gateway stays
+// down for the cooldown, the owner is notified, and the supervisor tries again afterwards.
+// The crash notification is still sent for every crash.
+async function runRestartLimitScenario() {
+  const workspace = fs.mkdtempSync(path.join(os.tmpdir(), "miki-supervisor-limit-"));
+  const gateway = path.join(workspace, "gateway.mjs");
+  fs.writeFileSync(gateway, "process.exit(2);\n");
+  const hook = await startWebhook();
+  const child = spawnSupervisor(workspace, gateway, 18_894, {
+    MIKI_24_7_MAX_RESTARTS: "2",
+    MIKI_24_7_BREAKER_COOLDOWN_MS: "2000",
+    MIKI_24_7_WEBHOOK_URL: hook.url,
+  });
+  const statePath = path.join(workspace, "data", "24-7-supervisor.json");
+  let exited = false;
+  child.once("exit", () => {
+    exited = true;
+  });
+  try {
+    await waitFor(() => readState(statePath)?.breakerTripped === true, 20_000);
+    if (exited) throw new Error("supervisor exited after the restart limit tripped");
+    const state = readState(statePath);
+    if (state?.status !== "stopped")
+      throw new Error(`the breaker did not stop the gateway (status ${state?.status})`);
+    if (!String(state?.breaker?.reason ?? "").startsWith("restart_limit_reached"))
+      throw new Error(`the breaker reason is missing: ${JSON.stringify(state?.breaker)}`);
+    // The state file is written before the webhook POST completes, so wait for the notifications instead of racing them.
+    await waitFor(() => hook.events.includes("gateway_restart_limit_reached"), 5_000).catch(() => undefined);
+    if (hook.events.filter((event) => event === "gateway_crashed").length < 2)
+      throw new Error(`gateway_crashed notifications missing: ${hook.events.join(",")}`);
+    if (!hook.events.includes("gateway_restart_limit_reached"))
+      throw new Error(`the restart limit was not notified: ${hook.events.join(",")}`);
+    // The supervisor never gives up for good: after the cooldown it tries the gateway again.
+    await waitFor(() => readState(statePath)?.breaker === undefined, 20_000);
+    child.kill("SIGTERM");
+    const exitCode = await new Promise((resolve) => child.once("exit", (code) => resolve(code)));
+    if (exitCode !== 0) throw new Error(`shutdown after the restart limit exited with ${exitCode}`);
+  } finally {
+    child.kill("SIGKILL");
+    hook.server.close();
+    fs.rmSync(workspace, { recursive: true, force: true });
+  }
+}
+
+// MIKI_24_7_MAX_RESTARTS=0 keeps the old unlimited-restart behaviour: the gateway is
+// restarted for as long as the supervisor runs, and no restart limit is ever reported.
 async function runUnlimitedRestartScenario() {
   const workspace = fs.mkdtempSync(path.join(os.tmpdir(), "miki-supervisor-crash-"));
   const gateway = path.join(workspace, "gateway.mjs");
   fs.writeFileSync(gateway, "process.exit(2);\n");
   const hook = await startWebhook();
   const child = spawnSupervisor(workspace, gateway, 18_892, {
-    // Any restart limit set in the environment must be ignored.
-    MIKI_24_7_MAX_RESTARTS: "1",
+    // 0 switches the crash-loop breaker off: restarts stay unlimited.
+    MIKI_24_7_MAX_RESTARTS: "0",
     MIKI_24_7_WEBHOOK_URL: hook.url,
   });
   const statePath = path.join(workspace, "data", "24-7-supervisor.json");
@@ -169,6 +213,7 @@ async function runHangWatchdogScenario() {
 }
 
 await runHealthyShutdownScenario();
+await runRestartLimitScenario();
 await runUnlimitedRestartScenario();
 await runHangWatchdogScenario();
 console.log("[miki-24-7] integration scenarios passed");

@@ -230,7 +230,7 @@ export function handleMonitorMessage(message: mikiMessage) {
       const label = str(payload.label, "unknown")
       const level = num(payload.level, 0)
       const requestedStatus = str(payload.status)
-      const validStatuses: MonitorNodeStatus[] = ["pending", "running", "retrying", "completed", "failed"]
+      const validStatuses: MonitorNodeStatus[] = ["pending", "running", "retrying", "completed", "failed", "needs_review"]
       const status: MonitorNodeStatus = validStatuses.includes(requestedStatus as MonitorNodeStatus)
         ? requestedStatus as MonitorNodeStatus
         : "running"

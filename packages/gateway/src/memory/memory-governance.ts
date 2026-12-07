@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from "node:crypto"
-import type Database from "better-sqlite3"
+import type Database from "@miki/sqlite"
 
 type MemoryKind = "preference" | "fact" | "episode" | "procedure" | "recommendation" | "temporary" | "observation" | "feedback"
 type MemorySource = "owner_explicit" | "verified_outcome" | "user_feedback" | "agent_inference" | "untrusted_observation"
@@ -128,7 +128,7 @@ function rowToRecord(row: Record<string, unknown>): MemoryGovernanceRecord {
 }
 
 function terms(text: string): string[] {
-  const values = text.normalize("NFKC").toLocaleLowerCase().match(/[\p{L}\p{M}\p{N}]+/gu) ?? []
+  const values: string[] = text.normalize("NFKC").toLocaleLowerCase().match(/[\p{L}\p{M}\p{N}]+/gu) ?? []
   return [...new Set(values.filter((item) => item.length > 1 && !STOP_WORDS.has(item)))].slice(0, 32)
 }
 

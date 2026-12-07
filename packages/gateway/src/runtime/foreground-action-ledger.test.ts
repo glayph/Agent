@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it } from "@jest/globals"
-import Database from "better-sqlite3"
+import Database from "@miki/sqlite"
 import { ToolRegistry } from "@miki/core/engine"
 import { createForegroundActionGuardedTools, ForegroundActionLedger, foregroundActionKey } from "./foreground-action-ledger.js"
 

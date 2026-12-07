@@ -1,5 +1,5 @@
 import { describe, expect, it } from "@jest/globals"
-import { buildConfiguredModelFallbackCandidates, checkApiKey, probeModelProvider, resolveModel, type StoredModelEntry } from "./model-resolution.js"
+import { buildConfiguredModelFallbackCandidates, checkApiKey, isProviderCatalogReachable, probeModelProvider, resolveModel, type StoredModelEntry } from "./model-resolution.js"
 
 const GOOD_KEY = "AIzaSyD-example_key-0123456789abcdefghij"
 const gemini = (extra: Record<string, unknown> = {}, isDefault = true): StoredModelEntry => ({
@@ -16,7 +16,7 @@ describe("checkApiKey", () => {
     expect(checkApiKey("openai", undefined).status).toBe("missing")
   })
   it("does not require a key for local / compatible providers", () => {
-    expect(checkApiKey("llama.cpp", "").status).toBe("not_required")
+    expect(checkApiKey("llama.cpp", "").status).toBe("missing")
     expect(checkApiKey("openai-compatible", "").status).toBe("not_required")
     expect(checkApiKey("openai", "", { baseUrl: "http://127.0.0.1:8000/v1" }).status).toBe("not_required")
   })
@@ -161,6 +161,23 @@ describe("probeModelProvider", () => {
     const failing = (async () => { throw new Error("ECONNREFUSED") }) as unknown as typeof fetch
     const result = await probeModelProvider({ baseUrl: "http://127.0.0.1:1/v1", apiKey: "" }, { fetchImpl: failing })
     expect(result).toMatchObject({ reachable: false, state: "unreachable" })
+  })
+})
+
+describe("isProviderCatalogReachable", () => {
+  it("keeps a rate-limited provider reachable: the host answered, the quota is exhausted", () => {
+    // A 429 is an answered request. Reading it as "not reachable" opened a recovery incident on every quota
+    // error, and closing that incident replayed the unanswered messages into the same exhausted quota.
+    expect(isProviderCatalogReachable({ reachable: true, state: "unexpected_status" })).toBe(true)
+  })
+  it("treats a rejected key as not reachable: the owner has to fix the credentials", () => {
+    expect(isProviderCatalogReachable({ reachable: true, state: "key_rejected" })).toBe(false)
+  })
+  it("treats a transport failure as not reachable", () => {
+    expect(isProviderCatalogReachable({ reachable: false, state: "unreachable" })).toBe(false)
+  })
+  it("treats an answered provider as reachable", () => {
+    expect(isProviderCatalogReachable({ reachable: true, state: "ok" })).toBe(true)
   })
 })
 

@@ -62,6 +62,7 @@ function todoMarkdown(plan: AgentPlan): string {
     if (step.status === "done") return "[x]";
     if (step.status === "running") return "[~]";
     if (step.status === "failed") return "[!]";
+    if (step.status === "needs_review") return "[?]";
     if (step.status === "skipped") return "[-]";
     return "[ ]";
   };

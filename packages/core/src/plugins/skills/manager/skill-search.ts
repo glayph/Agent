@@ -276,11 +276,13 @@ export class SkillSearchEngine {
         if (!fs.existsSync(skillPath)) continue;
 
         const skillMetadataPath = this.findMetadataFile(skillPath);
-        const skillMdPath = path.join(skillPath, "SKILL.md");
+        const skillInstructionPath = ["SKILL.txt", "SKILL.md"]
+          .map((name) => path.join(skillPath, name))
+          .find((file) => fs.existsSync(file));
         let parsedMeta: Partial<SkillMetadata> | null = null;
 
-        if (fs.existsSync(skillMdPath)) {
-          parsedMeta = this.parseSkillMdFrontmatter(skillMdPath);
+        if (skillInstructionPath) {
+          parsedMeta = this.parseSkillMdFrontmatter(skillInstructionPath);
         }
         if (skillMetadataPath) {
           try {

@@ -205,4 +205,5 @@ export const STATUS_COLOR: Record<MonitorNodeStatus, string> = {
   retrying: "#B8B8B8",
   completed: "#FFC477",
   failed: "#f87171",
+  needs_review: "#FBBF24",
 }

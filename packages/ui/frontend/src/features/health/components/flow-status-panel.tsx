@@ -38,6 +38,21 @@ function formatMetricValue(value: number | string | boolean) {
   return typeof value === "boolean" ? String(value) : value
 }
 
+function normalizeFlow(value: FlowStatusResponse): FlowStatusResponse {
+  const flow = value as FlowStatusResponse & Record<string, any>
+  const components = Array.isArray(flow.components) ? flow.components : []
+  return {
+    ...flow,
+    components: components.map((component: any) => ({
+      ...component,
+      evidence: Array.isArray(component?.evidence) ? component.evidence : [],
+      metrics: component?.metrics && typeof component.metrics === "object" ? component.metrics : {},
+    })),
+    edges: Array.isArray(flow.edges) ? flow.edges : [],
+    gaps: Array.isArray(flow.gaps) ? flow.gaps : [],
+  } as FlowStatusResponse
+}
+
 export function FlowStatusPanel() {
   const { t } = useTranslation()
   const [flow, setFlow] = useState<FlowStatusResponse | null>(null)
@@ -46,7 +61,7 @@ export function FlowStatusPanel() {
   const load = useCallback(async () => {
     setLoading(true)
     try {
-      setFlow(await getFlowStatus())
+      setFlow(normalizeFlow(await getFlowStatus()))
     } catch (err) {
       notify.error(
         err instanceof Error ? err.message : t("pages.health.flow.load_error"), { id: "flow-status-panel:error:load" }

@@ -6,7 +6,9 @@ import {
   createEventTrigger,
   getBackgroundJob,
   getScheduledTasks,
+  pauseAutonomy,
   reconcileBackgroundJob,
+  resumeAutonomy,
   updateScheduledTask,
 } from "./activity-api"
 
@@ -31,6 +33,16 @@ describe("Activity API integration contracts", () => {
     const [url, init] = vi.mocked(launcherFetch).mock.calls[0]
     expect(url).toBe("/api/autonomy/triggers")
     expect(JSON.parse(String(init?.body))).toMatchObject({ event_name: "webhook:deploy", filter: { branch: "main" } })
+  })
+
+  it("pauses and resumes autonomous work through the global control endpoints", async () => {
+    vi.mocked(launcherFetch).mockResolvedValue(ok({ ok: true, autonomous: { paused: true } }))
+    await pauseAutonomy()
+    expect(launcherFetch).toHaveBeenCalledWith("/api/autonomy/pause", { showErrorToast: false, method: "POST" })
+
+    vi.mocked(launcherFetch).mockResolvedValue(ok({ ok: true, autonomous: { paused: false } }))
+    await resumeAutonomy()
+    expect(launcherFetch).toHaveBeenCalledWith("/api/autonomy/resume", { showErrorToast: false, method: "POST" })
   })
 
   it("loads background job details and posts reconciliation evidence", async () => {

@@ -9,7 +9,7 @@
  * webhook) tomorrow without duplicating any of this.
  */
 import { randomUUID } from "node:crypto"
-import type Database from "better-sqlite3"
+import type Database from "@miki/sqlite"
 import type { WebSocket } from "ws"
 import type { createWsEventMapper } from "../agent/agent-runtime.js"
 import type { planAdaptiveOutput } from "@miki/core"
@@ -292,9 +292,8 @@ const toolNameOf = (call: unknown): string => {
 }
 
 /**
- * Whether the user's message asks to stop the work in progress is decided by the model, not by a
- * keyword list. Any failure, timeout or unparsable answer means "not a stop request": the message is
- * then handed to the working run, which reads it and can act on it itself.
+ * Every message sent while a run is working is classified by the model alone, in any language.
+ * No keyword, phrase or punctuation rule decides whether it is a stop order or added work.
  */
 /** What a message sent during a run means for that run: stop it, and/or add work to its plan. */
 export interface SteerClassification {
@@ -310,9 +309,8 @@ export async function classifySteerMessage(
 ): Promise<SteerClassification> {
   const none: SteerClassification = { stop: false, addSteps: [] };
   const text = message.trim();
-  if (!llm?.complete || !text) return none;
-  // A question asks about the work or about Miki; it never orders the work to stop or changes it.
-  if (/[?\uFF1F\u061F]\s*$/.test(text)) return none;
+  if (!text) return none;
+  if (!llm?.complete) return none;
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), 8_000);
   try {
@@ -1278,12 +1276,18 @@ export function createChatTurnRunner(deps: ChatTurnRunnerDeps): ChatTurnRunner {
           sourceMessageId: persistedUserMessageId,
           contextId,
         }, agent.resolveMonitorPresentation)
+        const resolveSurfaceChannel = (): "telegram" | "discord" | "slack" | "whatsapp" | "email" | "web" => {
+          const match = /^channel:(telegram|discord|slack|whatsapp|email):/i.exec(contextId)
+            ?? /^channel-(telegram|discord|slack|whatsapp|email)-/i.exec(sessionId)
+          return match?.[1] ? (match[1].toLowerCase() as "telegram" | "discord" | "slack" | "whatsapp" | "email") : "web"
+        }
         const persistAdaptiveReply = (text: string, modelName: string | undefined, messageKind: "normal" | "error" = "normal") => {
           if (!text) return
           const finalIds = mapper.finalIds.length > 0 ? mapper.finalIds : [mapper.finalId]
           const messaging = (getAppConfig() as LooseConfig)?.messaging || {}
+          const surfaceChannel = resolveSurfaceChannel()
           const planned = planAdaptiveOutput(
-            { id: `final-${runId}`, runId, channel: "web", kind: "response", content: text, final: true },
+            { id: `final-${runId}`, runId, channel: surfaceChannel, kind: "response", content: text, final: true },
             undefined,
             {
               adaptive: messaging.adaptive !== false,
@@ -1318,7 +1322,7 @@ export function createChatTurnRunner(deps: ChatTurnRunnerDeps): ChatTurnRunner {
             eventId: runId,
             session_key: contextId,
             text,
-            surface: "webchat",
+            surface: surfaceChannel === "web" ? "webchat" : surfaceChannel,
             status: "completed",
           })
         }
@@ -1461,7 +1465,8 @@ export function createChatTurnRunner(deps: ChatTurnRunnerDeps): ChatTurnRunner {
           allowCloudFallbackForRun: trigger.allowCloudFallbackForRun === true,
           allowTools: turnPolicy.allowTools,
           // One extra model call per tool step; the owner can switch it off for a local model.
-          preActionUpdates: ((getAppConfig() as LooseConfig)?.agent as Record<string, unknown> | undefined)?.pre_action_updates !== false,
+          // Progress preambles are optional; default off avoids an extra full-context LLM call.
+          preActionUpdates: ((getAppConfig() as LooseConfig)?.agent as Record<string, unknown> | undefined)?.pre_action_updates === true,
           toolAllowlist: turnPolicy.toolAllowlist,
           ...(thinkingLevel ? { thinkingLevel } : {}),
           source: "webchat" as const,

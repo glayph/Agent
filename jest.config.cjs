@@ -10,7 +10,6 @@ module.exports = {
   ],
   testPathIgnorePatterns: [
     "/node_modules/",
-    "/A/",
     "/dist/",
     "/packages/ui/frontend/",
     // This spec is run by the dedicated Vitest command, not Jest.
@@ -20,9 +19,9 @@ module.exports = {
     "/*.d.ts",
   ],
   transformIgnorePatterns: [
-    "/node_modules/(?!(openai|@anthropic-ai)/)",
+    "/node_modules/(?!openai/)",
   ],
-  modulePathIgnorePatterns: ["<rootDir>/A/", "<rootDir>/dist/"],
+  modulePathIgnorePatterns: ["<rootDir>/dist/"],
   transform: {
     "^.+\\.(ts|tsx)$": [
       "ts-jest",
@@ -48,11 +47,10 @@ module.exports = {
     "^@miki/config/security$":
       "<rootDir>/packages/config/src/security.ts",
     "^@miki/core$":
-      "<rootDir>/packages/core/src/index.ts",
+      "<rootDir>/packages/core/src/api/index.ts",
     "^@miki/gateway$":
       "<rootDir>/packages/gateway/src/index.ts",
     "^openai$": "<rootDir>/packages/core/src/__mocks__/openai.ts",
-    "^@anthropic-ai/sdk$": "<rootDir>/packages/core/src/__mocks__/@anthropic-ai/sdk.ts",
     "^(\\.{1,2}/.*)memory/runtime\\.js$":
       "<rootDir>/packages/core/src/__mocks__/memory-runtime.ts",
     "^(\\.{1,2}/.*)\\.js$": "$1",

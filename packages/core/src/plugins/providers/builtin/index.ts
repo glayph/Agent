@@ -1,8 +1,8 @@
 import { geminiProviderPlugin } from "./gemini/index.js";
-import { llamaCppProviderPlugin } from "./llama.cpp/index.js";
 import {
   openAICompatibleProviderPlugin,
   openAIProviderPlugin,
+  openCodeProviderPlugin,
   openRouterProviderPlugin,
 } from "./compatible.js";
 import type { MikiProviderPlugin } from "../sdk/index.js";
@@ -12,17 +12,17 @@ import type { MikiProviderPlugin } from "../sdk/index.js";
  * built-in registration list; shared runtime code consumes the plugin SDK.
  */
 export { geminiProviderPlugin } from "./gemini/index.js";
-export { llamaCppProviderPlugin } from "./llama.cpp/index.js";
 export {
   openAICompatibleProviderPlugin,
   openAIProviderPlugin,
+  openCodeProviderPlugin,
   openRouterProviderPlugin,
 } from "./compatible.js";
 
 export const builtinProviderPlugins: MikiProviderPlugin[] = [
   geminiProviderPlugin,
-  llamaCppProviderPlugin,
   openAIProviderPlugin,
   openAICompatibleProviderPlugin,
   openRouterProviderPlugin,
+  openCodeProviderPlugin,
 ];

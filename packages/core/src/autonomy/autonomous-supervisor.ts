@@ -1,5 +1,5 @@
 import * as yaml from "js-yaml";
-import type Database from "better-sqlite3";
+import type Database from "@miki/sqlite";
 import crypto from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
@@ -16,6 +16,8 @@ import { DEFAULT_MAX_RETRIES_PER_RUN, TRANSIENT_RETRY_CEILING_DELAY_MS } from ".
 import { DurableTaskStore } from "../tasks/task-store.js";
 import { UnifiedTaskCoordinator } from "../tasks/task-coordinator.js";
 import { classifyTaskError } from "../tasks/task-errors.js";
+import { areGoalTitlesNearDuplicates } from "./goal-dedupe.js";
+import { rankAmbientMemory } from "./ambient-memory-ranking.js";
 import { reviewOrphanCommands, type CommandWatchEntry, type OwnedCommand } from "./command-reaper.js";
 import { nextCronOccurrence, normalizeMisfirePolicy, parseCronExpression, validateTimezone, type MisfirePolicy } from "./cron-schedule.js";
 
@@ -123,6 +125,9 @@ const AUTONOMOUS_COMPUTER_TOOLS = [
   "computer_click_at",
   "computer_drag",
   "computer_scroll",
+  "computer_type",
+  "computer_move",
+  "computer_wait",
   "computer_terminate_app",
   "computer_list_processes",
   "computer_get_system_info",
@@ -143,6 +148,8 @@ const REPEAT_FAILURE_FORCE_STRATEGY = 2;
 /** At exactly this many consecutive near-identical failures the user is told once. */
 const REPEAT_FAILURE_NOTIFY = 3;
 const NOTICE_AUTH_FAILED = "provider_auth_failed";
+/** Durable control flag: the operator's pause survives a crash and a restart. */
+const CONTROL_PAUSED = "paused";
 
 /** Lower-cases a failure text and strips volatile parts (numbers, ids) so repeated failures compare equal. */
 function failureWords(text: string): Set<string> {
@@ -293,6 +300,8 @@ export interface AutonomyNotice {
   kind?: "progress" | "result" | "warning" | "discovery";
   /** Stable key used when a notice must be retried without creating a second chat/outbox item. */
   idempotencyKey?: string;
+  /** When false, keep the notice in the dashboard/chat outbox without pushing to external channels. */
+  sendChannels?: boolean;
 }
 
 export interface AutonomyNoticeDelivery {
@@ -384,9 +393,9 @@ const REOPEN_USER_REQUEST_TOOL = "autonomy_reopen_user_request";
 const USER_REQUEST_GOAL_PRIORITY = 3;
 /** Research results and the first-run environment notes live inside the safe write root identity/memory. */
 const DISCOVERIES_DIR = "identity/memory/discoveries";
-const ENVIRONMENT_FILE = "identity/memory/environment.md";
-const DRIVES_FILE = "identity/DRIVES.md";
-const INTERESTS_FILE = "identity/INTERESTS.md";
+const ENVIRONMENT_FILE = "identity/memory/environment.txt";
+const DRIVES_FILE = "identity/DRIVES.txt";
+const INTERESTS_FILE = "identity/INTERESTS.txt";
 /** A discovery with the same title is never announced twice within this window. */
 const DISCOVERY_DUPLICATE_WINDOW_MS = 7 * 24 * 3_600_000;
 /** Self-directed sources may yield only while a foreground user reply is pending or an explicit legacy idle gate is configured. */
@@ -644,6 +653,11 @@ export class AutonomousSupervisor {
       );
       CREATE INDEX IF NOT EXISTS idx_autonomy_heartbeat_cycles_time
         ON autonomy_heartbeat_cycles(triggered_at DESC);
+      CREATE TABLE IF NOT EXISTS autonomy_control_state (
+        key TEXT PRIMARY KEY,
+        value TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+      );
     `);
     const heartbeatColumns = new Set((this.options.db.prepare("PRAGMA table_info(autonomy_heartbeat_cycles)").all() as Array<{ name: string }>).map((row) => row.name));
     if (!heartbeatColumns.has("verifier_flags")) this.options.db.exec("ALTER TABLE autonomy_heartbeat_cycles ADD COLUMN verifier_flags INTEGER NOT NULL DEFAULT 0");
@@ -686,6 +700,9 @@ export class AutonomousSupervisor {
     if (!runColumns.has("budget_tokens")) this.options.db.exec("ALTER TABLE autonomy_goal_runs ADD COLUMN budget_tokens INTEGER NOT NULL DEFAULT 0");
     const replanColumns = new Set((this.options.db.prepare("PRAGMA table_info(autonomy_goal_replans)").all() as Array<{ name: string }>).map((row) => row.name));
     if (!replanColumns.has("infra")) this.options.db.exec("ALTER TABLE autonomy_goal_replans ADD COLUMN infra INTEGER NOT NULL DEFAULT 0");
+    // The operator's pause is durable: an unattended agent must not silently resume
+    // autonomous work just because the process crashed and the supervisor restarted it.
+    this.paused = this.readControlFlag(CONTROL_PAUSED) === "1";
     this.authNoticeSent = Boolean(this.options.db.prepare("SELECT 1 FROM autonomy_notice_state WHERE key=?").get(NOTICE_AUTH_FAILED));
     // Claims record which process owns them, so a claim left by a dead process can be recovered at once.
     const claimColumns = new Set((this.options.db.prepare("PRAGMA table_info(autonomy_goal_claims)").all() as Array<{ name: string }>).map((row) => row.name));
@@ -719,7 +736,7 @@ export class AutonomousSupervisor {
     const maxConcurrentTasks = Number.isSafeInteger(configuredGoalConcurrency) && configuredGoalConcurrency > 0 ? configuredGoalConcurrency : availableParallelism;
     // Autonomous goals are persistent; proposal volume is governed by duplicate detection
     // and adaptive host admission, never by arbitrary open/day counters.
-    // HEARTBEAT.md lines become persisted recurring tasks (they run on schedule without a model decision).
+    // HEARTBEAT.txt lines become persisted recurring tasks (they run on schedule without a model decision).
     const checklistTasks = record(heartbeat.checklist_tasks);
     const checklistTasksEnabled = checklistTasks.enabled !== false;
     const checklistTaskIntervalSeconds = Math.max(60, Math.min(31_536_000, Math.floor(Number(checklistTasks.interval_seconds ?? 3600)) || 3600));
@@ -730,14 +747,20 @@ export class AutonomousSupervisor {
     const idleAfterSeconds = Number.isFinite(configuredIdleSeconds) && configuredIdleSeconds >= 0
       ? Math.min(86_400, configuredIdleSeconds)
       : Number.isFinite(legacyIdleSeconds) && legacyIdleSeconds >= 0 ? Math.min(86_400, legacyIdleSeconds) : 0;
-    // Discovery announcements are model-selected and deduplicated. Zero daily/gap limits mean unlimited.
+    // Discovery announcements are model-selected and deduplicated. Defaults are bounded;
+    // explicit 0 remains an operator override for unlimited announcements.
     const shareMinImportance = Math.max(1, Math.min(5, Math.floor(Number(proactive.share_min_importance ?? 3)) || 3));
-    const shareMaxPerDay = Math.max(0, Math.min(100_000, Math.floor(Number(proactive.share_max_per_day ?? 0)) || 0));
-    const shareMinGapMinutes = Math.max(0, Math.min(1440, Number(proactive.share_min_gap_minutes ?? 0) || 0));
+    const configuredShareMaxPerDay = Number(proactive.share_max_per_day ?? 10);
+    const shareMaxPerDay = Number.isFinite(configuredShareMaxPerDay) && configuredShareMaxPerDay >= 0
+      ? Math.min(100_000, Math.floor(configuredShareMaxPerDay))
+      : 10;
+    const configuredShareMinGapMinutes = Number(proactive.share_min_gap_minutes ?? 30);
+    const shareMinGapMinutes = Number.isFinite(configuredShareMinGapMinutes) && configuredShareMinGapMinutes >= 0
+      ? Math.min(1440, configuredShareMinGapMinutes)
+      : 30;
     const observeComputer = proactive.observe_computer !== false;
-    // Conversation initiation is model-decided: this switch enables the
-    // capability without prescribing topics, keywords, or a fixed message.
-    const conversationInitiation = proactive.conversation_initiation !== false;
+    // Unsolicited conversation is opt-in; meaningful operational alerts remain available.
+    const conversationInitiation = proactive.conversation_initiation === true;
     // Curiosity is an opt-in source of self-directed research, separate from ordinary autonomy.
     // The proposal tool and ambient prompt must both enforce this switch.
     const curiosityEnabled = record(proactive.curiosity).enabled === true;
@@ -750,7 +773,7 @@ export class AutonomousSupervisor {
     const idleBackoffMultiplier = Math.max(1.25, Math.min(4, Number(proactive.idle_backoff_multiplier ?? 2) || 2));
     // Idle decisions are event-driven after meaningful activity. This is only the
     // quiet-environment observation cadence, not a delay after a completed action.
-    const decisionIntervalSeconds = Math.max(5, Math.min(86400, Number(proactive.decision_interval_seconds ?? 15) || 15));
+    const decisionIntervalSeconds = Math.max(5, Math.min(86400, Number(proactive.decision_interval_seconds ?? 60) || 60));
     const failureThreshold = Math.max(1, Math.min(20, Math.floor(Number(proactive.failure_threshold ?? 3)) || 3));
     // A short in-run retry window, followed by the supervisor's outer failed-run backoff.
     const configuredModelRetrySeconds = Number(proactive.model_retry_seconds);
@@ -766,8 +789,8 @@ export class AutonomousSupervisor {
     const doubleCheck = proactive.double_check !== false;
     const configuredAuditorModel = typeof proactive.double_check_model === "string" ? proactive.double_check_model.trim() : "";
     const doubleCheckModel = configuredAuditorModel.length > 0 && configuredAuditorModel.length <= 256 ? configuredAuditorModel : undefined;
-    // After a verified goal, queue a goal that plans what the owner should do next.
-    const nextStepGoals = proactive.next_step_goals !== false;
+    // Follow-up goal chaining is opt-in; ordinary event-driven decisions and queued goals remain active.
+    const nextStepGoals = proactive.next_step_goals === true;
     // Each recent user request is re-audited by the model this many times; unfinished ones are reopened as goals.
     const userRequestAudit = proactive.user_request_audit !== false;
     const userRequestAuditPasses = Math.max(1, Math.min(5, Math.floor(Number(proactive.user_request_audit_passes ?? 2)) || 2));
@@ -813,7 +836,7 @@ export class AutonomousSupervisor {
     const maxQueueDepth = unlimitedBudgetsRequested ? Number.POSITIVE_INFINITY
       : finiteLimit(resourceLimits.max_queue_depth, 200, 10_000);
     const maxIdleMinutes = Math.max(1, Math.min(1440, Number(resourceLimits.max_idle_minutes ?? 5) || 5));
-    const checklistPath = typeof heartbeat.checklist_path === "string" && heartbeat.checklist_path.trim() ? heartbeat.checklist_path.trim() : "identity/HEARTBEAT.md";
+    const checklistPath = typeof heartbeat.checklist_path === "string" && heartbeat.checklist_path.trim() ? heartbeat.checklist_path.trim() : "identity/HEARTBEAT.txt";
     const policy = record(autonomy.tool_policy);
     // Unlimited mode keeps durable goals persistent. Bounded mode honours a finite
     // number of re-planned attempts after model/tool failures.
@@ -1877,7 +1900,7 @@ export class AutonomousSupervisor {
 
   /** Materialize due persistent schedules into goals; safe across process restarts. */
   /**
-   * Turns the HEARTBEAT.md checklist into persisted recurring tasks so the listed checks run on a
+   * Turns the HEARTBEAT.txt checklist into persisted recurring tasks so the listed checks run on a
    * schedule even when the model never decides to start them. One task per line, keyed by a hash of
    * the line (idempotent across restarts). Removing a line cancels its task; [noop] lines are skipped.
    */
@@ -2272,7 +2295,7 @@ export class AutonomousSupervisor {
     this.lastFailure = null;
     this.lastRecoveredAt = this.lastSuccessAt;
     this.options.log("Autonomy provider recovered.");
-    if (wasOpen) void this.notifySafe({ event: { type: "background_autonomy_recovered" }, kind: "progress" });
+    if (wasOpen) void this.notifySafe({ event: { type: "background_autonomy_recovered" }, kind: "progress", sendChannels: false });
   }
 
   /**
@@ -2303,9 +2326,15 @@ export class AutonomousSupervisor {
   }
 
   /**
-   * Goals blocked only because the provider needed owner action (rejected key, no model) resume by themselves
-   * once the provider answers. Other blocked goals are not touched: their latest run must be the one whose
-   * failure was classified from structured provider metadata.
+   * Goals blocked only because the provider was unusable (rejected key, missing model, provider outage) resume by
+   * themselves once the provider answers. Goals blocked for any other reason are not touched.
+   *
+   * The candidate set is built from the goal's own latest run instead of from `autonomy_goal_replans`. A terminal
+   * failure (missing model, rejected key) is blocked WITHOUT writing a replan row, because the replan insert is
+   * guarded by `!exhausted`. Selecting through that table could therefore never match the goals this method exists
+   * for: the replan row for the blocked run does not exist, and an older replan row points at an older run. The
+   * failure kind is therefore classified from the run's own error, which reproduces the old `infra = 1` meaning: a
+   * provider or network fault, not a policy blocker and not an ordinary logic error.
    */
   private reviveProviderBlockedGoals(): void {
     const nowMs = Date.now();
@@ -2313,18 +2342,18 @@ export class AutonomousSupervisor {
     this.lastReviveAt = nowMs;
     try {
       const db = this.options.db;
-      const rows = db.prepare(`SELECT g.id AS id FROM pursue_goals g
-        WHERE g.status='blocked'
-          AND (SELECT r.status FROM autonomy_goal_runs r WHERE r.goal_id=g.id ORDER BY r.started_at DESC LIMIT 1)='blocked'
-          AND (SELECT p.infra FROM autonomy_goal_replans p WHERE p.goal_id=g.id ORDER BY p.replan_id DESC LIMIT 1)=1
-          AND (SELECT p.failed_run_id FROM autonomy_goal_replans p WHERE p.goal_id=g.id ORDER BY p.replan_id DESC LIMIT 1)
-            =(SELECT r.run_id FROM autonomy_goal_runs r WHERE r.goal_id=g.id ORDER BY r.started_at DESC LIMIT 1)`).all() as Array<{ id: number }>;
+      const candidates = db.prepare(`SELECT g.id AS id, r.error AS error
+        FROM pursue_goals g
+        JOIN autonomy_goal_runs r ON r.run_id = (
+          SELECT r2.run_id FROM autonomy_goal_runs r2 WHERE r2.goal_id = g.id ORDER BY r2.started_at DESC LIMIT 1)
+        WHERE g.status='blocked' AND r.status='blocked'`).all() as Array<{ id: number; error: string | null }>;
+      const rows = candidates.filter((row) => isInfraFailure(classifyFailure(row.error ?? "")));
       for (const row of rows) {
         this.goals.update(row.id, { status: "pending", statusReason: "The model provider answers again; resuming this goal." });
         db.prepare(`UPDATE autonomy_task_queue SET status='queued',retry_at=NULL,lease_expires_at=NULL,updated_at=?
           WHERE task_id=(SELECT MAX(task_id) FROM autonomy_task_queue WHERE goal_id=? AND status='failed')`).run(this.now(), row.id);
         this.options.log(`Goal #${row.id} resumed: the model provider that blocked it answers again.`);
-        void this.notifySafe({ event: { type: "goal_resumed_after_provider_recovery", goal_id: row.id }, goalId: row.id, kind: "progress" });
+        void this.notifySafe({ event: { type: "goal_resumed_after_provider_recovery", goal_id: row.id }, goalId: row.id, kind: "progress", sendChannels: false });
       }
       if (rows.length) this.wakeRequested = true;
     } catch (error) {
@@ -2562,7 +2591,9 @@ export class AutonomousSupervisor {
     const out: Array<{ id: string; at: string; request: string; reply: string }> = [];
     for (const row of rows) {
       if (out.length >= 3) break;
-      if (!row.id || !row.session_id || !row.created_at || String(row.content ?? "").trim().length < 4) continue;
+      const contentText = String(row.content ?? "").trim();
+      // No word list or punctuation rule decides whether a message deserves an audit: the audit model judges that.
+      if (!row.id || !row.session_id || !row.created_at || !contentText) continue;
       const audit = db.prepare("SELECT passes,reopened FROM autonomy_request_audits WHERE message_id=?").get(row.id) as { passes: number; reopened: number } | undefined;
       if ((audit?.passes ?? 0) >= config.userRequestAuditPasses) continue;
       if ((audit?.reopened ?? 0) >= config.userRequestReopenMax) continue;
@@ -2885,7 +2916,21 @@ export class AutonomousSupervisor {
       execute: async (input: Record<string, unknown>) => {
         const message = typeof input.message === "string" ? input.message.trim() : "";
         if (message.length < 3) throw new Error("message must be at least 3 characters.");
+        const normalized = message.toLowerCase().replace(/\s+/g, " ").trim();
+        if (/^(?:no (?:useful )?(?:action|work) (?:is )?(?:needed|available)|nothing (?:new|to report)|all quiet|heartbeat ok|status ok)\b/i.test(normalized)) {
+          return { delivered: false, sent: false, suppressed: true, reason: "Routine status chatter suppressed; only send genuinely useful updates." };
+        }
+        const msgHash = crypto.createHash("sha256").update(normalized).digest("hex").slice(0, 32);
+        const stateKey = `proactive_msg:${msgHash}`;
+        const existing = this.options.db.prepare("SELECT set_at FROM autonomy_notice_state WHERE key=?").get(stateKey) as { set_at?: string } | undefined;
+        const nowMs = Date.parse(this.now()) || Date.now();
+        if (existing?.set_at && nowMs - Date.parse(existing.set_at) < 24 * 60 * 60 * 1000) {
+          return { delivered: false, sent: false, suppressed: true, reason: "Duplicate proactive message was already sent recently." };
+        }
         const delivery = await this.notifySafe({ text: message, runId, kind: "result" });
+        if (delivery.delivered > 0) {
+          this.options.db.prepare("INSERT INTO autonomy_notice_state(key,set_at) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET set_at=excluded.set_at").run(stateKey, this.now());
+        }
         return {
           delivered: delivery.delivered > 0,
           sent: delivery.delivered > 0,
@@ -2921,11 +2966,10 @@ export class AutonomousSupervisor {
   }
 
   private buildProposeGoalTool(config: ReturnType<AutonomousSupervisor["config"]>, proposals: Array<{ id: number; title: string }>): EngineTool {
-    const norm = (v: string) => v.toLowerCase().replace(/\s+/g, " ").trim();
     const withinSafeRoot = (p: string) => this.acceptancePathsWithinSafeRoots({ checks: [{ type: "file_exists", path: p }] }, config.safeWriteRoots);
     return {
       name: "autonomy_propose_goal",
-      description: `Queue a follow-up goal that the autonomous supervisor will execute and independently verify. Include deterministic acceptance checks with independent evidence; file checks must remain inside safe write roots. There are no arbitrary open-goal or daily proposal limits; avoid duplicate work.`,
+      description: `Queue a follow-up goal for separate execution and independent verification. Include deterministic acceptance checks; file checks must remain inside safe write roots. Similar active/recent goals are de-duplicated.`,
       risk: "config_write",
       approval: "auto",
       parameters: {
@@ -2994,9 +3038,9 @@ export class AutonomousSupervisor {
         }
         const since = new Date(Date.parse(this.now()) - 24 * 3600 * 1000).toISOString();
         const db = this.options.db;
-        const duplicate = (db.prepare("SELECT id,status,title FROM pursue_goals WHERE status IN ('pending','active') OR created_at >= ?").all(since) as Array<{ id: number; status: string; title: string }>)
-          .find((g) => norm(g.title) === norm(title));
-        if (duplicate) return { created: false, reason: `A goal with this title already exists in the last 24h (#${duplicate.id}, ${duplicate.status}). Pick different work.` };
+        const duplicate = (db.prepare("SELECT id,status,title FROM pursue_goals WHERE status IN ('pending','active') OR created_at >= ? ORDER BY created_at DESC LIMIT 500").all(since) as Array<{ id: number; status: string; title: string }>)
+          .find((g) => areGoalTitlesNearDuplicates(g.title, title));
+        if (duplicate) return { created: false, reason: `A same or near-duplicate goal already exists in the active/recent queue (#${duplicate.id}, ${duplicate.status}). Reuse or update it instead of creating another.` };
         // Curiosity goals share the same durable execution model; the source is retained for learning/analytics.
         const isCuriosity = input.curiosity === true;
         if (isCuriosity && !config.curiosityEnabled) {
@@ -3021,7 +3065,7 @@ export class AutonomousSupervisor {
     };
   }
 
-  /** Reads identity/DRIVES.md (YAML front-matter: drives[] with name, description, urge_per_hour, max_urge). */
+  /** Reads identity/DRIVES.txt (YAML front-matter: drives[] with name, description, urge_per_hour, max_urge). */
   private readDrives(): Array<{ name: string; description: string; urgePerHour: number; maxUrge: number }> {
     const text = this.heartbeatChecklist(DRIVES_FILE);
     const match = /^---\s*\r?\n([\s\S]*?)\r?\n---/.exec(text);
@@ -3350,6 +3394,8 @@ export class AutonomousSupervisor {
       this.ambientWakeRequested = false;
       return false;
     }
+    const hadExplicitWake = this.ambientWakeRequested || this.ambientLastAt === 0;
+    const prevAmbientAt = this.ambientLastAt;
     this.ambientWakeRequested = false;
     this.ambientLastAt = nowMs;
     // Empty install: the startup decision always creates the environment-exploration goal itself.
@@ -3362,20 +3408,43 @@ export class AutonomousSupervisor {
     const pending = this.listScheduledTasks(10);
     const active = this.goals.active();
     const checklist = this.heartbeatChecklist(config.checklistPath);
-    const memoryRows = this.options.db.prepare(`SELECT region,summary,content FROM memory_chunks ORDER BY importance DESC,updated_at DESC LIMIT 8`).all() as Array<{ region: string; summary: string; content: string }>;
+    const memoryCandidates = this.options.db.prepare(`SELECT id,region,substr(summary,1,1000) AS summary,substr(content,1,4000) AS content,importance,updated_at FROM memory_chunks ORDER BY importance DESC,updated_at DESC LIMIT 200`).all() as Array<{ id: string; region: string; summary: string; content: string; importance: number; updated_at: string }>;
+    const memoryQuery = redactSecrets([
+      latestUser?.content ?? "",
+      ...(active ? [`${active.title ?? ""} ${active.description ?? ""}`] : []),
+      ...pending.map((task) => JSON.stringify(task)),
+    ].join("\n"));
+    const memoryRows = rankAmbientMemory(memoryCandidates, memoryQuery, 8);
     const recentChat = this.options.db.prepare("SELECT role,content FROM chat_messages WHERE session_id=? ORDER BY created_at DESC LIMIT 8")
       .all(latestUser?.session_id ?? "miki-main-chat") as Array<{ role: string; content: string }>;
     recentChat.reverse();
     const latestUserAnswered = Boolean(latestUser?.id && this.hasAssistantReplyForUser(latestUser));
     // Second (and third) look at what the owner asked recently: was it really finished the way they wanted?
     const auditCandidates = this.userRequestsToAudit(config);
+    const suppressionStateKey = crypto.createHash("sha256")
+      .update(JSON.stringify([workStateKey, config.conversationInitiation, config.curiosityEnabled, auditCandidates.map((entry) => entry.id)]))
+      .digest("hex");
+    if (trigger === "idle" && !hadExplicitWake && prevAmbientAt > 0) {
+      const suppressed = db.prepare("SELECT interaction_key, state_key, updated_at FROM autonomy_ambient_suppression WHERE singleton = 1")
+        .get() as { interaction_key?: string; state_key?: string; updated_at?: string } | undefined;
+      const suppressedAtMs = suppressed?.updated_at ? Date.parse(suppressed.updated_at) : Number.NaN;
+      const suppressionWindowMs = Math.max(config.decisionIntervalSeconds * 1000, 300_000);
+      if (
+        suppressed?.interaction_key === interactionKey
+        && suppressed?.state_key === suppressionStateKey
+        && Number.isFinite(suppressedAtMs)
+        && nowMs - suppressedAtMs < suppressionWindowMs
+      ) {
+        return false;
+      }
+    }
     const identityBrief = [
-      { file: "identity/SOUL.md", maxChars: 3_000 },
-      { file: "identity/TOOLS.md", maxChars: 3_000 },
+      { file: "identity/SOUL.txt", maxChars: 3_000 },
+      { file: "identity/TOOLS.txt", maxChars: 3_000 },
       // Background identity context is intentionally compact; the ambient
       // lane's narrower observe/research/decide permissions are stated below.
-      { file: "identity/AGENTS.md", maxChars: 4_000 },
-      { file: "identity/USER.md", maxChars: 1_800 },
+      { file: "identity/AGENTS.txt", maxChars: 4_000 },
+      { file: "identity/USER.txt", maxChars: 1_800 },
       { file: INTERESTS_FILE, maxChars: 1_800 },
       { file: ENVIRONMENT_FILE, maxChars: 1_800 },
     ]
@@ -3406,12 +3475,12 @@ ${memoryRows.map((row) => `- [${row.region}] ${row.summary || row.content.slice(
         ? [
           `USER REQUEST AUDIT (you are the verifier; this is another look, up to ${config.userRequestAuditPasses} in total, at requests that already received a reply). Compare what the owner ACTUALLY asked with what was really delivered. A reply that merely claims success is not proof; check the recent outcomes, goals and conversation for evidence.`,
           ...auditCandidates.map((entry) => `[message_id=${entry.id}] asked at ${entry.at}:\n${entry.request}\nASSISTANT REPLIED:\n${entry.reply}`),
-          `If a request was fully and correctly completed, do nothing for it. If anything the owner asked is missing, wrong, or only claimed without evidence, call ${REOPEN_USER_REQUEST_TOOL} with its message_id and exactly what is missing; a high-priority goal will finish it. Do not redo the work inline.`,
+          `If a message asked for no work (a greeting, thanks, an acknowledgement or a casual remark, in any language), do nothing for it. If a request was fully and correctly completed, do nothing for it. If anything the owner asked is missing, wrong, or only claimed without evidence, call ${REOPEN_USER_REQUEST_TOOL} with its message_id and exactly what is missing; a high-priority goal will finish it. Do not redo the work inline.`,
         ].join("\n\n")
         : latestUserAnswered ? "NOTE: The latest user request in the interactive context below has ALREADY been answered. Do not redo or repeat it; only act on genuinely new or unfinished work." : "",
       recentChat.length ? `RECENT INTERACTIVE CONTEXT:
 ${recentChat.map((row) => `${row.role}: ${truncate(row.content, 800)}`).join("\n")}` : "RECENT INTERACTIVE CONTEXT: none",
-      `You are a 24/7 agent, not a chatbot waiting for a query. This ambient lane is OBSERVE/RESEARCH/DECIDE only: do not mutate user workspace files, run shell commands, or invoke arbitrary external side effects here. The narrowly scoped autonomy_share_discovery, autonomy_send_message, and autonomy_drive_done tools are available for Miki-owned records and owner communication. You may use skill_list, skill_search and skill_read to understand how to perform an observation or research task, and use miki_find_tools when exposed if the current list is insufficient. When available and relevant, inspect the current computer/environment using the read-only observation tools before deciding; distinguish observed facts from assumptions. When useful work is found, create a durable goal with deterministic acceptance checks through autonomy_propose_goal; the separate goal-execution lane will perform it. If no execution work is useful, ${config.conversationInitiation ? "you may still choose a genuinely useful conversation topic from the live context, memory, interests, observations, or your own reasoning and initiate it with autonomy_send_message; do not wait for a user message and do not use a fixed topic list." : "stay quiet unless there is a concrete update worth sharing."} Use identity, memory, recent outcomes, recent conversation and the heartbeat checklist. ${config.curiosityEnabled ? "Curiosity is enabled: when INTERESTS.md or memory provides a genuinely useful lead, consider a curiosity cycle, avoid repeating discoveries, and record verified findings under identity/memory/discoveries/." : "Curiosity is disabled by configuration: do not propose curiosity goals or run self-directed interest research; ordinary user-requested and operational autonomy remains enabled."}`,
+      `You are a 24/7 agent, not a chatbot waiting for a query. This ambient lane is OBSERVE/RESEARCH/DECIDE only: do not mutate user workspace files, run shell commands, or invoke arbitrary external side effects here. The narrowly scoped autonomy_share_discovery, autonomy_send_message, and autonomy_drive_done tools are available for Miki-owned records and owner communication. You may use skill_list, skill_search and skill_read to understand how to perform an observation or research task, and use miki_find_tools when exposed if the current list is insufficient. When available and relevant, inspect the current computer/environment using the read-only observation tools before deciding; distinguish observed facts from assumptions. When useful work is found, create a durable goal with deterministic acceptance checks through autonomy_propose_goal; the separate goal-execution lane will perform it. If no execution work is useful, ${config.conversationInitiation ? "you may still choose a genuinely useful conversation topic from the live context, memory, interests, observations, or your own reasoning and initiate it with autonomy_send_message; do not wait for a user message and do not use a fixed topic list." : "stay quiet unless there is a concrete update worth sharing."} Use identity, memory, recent outcomes, recent conversation and the heartbeat checklist. ${config.curiosityEnabled ? "Curiosity is enabled: when INTERESTS.txt or memory provides a genuinely useful lead, consider a curiosity cycle, avoid repeating discoveries, and record verified findings under identity/memory/discoveries/." : "Curiosity is disabled by configuration: do not propose curiosity goals or run self-directed interest research; ordinary user-requested and operational autonomy remains enabled."}`,
       `The owner welcomes self-initiated messages. ${config.conversationInitiation ? "Conversation initiation is enabled: the LLM chooses whether a topic is worth starting, what it is, and when to send it; no hard-coded keyword or subject rule decides this." : "Conversation initiation is disabled by configuration."} You may send zero, one, or multiple concise timely updates whenever you judge them genuinely useful; there is no required message, fixed topic, or need to wait for a user message. Use autonomy_share_discovery for verified findings or autonomy_send_message for other useful updates. Avoid routine status chatter, noise, and repeating recent messages. Messages are persisted in the main chat and delivered to configured notification channels.`,
     ].filter(Boolean).join("\n\n");
 
@@ -3501,7 +3570,7 @@ ${recentChat.map((row) => `${row.role}: ${truncate(row.content, 800)}`).join("\n
       this.recordProviderSuccess();
       this.settleUserRequestAudit(auditCandidates, reopenedMessageIds);
       if (reopened.length > 0) {
-        await this.notifySafe({ event: { type: "goal_queued", goals: reopened }, runId, goalId: reopened[0].id, kind: "progress" });
+        await this.notifySafe({ event: { type: "goal_queued", goals: reopened }, runId, goalId: reopened[0].id, kind: "progress", sendChannels: false });
         this.options.log(`User-request audit reopened ${reopened.length} unfinished request(s) as goals.`);
         this.wakeRequested = true;
       }
@@ -3521,13 +3590,22 @@ ${recentChat.map((row) => `${row.role}: ${truncate(row.content, 800)}`).join("\n
         }
       }
       const text = result.finalText.trim();
-      // Every settled ambient decision hands the next step to a fresh prompt
-      // that reads identity, memory, recent outcomes and unfinished goals.
-      this.scheduleAmbientFollowUp();
+      if (proposals.length > 0 || reopened.length > 0) {
+        this.scheduleAmbientFollowUp();
+        this.options.db.prepare("DELETE FROM autonomy_ambient_suppression WHERE singleton = 1").run();
+      } else {
+        // No new work was queued: wait for the configured decision_interval_seconds (and suppress identical idle loops)
+        // instead of tight-looping LLM calls every min_poll_seconds.
+        this.ambientLastAt = Date.now();
+        this.options.db.prepare(`
+          INSERT INTO autonomy_ambient_suppression(singleton, interaction_key, state_key, updated_at) VALUES(1,?,?,?)
+          ON CONFLICT(singleton) DO UPDATE SET interaction_key=excluded.interaction_key, state_key=excluded.state_key, updated_at=excluded.updated_at
+        `).run(interactionKey, suppressionStateKey, this.now());
+      }
       this.options.db.prepare("INSERT OR REPLACE INTO autonomy_ambient_runs(run_id,trigger_source,status,created_at,result,goal_ids) VALUES(?,?,?,?,?,?)")
         .run(runId, trigger, proposals.length ? "goals_queued" : "completed", this.now(), truncate(text, 12_000), proposals.length ? JSON.stringify(proposals.map((p) => p.id)) : null);
       if (proposals.length > 0) {
-        await this.notifySafe({ event: { type: "goal_queued", goals: proposals.map((p) => ({ id: p.id, title: p.title })) }, runId, goalId: proposals[0].id, kind: "progress" });
+        await this.notifySafe({ event: { type: "goal_queued", goals: proposals.map((p) => ({ id: p.id, title: p.title })) }, runId, goalId: proposals[0].id, kind: "progress", sendChannels: false });
         this.options.log(`Proactive FULL_AGENT decision queued ${proposals.length} goal(s) (${trigger}).`);
         this.wakeRequested = true;
         return true;
@@ -3585,6 +3663,7 @@ ${recentChat.map((row) => `${row.role}: ${truncate(row.content, 800)}`).join("\n
   /** Pause new autonomous work without cancelling a currently running tool call. */
   pause(): void {
     this.paused = true;
+    this.writeControlFlag(CONTROL_PAUSED, "1");
     // Operator pause must release model/execution slots immediately. Leaving
     // in-flight goal calls alive can starve foreground chat indefinitely.
     this.loopAbort?.abort(new Error("Autonomy paused by operator."));
@@ -3595,8 +3674,31 @@ ${recentChat.map((row) => `${row.role}: ${truncate(row.content, 800)}`).join("\n
   /** Resume autonomous work and immediately wake the supervisor loop. */
   resume(): void {
     this.paused = false;
+    this.writeControlFlag(CONTROL_PAUSED, "0");
     this.wake();
     this.options.log("Autonomy resumed by operator.");
+  }
+
+  /** Reads a durable control flag. A missing flag is not an error: the default behaviour applies. */
+  private readControlFlag(key: string): string | null {
+    try {
+      const row = this.options.db.prepare("SELECT value FROM autonomy_control_state WHERE key=?").get(key) as { value?: string } | undefined;
+      return row?.value ?? null;
+    } catch (error) {
+      this.options.log(`Could not read the autonomy control flag ${key} (ignored): ${errorText(error)}`);
+      return null;
+    }
+  }
+
+  /** Writes a durable control flag so an operator decision survives a restart. */
+  private writeControlFlag(key: string, value: string): void {
+    try {
+      this.options.db.prepare(
+        "INSERT INTO autonomy_control_state(key,value,updated_at) VALUES(?,?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value, updated_at=excluded.updated_at",
+      ).run(key, value, this.now());
+    } catch (error) {
+      this.options.log(`Could not persist the autonomy control flag ${key} (ignored): ${errorText(error)}`);
+    }
   }
 
   start(): void {
@@ -4095,7 +4197,7 @@ ${recentChat.map((row) => `${row.role}: ${truncate(row.content, 800)}`).join("\n
         ...(this.loopAbort ? { retryTransient: this.modelRetryOptions(config) } : {}),
         signal: runController.signal,
         // Allow configured fallback models (including local LLMs) during provider quota/network outages.
-        // Goal state and acceptance verification remain attached to the same durable goal/run. 
+        // Goal state and acceptance verification remain attached to the same durable goal/run.
         approvalPolicy: new AutonomyPolicy({
           safeWriteRoots: config.safeWriteRoots,
           allowBrowser: config.allowBrowser,
@@ -4133,9 +4235,7 @@ ${recentChat.map((row) => `${row.role}: ${truncate(row.content, 800)}`).join("\n
               });
             }
           }
-          if (engineEvent.type === "run.finished" && engineEvent.status !== "completed") {
-            void this.notifySafe({ event: { type: "goal_run_ended", goal_id: goal.id, status: engineEvent.status, error: engineEvent.error || null }, detail: engineEvent.error || undefined, runId, goalId: goal.id, kind: "warning" });
-          }
+
         },
         });
         void agentRun.then(

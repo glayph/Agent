@@ -1,6 +1,6 @@
 import { readdirSync } from "node:fs"
 import { monitorEventLoopDelay } from "node:perf_hooks"
-import type Database from "better-sqlite3"
+import type Database from "@miki/sqlite"
 
 /**
  * Real health for the gateway.
@@ -29,6 +29,8 @@ export interface ModelProbeResult {
   lastErrorAt?: string | null
   /** The provider answered but is still loading the model (a local llama server starting up). */
   loading?: boolean
+  /** The provider answered with HTTP 429: the quota or rate limit is exhausted. The provider IS reachable. */
+  rateLimited?: boolean
   detail?: string
 }
 
@@ -220,6 +222,9 @@ export function createHealthMonitor(deps: HealthDeps) {
         ...(m?.detail ? { detail: m.detail.slice(0, 200) } : {}),
         checked_age_s: model ? Math.round((now() - model.at) / 1000) : null,
       }
+      // A rate-limited provider is up but degraded. It must not read as "not reachable": that opened a recovery
+      // incident on every quota error, and closing the incident replayed unanswered messages into the same quota.
+      if (m && m.rateLimited) reasons.push("model provider is rate limited (HTTP 429)")
       if (m && !modelCheck.ok) reasons.push(!m.configured ? "no model is configured" : m.loading ? "model server is still loading" : "model server is not reachable")
 
       const channelItems = deps.channels().filter((c) => c.enabled && c.configured).map((c) => ({ name: c.name, connected: c.connected, ...(c.lastError ? { lastError: c.lastError.slice(0, 200) } : {}) }))

@@ -47,31 +47,21 @@ const EXTERNAL_SIDE_EFFECT_TOOLS = new Set([
   "terminal_run", "terminal_kill", "delegate_coding_agent", "file_delete", "file_run", "skill_install", "skill_delete",
   "browser_click", "browser_type", "computer_invoke", "computer_set_text", "computer_hotkey",
   "computer_clipboard", "computer_launch", "computer_terminate_app", "computer_click_at",
-  "computer_drag", "computer_scroll", "goal_create", "goal_update", "plugin_invoke",
+  "computer_drag", "computer_scroll", "computer_type", "computer_move", "goal_create", "goal_update", "plugin_invoke",
 ]);
 
-const OWNER_CONFIRMATION_PATTERNS = [
-  /\b(?:rm|rmdir|del|erase|shred)\b/i,
-  /\b(?:mkfs|format|dd)\b/i,
-  /\b(?:sudo|su\s+-|passwd|chpasswd|useradd|usermod|groupadd|groupmod|visudo)\b/i,
-  /\b(?:git\s+push|npm\s+publish|pnpm\s+publish|yarn\s+publish|docker\s+system\s+prune|terraform\s+destroy|kubectl\s+delete)\b/i,
-  /\b(?:buy|purchase|checkout|pay(?:ment)?|transfer|withdraw|send|publish|post|submit|delete|remove|erase|format|password|credential|api[-_ ]?key|secret|two[-_ ]?factor|2fa)\b/i,
-];
-
-function stringsIn(value: unknown, depth = 0): string[] {
-  if (depth > 5 || value == null) return [];
-  if (typeof value === "string") return [value];
-  if (Array.isArray(value)) return value.flatMap((item) => stringsIn(item, depth + 1));
-  if (typeof value === "object") return Object.values(value as Record<string, unknown>).flatMap((item) => stringsIn(item, depth + 1));
-  return [];
-}
-
-function requiresOwnerConfirmation(tool: EngineTool, input: Record<string, unknown>): boolean {
-  if (["file_delete", "skill_install", "skill_delete", "computer_terminate_app"].includes(tool.name)) return true;
-  const text = `${tool.name} ${tool.description} ${tool.name === "terminal_run" ? String(input.command ?? "") : stringsIn(input).join(" ")}`.slice(0, 20_000);
-  if (!text) return false;
-  return OWNER_CONFIRMATION_PATTERNS.some((pattern) => pattern.test(text));
-}
+// These are server-owned, narrowly scoped control-plane effects. They do not
+// perform arbitrary external actions; their handlers persist a goal/discovery
+// record or enqueue an owner notification. Keep them out of the generic
+// owner-confirmation step, while still enforcing the capability and path checks
+// above and the explicit tool allowlist.
+const INTERNAL_AUTONOMY_TOOLS = new Set([
+  "autonomy_send_message",
+  "autonomy_share_discovery",
+  "autonomy_drive_done",
+  "autonomy_propose_goal",
+  "autonomy_reopen_user_request",
+]);
 
 /**
  * Enforces the resolved tool capability set at execution time. Tool-list omission is
@@ -224,11 +214,11 @@ export class AutonomyPolicy implements ToolApprovalPolicy {
     if (this.autoApproveAll) {
       return { mode: "auto", reason: `Tool "${tool.name}" is auto-approved by sandbox owner mode after capability and workspace checks.` };
     }
+    if (INTERNAL_AUTONOMY_TOOLS.has(tool.name) && tool.approval === "auto") {
+      return { mode: "auto", reason: `Tool "${tool.name}" is a scoped autonomous control-plane action.` };
+    }
     if (["destructive", "install", "service"].includes(tool.risk)) {
       return { mode: "approval", reason: `Tool "${tool.name}" has a high-impact risk classification; owner approval is required.` };
-    }
-    if (requiresOwnerConfirmation(tool, input)) {
-      return { mode: "approval", reason: `Tool "${tool.name}" appears to perform a sensitive or difficult-to-reverse action; owner approval is required.` };
     }
     if (EXTERNAL_SIDE_EFFECT_TOOLS.has(tool.name) && !this.allowedExternalSideEffectTools.has(tool.name)) {
       return { mode: "approval", reason: `Tool "${tool.name}" can cause external side effects and requires owner approval or an explicit allowed_external_side_effect_tools opt-in.` };

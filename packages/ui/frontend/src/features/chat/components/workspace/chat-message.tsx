@@ -1,14 +1,9 @@
-import { Suspense, lazy, memo } from "react"
+import { memo } from "react"
 
+import { AssistantMessage } from "@/features/chat/components/assistant-message"
 import { UserMessage } from "@/features/chat/components/user-message"
 import { cn } from "@/lib/utils"
 import type { ChatMessage as ChatMessageModel } from "@/store/chat"
-
-const AssistantMessage = lazy(() =>
-  import("@/features/chat/components/assistant-message").then((module) => ({
-    default: module.AssistantMessage,
-  })),
-)
 
 interface ChatMessageProps {
   message: ChatMessageModel
@@ -47,14 +42,6 @@ export const ChatMessage = memo(function ChatMessage({
       )}
     >
       {message.role === "assistant" ? (
-        <Suspense
-          fallback={
-            <div
-              className="text-muted-foreground px-0 py-1 text-[0px]"
-              aria-label="Assistant response loading"
-            />
-          }
-        >
           <AssistantMessage
             id={message.id}
             content={message.content}
@@ -76,7 +63,6 @@ export const ChatMessage = memo(function ChatMessage({
             onRetry={() => onRetry(message.id)}
             onInspect={() => onInspectMessage(message.id)}
           />
-        </Suspense>
       ) : (
         <UserMessage
           id={message.id}

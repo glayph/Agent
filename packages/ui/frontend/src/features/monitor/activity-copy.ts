@@ -65,6 +65,8 @@ export function activityStatusLabel(status: MonitorNodeStatus): string {
       return "Completed"
     case "failed":
       return "Needs attention"
+    case "needs_review":
+      return "Verification incomplete"
     default:
       return "Queued"
   }

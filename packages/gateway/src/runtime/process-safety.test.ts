@@ -1,7 +1,7 @@
 import fs from "node:fs"
 import os from "node:os"
 import path from "node:path"
-import Database from "better-sqlite3"
+import Database from "@miki/sqlite"
 import { DatabaseBackups, beginBoot, createRejectionGuard, ensureHealthyDatabase, installCrashHandlers, installRejectionGuard, listBackups, markCleanExit, noteCrashReason, recordCrash, recoveryV2Enabled } from "./process-safety.js"
 
 const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), "miki-safety-"))

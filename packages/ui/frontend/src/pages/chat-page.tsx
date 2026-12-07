@@ -335,6 +335,7 @@ export function ChatPage() {
     deleteMessage,
     editMessage,
     retryMessage,
+    stopGeneration,
   } = useMikiChat()
   useEffect(() => {
     // Consent is per-send and must not leak into another chat session.
@@ -491,6 +492,18 @@ export function ChatPage() {
       durationMs?: number,
     ) => {
       setVoiceState("transcribing")
+      // First use may download the local voice model (~142 MB); tell the user
+      // why transcription is taking longer than usual.
+      const prepareToastId = "chat:voice-preparing-local-model"
+      const prepareTimer = window.setTimeout(() => {
+        notify.loading(
+          t("chat.voicePreparingLocalModel", {
+            defaultValue:
+              "Preparing the local voice model (first use downloads it automatically)…",
+          }),
+          { id: prepareToastId },
+        )
+      }, 4000)
       try {
         const result = await transcribeVoiceAudio(
           blob,
@@ -556,6 +569,8 @@ export function ChatPage() {
           { id: "chat:voice-send-failed" },
         )
       } finally {
+        window.clearTimeout(prepareTimer)
+        notify.dismiss(prepareToastId)
         setVoiceState("idle")
         setVoiceElapsedMs(0)
       }
@@ -1106,7 +1121,7 @@ export function ChatPage() {
             <IconEye className="size-4" />
           </Button>
         </DropdownMenuTrigger>
-        <DropdownMenuContent align="center" className="w-48">
+        <DropdownMenuContent align="end" className="w-48">
           <div className="text-muted-foreground px-2 py-1.5 text-[11px] font-medium">
             {t("chat.assistantDetailMenuTitle", { defaultValue: "Display" })}
           </div>
@@ -1216,6 +1231,8 @@ export function ChatPage() {
             onModeClick={handleModeClick}
             onRemoveAttachment={handleRemoveAttachment}
             onSend={handleSend}
+            onStop={stopGeneration}
+            showCloudFallbackConsent={localModels.some((model) => model.model === defaultModelName)}
             allowCloudFallbackForRun={allowCloudFallbackForRun}
             onAllowCloudFallbackForRunChange={setAllowCloudFallbackForRun}
             isWorking={isTyping}

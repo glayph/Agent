@@ -69,6 +69,50 @@ function statusTone(status: SafetyStatus | HealthStatus) {
   return "danger" as const
 }
 
+function asArray<T>(value: unknown): T[] {
+  return Array.isArray(value) ? value as T[] : []
+}
+
+function normalizeHealthReport(value: FullHealthReport): FullHealthReport {
+  // Older gateways and failed/partial checks can omit collection fields. The
+  // page must show the rest of the report instead of crashing on .length/.map.
+  const report = value as FullHealthReport & Record<string, any>
+  return {
+    ...report,
+    doctor: {
+      ...report.doctor,
+      checks: asArray(report.doctor?.checks),
+    },
+    safeMode: {
+      ...report.safeMode,
+      reasons: asArray(report.safeMode?.reasons),
+    },
+    backups: asArray(report.backups).map((backup: any) => ({
+      ...backup,
+      entries: asArray(backup?.entries),
+    })),
+    migrations: asArray(report.migrations),
+    watchdog: {
+      ...report.watchdog,
+      services: asArray(report.watchdog?.services),
+    },
+    jobs: {
+      ...report.jobs,
+      items: asArray(report.jobs?.items),
+      stats: report.jobs?.stats && typeof report.jobs.stats === "object" ? report.jobs.stats : {},
+    },
+    performance: asArray(report.performance),
+    audit: asArray(report.audit),
+    secretScan: {
+      ...report.secretScan,
+      scannedFiles: typeof report.secretScan?.scannedFiles === "number" ? report.secretScan.scannedFiles : 0,
+      fixedFiles: asArray(report.secretScan?.fixedFiles),
+      findings: asArray(report.secretScan?.findings),
+    },
+    components: asArray(report.components),
+  } as FullHealthReport
+}
+
 function StatCard({
   label,
   value,
@@ -158,7 +202,7 @@ export function HealthPage() {
       ])
       const failures: string[] = []
       if (reportResult.status === "fulfilled") {
-        setReport(reportResult.value)
+        setReport(normalizeHealthReport(reportResult.value))
       } else {
         failures.push(`Health report: ${reportResult.reason instanceof Error ? reportResult.reason.message : String(reportResult.reason)}`)
       }

@@ -87,6 +87,18 @@ describe("handleMonitorMessage: node.spawn", () => {
     })
   })
 
+  it("preserves a plan node that needs semantic verification review", () => {
+    handleMonitorMessage(msg("node.spawn", {
+      run_id: "r-review",
+      node_id: "r-review:plan:s1",
+      node_type: "workflow",
+      label: "plan_step_1",
+      display_name: "Plan step 1 — needs review",
+      status: "needs_review",
+    }))
+    expect(getMonitorState().nodes["r-review:plan:s1"]?.status).toBe("needs_review")
+  })
+
   it("classifies skill, file, and command labels distinctly", () => {
     handleMonitorMessage(
       msg("node.spawn", { run_id: "r", node_id: "n1", label: "skill_search" }),

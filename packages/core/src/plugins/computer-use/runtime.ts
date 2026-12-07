@@ -103,10 +103,18 @@ public static class MikiNativeWin32 {
   public static extern bool SetCursorPos(int X, int Y);
 
   [DllImport("user32.dll")]
+  public static extern bool SetProcessDPIAware();
+
+  [DllImport("user32.dll")]
   public static extern void mouse_event(uint dwFlags, uint dx, uint dy, uint dwData, UIntPtr dwExtraInfo);
 }
 "@ | Out-Null
   }
+
+  # Without DPI awareness Windows virtualizes coordinates under display scaling (125%/150%):
+  # CopyFromScreen then captures only the top-left part of the real screen and click
+  # coordinates no longer match what the model sees. Must run before any GUI call.
+  try { [MikiNativeWin32]::SetProcessDPIAware() | Out-Null } catch { }
 }
 
 function Get-MikiProperty {
@@ -725,6 +733,14 @@ function Invoke-MikiComputer {
       return New-MikiResult $true $action ([ordered]@{ x = $x; y = $y; button = $button; doubleClick = $doubleClick }) "Clicked coordinates ($x, $y)." $null
     }
 
+    if ($action -eq "move") {
+      $x = [int](Get-MikiProperty $payload "x")
+      $y = [int](Get-MikiProperty $payload "y")
+      [MikiNativeWin32]::SetCursorPos($x, $y) | Out-Null
+      Start-Sleep -Milliseconds 50
+      return New-MikiResult $true $action ([ordered]@{ x = $x; y = $y }) "Moved pointer to ($x, $y)." $null
+    }
+
     if ($action -eq "drag") {
       $fromX = [int](Get-MikiProperty $payload "fromX")
       $fromY = [int](Get-MikiProperty $payload "fromY")
@@ -949,6 +965,31 @@ function normalizeControlType(value: unknown): string | undefined {
   if (!controlType) return undefined;
   return controlType.replace(/^ControlType\./i, "");
 }
+
+/** Escape literal text for Windows SendKeys ( + ^ % ~ ( ) { } [ ] are control characters). */
+export function escapeTextForSendKeys(text: string): string {
+  let out = "";
+  for (const ch of text) {
+    if (ch === "\r") continue;
+    if (ch === "\n") out += "{ENTER}";
+    else if (ch === "\t") out += "{TAB}";
+    else if ("+^%~(){}[]".includes(ch)) out += `{${ch}}`;
+    else out += ch;
+  }
+  return out;
+}
+
+/** Win32 pointer coordinates are signed 16-bit; reject anything that cannot be a real screen position. */
+export function requireScreenCoordinate(value: unknown, label: string): number {
+  const n = typeof value === "number" ? value : typeof value === "string" && value.trim() ? Number(value) : NaN;
+  if (!Number.isFinite(n)) throw new Error(`${label} must be a finite number.`);
+  const rounded = Math.round(n);
+  if (rounded < -32768 || rounded > 32767) throw new Error(`${label}=${rounded} is outside any possible screen coordinate range.`);
+  return rounded;
+}
+
+export const COMPUTER_WAIT_MAX_MS = 30_000;
+export const COMPUTER_TYPE_MAX_CHARS = 4_000;
 
 export function normalizeHotkeyForSendKeys(keys: unknown): string {
   const rawParts = Array.isArray(keys)
@@ -1305,7 +1346,7 @@ export class ComputerAgent {
   ): Promise<ComputerPowerShellResult<T>> {
     const x11Actions = new Set([
       "hotkey", "clipboard_set", "clipboard_get", "clipboard_clear",
-      "screenshot", "list_displays", "click_at", "drag", "scroll",
+      "screenshot", "list_displays", "click_at", "drag", "scroll", "move", "type",
     ]);
     let screen: { width: number; height: number } | undefined;
     if (x11Actions.has(action)) screen = await this.ensureLinuxX11(signal);
@@ -1688,6 +1729,33 @@ export class ComputerAgent {
         message: "Clicked X11 coordinates.",
       } as ComputerPowerShellResult<T>;
     }
+    if (action === "move") {
+      const x = asNumber(payload["x"]);
+      const y = asNumber(payload["y"]);
+      if (x == null || y == null) throw new Error("x and y coordinates are required.");
+      await this.runXdotool(["mousemove", "--sync", String(Math.round(x)), String(Math.round(y))]);
+      return {
+        ok: true,
+        action,
+        data: { x: Math.round(x), y: Math.round(y) },
+        message: "Moved the X11 pointer.",
+      } as ComputerPowerShellResult<T>;
+    }
+    if (action === "type") {
+      const windowTarget = payload["window"];
+      if (isRecord(windowTarget)) {
+        const window = await this.findLinuxWindow(windowTarget as ComputerWindowTarget);
+        if (window?.windowHandle) await this.runXdotool(["windowactivate", "--sync", String(window.windowHandle)]);
+      }
+      const text = String(payload["text"] ?? "");
+      await this.runXdotool(["type", "--clearmodifiers", "--delay", "12", "--", text]);
+      return {
+        ok: true,
+        action,
+        data: { length: text.length },
+        message: "Typed text into the focused X11 window.",
+      } as ComputerPowerShellResult<T>;
+    }
     if (action === "drag") {
       const values = ["fromX", "fromY", "toX", "toY"].map((key) =>
         asNumber(payload[key]),
@@ -1848,6 +1916,11 @@ export class ComputerAgent {
         var code=special[primary.toLowerCase()];
         if(code!==undefined) se.keyCode(code,{using:modifiers}); else se.keystroke(primary,{using:modifiers});
         return JSON.stringify({ok:true,action:action,data:{keys:input.keys||input.sendKeys},message:'Sent a keyboard shortcut through macOS System Events.'});
+      }
+      if (action==='type') {
+        if(selected) selected.proc.frontmost=true;
+        se.keystroke(String(input.text||''));
+        return JSON.stringify({ok:true,action:action,data:{length:String(input.text||'').length},message:'Typed text through macOS System Events.'});
       }
       var locator=input.locator||{}, parts=String(locator.path||'').split('.').map(Number);
       if(parts.length>=2){var pathWindow=windows.find(function(w){return w.pi===parts[0]&&w.wi===parts[1];});if(pathWindow)selected=pathWindow;}
@@ -2254,12 +2327,61 @@ export class ComputerAgent {
     }
   }
 
+  /** Type literal text into whatever control currently has keyboard focus (observe → focus/click → type → verify). */
+  async type(args: Record<string, unknown>, signal?: AbortSignal): Promise<string> {
+    try {
+      const text = typeof args["text"] === "string" ? (args["text"] as string) : undefined;
+      if (text == null || text.length === 0) throw new Error("text is required.");
+      if (text.length > COMPUTER_TYPE_MAX_CHARS) throw new Error(`text is limited to ${COMPUTER_TYPE_MAX_CHARS} characters per call; split longer input.`);
+      const result = await this.runPowerShell(
+        process.platform === "win32" ? "hotkey" : "type",
+        {
+          window: getWindowTarget(args),
+          // Windows reuses the SendKeys path; other platforms receive the raw text.
+          sendKeys: process.platform === "win32" ? escapeTextForSendKeys(text) : undefined,
+          text,
+        },
+        signal,
+      );
+      return this.formatResult(result.ok === false ? result : { ...result, message: `Typed ${text.length} characters into the focused control.`, data: { length: text.length } });
+    } catch (err) {
+      return this.formatError("type", err);
+    }
+  }
+
+  /** Let the UI settle between actions; bounded so a bad plan cannot stall a run. */
+  async wait(args: Record<string, unknown>, signal?: AbortSignal): Promise<string> {
+    try {
+      const seconds = asNumber(args["seconds"]);
+      const raw = asNumber(args["milliseconds"] ?? args["ms"]) ?? (seconds != null ? seconds * 1000 : undefined);
+      if (raw == null || !Number.isFinite(raw) || raw < 0) throw new Error("milliseconds must be a non-negative number.");
+      const ms = Math.min(Math.round(raw), COMPUTER_WAIT_MAX_MS);
+      await new Promise<void>((resolve, reject) => {
+        const timer = setTimeout(resolve, ms);
+        signal?.addEventListener("abort", () => { clearTimeout(timer); reject(signal.reason instanceof Error ? signal.reason : new Error("Wait cancelled.")); }, { once: true });
+      });
+      return this.formatResult({ ok: true, action: "wait", data: { waitedMs: ms, capped: raw > ms }, message: `Waited ${ms} ms.` });
+    } catch (err) {
+      return this.formatError("wait", err);
+    }
+  }
+
+  /** Move the pointer without clicking (hover menus, tooltips). */
+  async move(args: Record<string, unknown>): Promise<string> {
+    try {
+      if (process.platform === "darwin") throw new Error("Pointer movement is not supported by the macOS accessibility backend; use computer_invoke or keyboard shortcuts.");
+      const x = requireScreenCoordinate(args["x"], "x");
+      const y = requireScreenCoordinate(args["y"], "y");
+      return this.formatResult(await this.runPowerShell("move", { x, y }));
+    } catch (err) {
+      return this.formatError("move", err);
+    }
+  }
+
   async clickAt(args: Record<string, unknown>): Promise<string> {
     try {
-      const x = asNumber(args["x"]);
-      const y = asNumber(args["y"]);
-      if (x == null || y == null)
-        throw new Error("x and y coordinates are required.");
+      const x = requireScreenCoordinate(args["x"], "x");
+      const y = requireScreenCoordinate(args["y"], "y");
       const button = asString(args["button"]) || "left";
       const doubleClick = Boolean(args["double_click"] ?? args["doubleClick"]);
       const result = await this.runPowerShell("click_at", {
@@ -2276,13 +2398,10 @@ export class ComputerAgent {
 
   async drag(args: Record<string, unknown>): Promise<string> {
     try {
-      const fromX = asNumber(args["from_x"] ?? args["fromX"] ?? args["x1"]);
-      const fromY = asNumber(args["from_y"] ?? args["fromY"] ?? args["y1"]);
-      const toX = asNumber(args["to_x"] ?? args["toX"] ?? args["x2"]);
-      const toY = asNumber(args["to_y"] ?? args["toY"] ?? args["y2"]);
-      if (fromX == null || fromY == null || toX == null || toY == null) {
-        throw new Error("from_x, from_y, to_x, to_y are required for drag.");
-      }
+      const fromX = requireScreenCoordinate(args["from_x"] ?? args["fromX"] ?? args["x1"], "from_x");
+      const fromY = requireScreenCoordinate(args["from_y"] ?? args["fromY"] ?? args["y1"], "from_y");
+      const toX = requireScreenCoordinate(args["to_x"] ?? args["toX"] ?? args["x2"], "to_x");
+      const toY = requireScreenCoordinate(args["to_y"] ?? args["toY"] ?? args["y2"], "to_y");
       const result = await this.runPowerShell("drag", {
         fromX: Math.round(fromX),
         fromY: Math.round(fromY),
@@ -2360,7 +2479,7 @@ export class ComputerAgent {
           actions: {
             listApplications: true, listWindows: true, observe: true, focus: true, screenshot: true,
             invoke: true, setText: true, hotkey: true, clipboard: true, launch: true,
-            verify: true, clickAt: true, drag: true, scroll: true, listDisplays: true,
+            verify: true, clickAt: true, drag: true, scroll: true, move: true, type: true, wait: true, listDisplays: true,
             listProcesses: true, getSystemInfo: true, terminateApp: true,
           },
           limitations: [],
@@ -2373,7 +2492,7 @@ export class ComputerAgent {
         ok: true, action: "capabilities",
         data: {
           platform, backend: "macos-accessibility-system-events", semanticUiAutomation: true,
-          actions: { listApplications: true, listWindows: true, observe: true, focus: true, screenshot: true, invoke: true, setText: true, hotkey: true, clipboard: true, launch: true, verify: true, clickAt: false, drag: false, scroll: false, listDisplays: false, listProcesses: true, getSystemInfo: true, terminateApp: false },
+          actions: { listApplications: true, listWindows: true, observe: true, focus: true, screenshot: true, invoke: true, setText: true, hotkey: true, clipboard: true, launch: true, verify: true, clickAt: false, drag: false, scroll: false, move: false, type: true, wait: true, listDisplays: false, listProcesses: true, getSystemInfo: true, terminateApp: false },
           limitations: ["macOS Accessibility permission must be granted to Miki in System Settings > Privacy & Security > Accessibility.", "Screen Recording permission may be requested for desktop screenshots.", "Coordinate click/drag/scroll and process termination are not enabled by this backend; applications with custom controls may need a supported accessibility action or manual interaction."],
         },
         message: "macOS applications are addressed through the system accessibility tree; each application may expose different controls.",
@@ -2410,7 +2529,7 @@ export class ComputerAgent {
     const actions = {
       listApplications: true, listWindows: atspi || gui, observe: atspi || gui, focus: atspi || gui, screenshot,
       invoke: atspi, setText: atspi, hotkey: gui, clipboard: gui && xclip, launch: true,
-      verify: atspi, clickAt: gui, drag: gui, scroll: gui, listDisplays: gui && xrandr,
+      verify: atspi, clickAt: gui, drag: gui, scroll: gui, move: gui, type: gui, wait: true, listDisplays: gui && xrandr,
       listProcesses: ps, getSystemInfo: true, terminateApp: ps && pgrep,
     }
     const limitations = [

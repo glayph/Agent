@@ -94,7 +94,8 @@ export function ChatMessageList({
   if (isTyping) {
     for (let index = messages.length - 1; index >= 0; index -= 1) {
       const message = messages[index]
-      if (message.role === "assistant" && message.kind === "normal") {
+      if (message.role === "user") break
+      if (message.role === "assistant" && (!message.kind || message.kind === "normal")) {
         streamingMessageId = message.id
         break
       }

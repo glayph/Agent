@@ -7,16 +7,28 @@ function llmReplying(content: string) {
 }
 
 describe("detectStopIntent", () => {
-  it("never treats a question as a stop request, so the running work keeps going", async () => {
-    const llm = llmReplying('{"stop": true}')
+  it("leaves every decision to the model, including questions", async () => {
+    const llm = llmReplying('{"stop": false}')
     await expect(detectStopIntent(llm, "তুমি কী করছো?", "tool")).resolves.toBe(false)
     await expect(detectStopIntent(llm, "why did you stop earlier?", "tool")).resolves.toBe(false)
-    expect(llm.complete).not.toHaveBeenCalled()
+    expect(llm.complete).toHaveBeenCalledTimes(2)
   })
 
-  it("stops only when the model returns an explicit stop", async () => {
-    await expect(detectStopIntent(llmReplying('{"stop": true}'), "cancel the task now", "tool")).resolves.toBe(true)
+  it("follows the model's answer for stop orders in any language, with no phrase list", async () => {
+    const yes = llmReplying('{"stop": true}')
+    for (const text of ["Can you stop this task?", "দয়া করে কাজটা বন্ধ করুন?", "আর কাজ করো না", "Stop my task please"]) {
+      await expect(detectStopIntent(yes, text, "tool")).resolves.toBe(true)
+    }
+    expect(yes.complete).toHaveBeenCalledTimes(4)
+  })
+
+  it("never stops on wording alone when the model says no", async () => {
+    await expect(detectStopIntent(llmReplying('{"stop": false}'), "cancel the task now", "tool")).resolves.toBe(false)
     await expect(detectStopIntent(llmReplying('{"stop": false}'), "also add a summary", "model")).resolves.toBe(false)
+  })
+
+  it("does not stop when no model is available", async () => {
+    await expect(detectStopIntent(null, "stop it", "tool")).resolves.toBe(false)
   })
 
   it("accepts a fenced JSON answer", async () => {
@@ -41,8 +53,10 @@ describe("classifySteerMessage", () => {
 
   it("never adds steps to a question", async () => {
     const llm = llmReplying('{"stop": false, "addSteps": ["Add a summary"]}');
-    await expect(classifySteerMessage(llm, "summary-ও কি লিখবে?", "tool")).resolves.toEqual({ stop: false, addSteps: [] });
-    expect(llm.complete).not.toHaveBeenCalled();
+    // A question is not steering. The model is told so and the code does not guess from punctuation.
+    const answering = llmReplying('{"stop": false, "addSteps": []}');
+    await expect(classifySteerMessage(answering, "summary-ও কি লিখবে?", "tool")).resolves.toEqual({ stop: false, addSteps: [] });
+    expect(answering.complete).toHaveBeenCalledTimes(1);
   });
 
   it("drops added steps when the model says stop", async () => {

@@ -318,7 +318,6 @@ function prepareRuntimeLayout() {
 function requiredAssets() {
   return [
     ["embedded Node", embeddedNode],
-    ["llama.cpp server executable", bundledLlama],
     [
       "gateway build",
       path.join(sourceRuntime, "packages", "gateway", "dist", "index.js"),
@@ -374,7 +373,7 @@ function doctor() {
     try {
       fs.accessSync(bundledLlama, fs.constants.X_OK);
     } catch {
-      console.log(`FAIL llama.cpp server is not executable: ${bundledLlama}`);
+      console.log(`FAIL llama-server is not executable: ${bundledLlama}`);
       failed = true;
     }
   }

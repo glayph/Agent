@@ -11,7 +11,7 @@ import { atom, getDefaultStore } from "jotai"
  */
 
 export type MonitorNodeStatus =
-  "pending" | "running" | "retrying" | "completed" | "failed"
+  "pending" | "running" | "retrying" | "completed" | "failed" | "needs_review"
 
 export type MonitorNodeType =
   | "tool" | "skill" | "plugin" | "file" | "command" | "pattern" | "system"
@@ -207,7 +207,7 @@ export function restoreMonitorHistory(raw: string | null, now = Date.now()): Mon
       }
     }
     const validTypes = new Set<MonitorNodeType>(["tool", "skill", "plugin", "file", "command", "pattern", "system", "browser", "computer", "terminal", "memory", "mcp", "search", "goal", "workflow", "agent", "cron", "heartbeat", "planner", "verifier", "subagent", "discovery", "channel", "approval", "database", "http", "learning"])
-    const validStatuses = new Set<MonitorNodeStatus>(["pending", "running", "retrying", "completed", "failed"])
+    const validStatuses = new Set<MonitorNodeStatus>(["pending", "running", "retrying", "completed", "failed", "needs_review"])
     const nodes: MonitorState["nodes"] = {}
     for (const [id, value] of Object.entries(parsed.nodes)) {
       if (!isRecord(value) || value.id !== id || typeof value.runId !== "string" || !runs[value.runId]) continue
@@ -300,7 +300,7 @@ export function hydrateMonitorHistory(snapshot: {
 }, includeTerminal = false) {
   const current = store.get(monitorAtom)
   const validTypes = new Set<MonitorNodeType>(["tool", "skill", "plugin", "file", "command", "pattern", "system", "browser", "computer", "terminal", "memory", "mcp", "search", "goal", "workflow", "agent", "cron", "heartbeat", "planner", "verifier", "subagent", "discovery", "channel", "approval", "database", "http", "learning"])
-  const validStatuses = new Set<MonitorNodeStatus>(["pending", "running", "retrying", "completed", "failed"])
+  const validStatuses = new Set<MonitorNodeStatus>(["pending", "running", "retrying", "completed", "failed", "needs_review"])
   const runs: MonitorState["runs"] = {}
   for (const raw of snapshot.runs ?? []) {
     if (!isRecord(raw) || typeof raw.id !== "string" || !finiteNumber(raw.startedAt)) continue

@@ -41,3 +41,16 @@ export const openRouterProviderPlugin = createOpenAICompatibleProvider({
   description:
     "OpenRouter multi-model routing through an OpenAI-compatible API.",
 });
+
+export const openCodeProviderPlugin = createOpenAICompatibleProvider({
+  id: "opencode",
+  displayName: "OpenCode",
+  aliases: ["open-code", "opencode-zen"],
+  modelPrefixes: ["opencode"],
+  apiKeyEnv: "OPENCODE_API_KEY",
+  defaultBaseUrl: "https://opencode.ai/zen/v1",
+  iconSlug: "opencode",
+  domain: "opencode.ai",
+  priority: 75,
+  description: "OpenCode API through an OpenAI-compatible endpoint.",
+});

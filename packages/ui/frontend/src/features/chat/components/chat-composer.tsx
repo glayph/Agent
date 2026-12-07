@@ -84,6 +84,8 @@ export interface ChatComposerProps {
   onModeClick?: () => void
   onRemoveAttachment: (index: number) => void
   onSend: () => void
+  onStop?: () => void
+  showCloudFallbackConsent?: boolean
   allowCloudFallbackForRun?: boolean
   onAllowCloudFallbackForRunChange?: (value: boolean) => void
   isWorking?: boolean
@@ -154,6 +156,8 @@ export function ChatComposer({
   onModeClick,
   onRemoveAttachment,
   onSend,
+  onStop,
+  showCloudFallbackConsent = true,
   allowCloudFallbackForRun = false,
   onAllowCloudFallbackForRunChange,
   isWorking = false,
@@ -173,8 +177,10 @@ export function ChatComposer({
   const isTranscribing = resolvedVoiceState === "transcribing"
   const hasMessageInput = input.trim().length > 0 || attachments.length > 0
   // The mic takes the send button's place only while there is nothing to send.
+  const showStopAction =
+    isWorking && !hasMessageInput && Boolean(onStop) && resolvedVoiceState === "idle"
   const showVoiceAction =
-    canUseChatActions && !hasMessageInput && Boolean(onStartVoice)
+    !showStopAction && canUseChatActions && !hasMessageInput && Boolean(onStartVoice)
   const composingRef = useRef(false)
   const textareaRef = useRef<HTMLTextAreaElement | null>(null)
   const sendHintId = useId()
@@ -206,15 +212,24 @@ export function ChatComposer({
     : isRecording
       ? t("chat.stopVoice", { defaultValue: "Stop recording" })
       : t("chat.startVoice", { defaultValue: "Record voice message" })
-  const actionLabel = showVoiceAction ? voiceLabel : t("chat.sendMessage")
-  const actionDisabled = showVoiceAction
-    ? isTranscribing || !onStartVoice
-    : !canSend
-  const onAction = showVoiceAction
-    ? isRecording
-      ? onStopVoice
-      : onStartVoice
-    : onSend
+  const stopLabel = t("chat.stopGenerating", { defaultValue: "Stop generating" })
+  const actionLabel = showStopAction
+    ? stopLabel
+    : showVoiceAction
+      ? voiceLabel
+      : t("chat.sendMessage")
+  const actionDisabled = showStopAction
+    ? false
+    : showVoiceAction
+      ? isTranscribing || !onStartVoice
+      : !canSend
+  const onAction = showStopAction
+    ? onStop
+    : showVoiceAction
+      ? isRecording
+        ? onStopVoice
+        : onStartVoice
+      : onSend
 
   const handleKeyDown = (e: ReactKeyboardEvent<HTMLTextAreaElement>) => {
     const nativeEvent = e.nativeEvent as Event & {
@@ -315,20 +330,22 @@ export function ChatComposer({
           data-chat-composer-controls="true"
           className="flex min-h-12 items-center gap-1 px-2 pt-1 pb-2"
         >
-          <label
-            className="text-muted-foreground flex max-w-[15rem] items-center gap-1.5 px-1 text-[11px] leading-tight"
-            title={t("chat.cloudFallbackConsentHelp", { defaultValue: "When enabled, this message and its conversation context may be sent to a configured remote provider if the local model fails. The owner must also enable cloud fallback in settings." })}
-          >
-            <input
-              type="checkbox"
-              className="size-3.5 accent-primary"
-              checked={allowCloudFallbackForRun}
-              disabled={isWorking}
-              onChange={(event) => onAllowCloudFallbackForRunChange?.(event.target.checked)}
-              aria-label={t("chat.cloudFallbackConsent", { defaultValue: "Allow cloud fallback for this message" })}
-            />
-            <span>{t("chat.cloudFallbackConsent", { defaultValue: "Allow cloud fallback" })}</span>
-          </label>
+          {showCloudFallbackConsent ? (
+            <label
+              className="text-muted-foreground flex max-w-[15rem] items-center gap-1.5 px-1 text-[11px] leading-tight"
+              title={t("chat.cloudFallbackConsentHelp", { defaultValue: "When enabled, this message and its conversation context may be sent to a configured remote provider if the local model fails. The owner must also enable cloud fallback in settings." })}
+            >
+              <input
+                type="checkbox"
+                className="size-3.5 accent-primary"
+                checked={allowCloudFallbackForRun}
+                disabled={isWorking}
+                onChange={(event) => onAllowCloudFallbackForRunChange?.(event.target.checked)}
+                aria-label={t("chat.cloudFallbackConsent", { defaultValue: "Allow cloud fallback for this message" })}
+              />
+              <span>{t("chat.cloudFallbackConsent", { defaultValue: "Allow cloud fallback" })}</span>
+            </label>
+          ) : null}
           <ComposerActionsMenu
             attachEnabled={canUseChatActions}
             onAddImages={onAddImages}
@@ -383,24 +400,28 @@ export function ChatComposer({
                   type="button"
                   size="icon"
                   variant={
-                    showVoiceAction && isRecording ? "destructive" : "ghost"
+                    showStopAction || (showVoiceAction && isRecording) ? "destructive" : "ghost"
                   }
                   className={cn(
                     "size-9 rounded-xl transition-[transform,background-color,color] active:scale-95",
                     actionDisabled && !isTranscribing
                       ? "bg-muted text-muted-foreground/50"
-                      : showVoiceAction && !isRecording
-                        ? "bg-muted text-foreground hover:bg-primary/10 hover:text-primary"
-                        : !showVoiceAction
-                          ? "bg-primary text-primary-foreground hover:bg-primary/90"
-                          : "",
+                      : showStopAction
+                        ? ""
+                        : showVoiceAction && !isRecording
+                          ? "bg-muted text-foreground hover:bg-primary/10 hover:text-primary"
+                          : !showVoiceAction
+                            ? "bg-primary text-primary-foreground hover:bg-primary/90"
+                            : "",
                   )}
                   onClick={onAction}
                   disabled={actionDisabled}
                   aria-label={actionLabel}
                   aria-describedby={sendHintId}
                 >
-                  {showVoiceAction ? (
+                  {showStopAction ? (
+                    <IconPlayerStop className="size-[1.125rem]" />
+                  ) : showVoiceAction ? (
                     isTranscribing ? (
                       <IconLoader2 className="size-[1.125rem] animate-spin" />
                     ) : isRecording ? (
@@ -418,7 +439,7 @@ export function ChatComposer({
               className="bg-muted text-foreground border-transparent text-center whitespace-pre-line shadow-none"
               arrowClassName="bg-muted fill-muted"
             >
-              {showVoiceAction ? voiceLabel : t("chat.sendHint")}
+              {showStopAction ? stopLabel : showVoiceAction ? voiceLabel : t("chat.sendHint")}
             </TooltipContent>
           </Tooltip>
         </div>

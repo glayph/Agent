@@ -3,7 +3,7 @@ import { execFileSync } from "node:child_process"
 import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process"
 import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs"
 import path from "node:path"
-import Database from "better-sqlite3"
+import Database from "@miki/sqlite"
 import { readZip } from "@miki/core/skills"
 import { Router, type RequestHandler } from "express"
 

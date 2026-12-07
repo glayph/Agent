@@ -39,6 +39,7 @@ describe("appendPlanSteps", () => {
       ["Patch the parser", "running"],
       ["Also update the docs", "pending"],
     ]);
+    expect(next.steps[2].dependsOn).toEqual(["s2"]);
     expect(next.id).toBe("plan_1");
   });
 
@@ -55,6 +56,7 @@ describe("appendPlanSteps", () => {
     expect(next.complexity).toBe("multi_step");
     expect(next.steps).toHaveLength(1);
     expect(next.steps[0].status).toBe("pending");
+    expect(next.steps[0].dependsOn).toBeUndefined();
   });
 
   it("upgrades a trivial plan so the added work is tracked as a real plan", () => {
@@ -63,4 +65,26 @@ describe("appendPlanSteps", () => {
     expect(next.source).toBe("llm");
     expect(next.complexity).toBe("multi_step");
   });
+
+  it("keeps the total plan length within the hard cap across repeated steering additions", () => {
+    const fullPlan = {
+      id: "plan_full",
+      goal: "keep bounded",
+      source: "llm" as const,
+      complexity: "multi_step" as const,
+      createdAt: "2026-12-06T00:00:00.000Z",
+      steps: Array.from({ length: 12 }, (_, index) => ({
+        id: `s${index + 1}`,
+        title: `Step ${index + 1}`,
+        status: "pending" as const,
+      })),
+    }
+    const unchanged = appendPlanSteps(fullPlan, fullPlan.goal, ["one more", "another"], "2026-12-06T00:00:00.000Z")
+    expect(unchanged.steps).toHaveLength(12)
+
+    const nearlyFull = { ...fullPlan, steps: fullPlan.steps.slice(0, 11) }
+    const bounded = appendPlanSteps(nearlyFull, fullPlan.goal, ["one more", "another"], "2026-12-06T00:00:00.000Z")
+    expect(bounded.steps).toHaveLength(12)
+    expect(bounded.steps.at(-1)?.title).toBe("one more")
+  })
 });

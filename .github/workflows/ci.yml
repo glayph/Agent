@@ -13,7 +13,7 @@ concurrency:
   cancel-in-progress: true
 
 env:
-  NODE_VERSION: "22.23.2"
+  NODE_VERSION: "24.x"
 
 jobs:
   checks:
@@ -28,9 +28,6 @@ jobs:
           node-version: ${{ env.NODE_VERSION }}
           cache: npm
       - run: npm ci
-      - run: npm rebuild better-sqlite3
-      - name: README file references exist
-        run: node scripts/check-readme-files.mjs
       - name: Build shared packages
         run: |
           npm run build --workspace=@miki/config

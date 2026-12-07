@@ -17,7 +17,7 @@ beforeEach(() => {
   root = fs.mkdtempSync(path.join(os.tmpdir(), "skill-store-"));
   const bundled = path.join(root, "bundled");
   write(
-    path.join(bundled, "cat-a", "skill-one", "SKILL.md"),
+    path.join(bundled, "cat-a", "skill-one", "SKILL.txt"),
     SKILL_MD("skill-one", "Bundled helper for demos."),
   );
   write(
@@ -117,6 +117,7 @@ describe("SkillStore discovery", () => {
       version: "1.2.0",
     });
     expect(skills[0].tags).toEqual(expect.arrayContaining(["demo", "test"]));
+    await expect(store.get("skill-one")).resolves.toMatchObject({ content: expect.stringContaining("Bundled helper for demos.") });
   });
 
   it("searches by name, tags and description with name matches first", async () => {

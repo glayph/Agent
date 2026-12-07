@@ -1,4 +1,4 @@
-import Database from "better-sqlite3";
+import Database from "@miki/sqlite";
 import type { WebSocket } from "ws";
 import { ChatRunInactivityTimeoutError, ChatRunTimeoutError, createChatTurnRunner, type ChatTurnInput } from "./chat-turn-runner.js";
 import { ensureToolTraceColumn } from "./chat-tool-trace.js";
@@ -280,13 +280,22 @@ describe("ChatTurnRunner", () => {
       });
       input.onEvent({ type: "message.final", runId: input.runId, content: "The project check is complete." });
       return { status: "completed", finalText: "The project check is complete.", toolCalls: [], model: "fake-model" };
-    });
+    }, { appConfig: { agent: { pre_action_updates: true } } });
     readMessages = h.messages;
 
     await h.send("Inspect the project and run the check.").promise;
 
     expect(updateWasStoredBeforeTool).toBe(true);
     expect(h.messages().map((message) => message.content)).toContain("I’ll inspect the project files first, then run the requested check.");
+  });
+
+  it("keeps the extra pre-action progress model call disabled by default", async () => {
+    const h = createHarness(async (input) => {
+      expect(input.preActionUpdates).toBe(false);
+      input.onEvent({ type: "message.final", runId: input.runId, content: "Done." });
+      return { status: "completed", finalText: "Done.", toolCalls: [], model: "fake-model" };
+    });
+    await h.send("Check the workspace.").promise;
   });
 
   it("runs relevant-memory lookup concurrently with history compaction", async () => {

@@ -2,10 +2,7 @@ import type { EngineLLMClient } from "@miki/core/engine";
 import {
   createFetchLLMClient,
   createRegistryLLMClient,
-  configureLocalModels as configureLocalProviderModels,
   providerRegistry,
-  synchronizeLocalRuntimeForModel as synchronizeProviderRuntimeForModel,
-  type LocalRuntimeTransition,
   type ProviderRegistry,
 } from "@miki/core/plugins/providers";
 
@@ -30,23 +27,6 @@ export type AgentProviderRouteResolver = () => AgentProviderRoute | undefined
 export class ProviderGateway {
   constructor(private readonly registry: ProviderRegistry = providerRegistry) {}
 
-  /** Configure the built-in local provider from the Gateway's persisted model catalog. */
-  configureLocalModels(models: unknown[]): void {
-    configureLocalProviderModels(models);
-  }
-
-  /** Serialize local-provider model lifecycle changes through the Gateway boundary. */
-  synchronizeLocalRuntimeForModel(model: string): Promise<LocalRuntimeTransition> {
-    return synchronizeProviderRuntimeForModel(model);
-  }
-
-  isLocalProviderId(provider: unknown): boolean {
-    const normalized = String(provider ?? "").trim().toLowerCase();
-    const registered = this.registry.getPluginRegistry().get(normalized);
-    if (registered) return registered.manifest.capabilities.local === true;
-    return normalized.includes("llama")
-      || ["local", "local-llama", "llama-cpp", "llamacpp"].includes(normalized);
-  }
 
   createAgentClient(route: AgentProviderRoute): EngineLLMClient {
     const providerPlugin = this.registry.getPluginRegistry().get(route.providerId);

@@ -1,0 +1,280 @@
+D:\Miki-clean-source>tree
+Folder PATH listing for volume New Volume
+Volume serial number is 5018-C59F
+D:.
+├───.github
+│   └───workflows
+├───bin
+├───config
+│   └───data
+├───data
+│   ├───backups
+│   ├───Cache
+│   │   ├───actions
+│   │   ├───events
+│   │   ├───plans
+│   │   ├───recovery
+│   │   ├───todo
+│   │   ├───user-input
+│   │   └───verification
+│   ├───downloaded-skills
+│   ├───memory
+│   ├───plugins
+│   │   └───installed
+│   ├───process-logs
+│   ├───Runtime
+│   │   └───Goals
+│   │       ├───autonomy-ambient-10137a402963d342a2c2d3858a88b01b
+│   │       ├───autonomy-ambient-12b10bf91e825a731bed0e05304d9978
+│   │       ├───autonomy-ambient-1847ced02f43ec346d366c1f8db50b48
+│   │       ├───autonomy-ambient-1e3537ea061942d629b0da930b7311f9
+│   │       ├───autonomy-ambient-2e8610c857bd28f8c8ef5eef00967f1c
+│   │       ├───autonomy-ambient-40002077d1846916c6e02bbd6e5c78d1
+│   │       ├───autonomy-ambient-43a518f991ace95e0087ab1f2eaef147
+│   │       ├───autonomy-ambient-43d7bc5ac95acd91f194bbf9c85233bf
+│   │       ├───autonomy-ambient-4430216ea15a3065d46e2277bccf915d
+│   │       ├───autonomy-ambient-4ababb54db06a954cc6570b51f86d7c8
+│   │       ├───autonomy-ambient-5c7ccee48f766a148355830321f38134
+│   │       ├───autonomy-ambient-66ad9b50beef914673a7f0066888a12a
+│   │       ├───autonomy-ambient-6d7198a21b671c491c0b36a323ed2a67
+│   │       ├───autonomy-ambient-6ec074118b1fa08aeb1bb80a7e809fd3
+│   │       ├───autonomy-ambient-8084624d18862758e1410644eead5147
+│   │       ├───autonomy-ambient-81479a233296c784d28500f4881679cf
+│   │       ├───autonomy-ambient-8c20c5f836a9b827829a37d2454dd8a0
+│   │       ├───autonomy-ambient-919e6f2b185653823af0dd24e65406ad
+│   │       ├───autonomy-ambient-9e840a86a6b695a3ecfe7060d7895ee4
+│   │       ├───autonomy-ambient-a4716afc0ee83620bf719499046aa504
+│   │       ├───autonomy-ambient-a57f50888d7cb1b3375bcf63cada9a56
+│   │       ├───autonomy-ambient-aa7227a8ad2833bbe39223530e9043e7
+│   │       ├───autonomy-ambient-ac2d07ca9377bf3f5a88d925a88df017
+│   │       ├───autonomy-ambient-ae20633968455fa17c97ec7afabc533f
+│   │       ├───autonomy-ambient-ae3040902693072aec2db7a8549f7c6d
+│   │       ├───autonomy-ambient-b0c1a043505b22d5a18141280440e9bc
+│   │       ├───autonomy-ambient-cf3f26141bb087f86c1ac734dcfd22cc
+│   │       ├───autonomy-ambient-e9a37e8f68715a19befcb31702fc5071
+│   │       ├───autonomy-ambient-f60353dfffe0f86c3a4efed10e548d60
+│   │       ├───autonomy-goal-1-1796546551881
+│   │       ├───autonomy-goal-1-1796547179246
+│   │       ├───autonomy-goal-1-1796547308919
+│   │       ├───autonomy-goal-1-1796548502677
+│   │       ├───autonomy-goal-1-1796548605086
+│   │       ├───autonomy-goal-1-1796548683153
+│   │       ├───autonomy-goal-1-1796548784737
+│   │       ├───autonomy-goal-1-1796548977288
+│   │       ├───autonomy-goal-1-1796549071079
+│   │       ├───autonomy-goal-1-1796549167295
+│   │       ├───autonomy-goal-1-1796553133894
+│   │       ├───autonomy-goal-1-1796554267759
+│   │       ├───autonomy-goal-1-1796556203064
+│   │       ├───autonomy-goal-1-1796557179653
+│   │       ├───autonomy-goal-1-1796557544511
+│   │       ├───run_5e3835eb-63f6-4625-9572-ab411b167ff9
+│   │       ├───run_5f3d3d91-b1bc-4510-bb96-8ee68631ae3d
+│   │       ├───run_f09e3c55-2196-4851-a4cd-2dd533077999
+│   │       └───run_fd89bfe9-9322-4d88-8e69-1ef68ca79f7d
+│   └───skills
+├───deploy
+│   ├───linux
+│   │   └───systemd
+│   ├───macos
+│   ├───reverse-proxy
+│   ├───systemd
+│   └───windows
+├───identity
+│   ├───.wal
+│   ├───agents
+│   │   ├───forge
+│   │   ├───miki
+│   │   ├───sage
+│   │   └───scout
+│   └───memory
+├───packages
+│   ├───cli
+│   │   ├───scripts
+│   │   └───src
+│   ├───config
+│   │   └───src
+│   ├───core
+│   │   ├───scripts
+│   │   ├───src
+│   │   │   ├───api
+│   │   │   ├───autonomy
+│   │   │   ├───control
+│   │   │   ├───engine
+│   │   │   │   └───__tests__
+│   │   │   ├───hooks
+│   │   │   ├───mcp
+│   │   │   │   └───contracts
+│   │   │   ├───messaging
+│   │   │   ├───observability
+│   │   │   ├───permissions
+│   │   │   ├───plugins
+│   │   │   │   ├───browser
+│   │   │   │   │   └───extension
+│   │   │   │   ├───code-execution
+│   │   │   │   │   └───runtime
+│   │   │   │   ├───computer-use
+│   │   │   │   ├───providers
+│   │   │   │   │   ├───builtin
+│   │   │   │   │   │   └───gemini
+│   │   │   │   │   └───sdk
+│   │   │   │   ├───sdk
+│   │   │   │   ├───skills
+│   │   │   │   │   ├───catalog
+│   │   │   │   │   │   ├───ai-collaboration
+│   │   │   │   │   │   │   ├───accessibility
+│   │   │   │   │   │   │   ├───concise-prompt
+│   │   │   │   │   │   │   ├───css-styling
+│   │   │   │   │   │   │   ├───find-skills
+│   │   │   │   │   │   │   ├───frontend-frameworks
+│   │   │   │   │   │   │   ├───html-semantic
+│   │   │   │   │   │   │   ├───javascript
+│   │   │   │   │   │   │   ├───memory-management
+│   │   │   │   │   │   │   ├───rag-context
+│   │   │   │   │   │   │   ├───responsive-design
+│   │   │   │   │   │   │   ├───semantic-summarization
+│   │   │   │   │   │   │   ├───skills-creator
+│   │   │   │   │   │   │   ├───skills-finder
+│   │   │   │   │   │   │   ├───skills-use
+│   │   │   │   │   │   │   ├───structured-output
+│   │   │   │   │   │   │   ├───testing-debugging
+│   │   │   │   │   │   │   ├───user-centered-design
+│   │   │   │   │   │   │   ├───visual-design
+│   │   │   │   │   │   │   └───wireframing
+│   │   │   │   │   │   ├───find-skills
+│   │   │   │   │   │   ├───github
+│   │   │   │   │   │   │   ├───codebase-inspection
+│   │   │   │   │   │   │   ├───github-auth
+│   │   │   │   │   │   │   ├───github-code-review
+│   │   │   │   │   │   │   │   └───references
+│   │   │   │   │   │   │   ├───github-issues
+│   │   │   │   │   │   │   │   └───templates
+│   │   │   │   │   │   │   ├───github-pr-workflow
+│   │   │   │   │   │   │   │   ├───references
+│   │   │   │   │   │   │   │   └───templates
+│   │   │   │   │   │   │   └───github-repo-management
+│   │   │   │   │   │   │       └───references
+│   │   │   │   │   │   ├───goal-completion
+│   │   │   │   │   │   ├───research
+│   │   │   │   │   │   │   ├───arxiv
+│   │   │   │   │   │   │   │   └───scripts
+│   │   │   │   │   │   │   ├───blogwatcher
+│   │   │   │   │   │   │   ├───llm-wiki
+│   │   │   │   │   │   │   ├───polymarket
+│   │   │   │   │   │   │   │   ├───references
+│   │   │   │   │   │   │   │   └───scripts
+│   │   │   │   │   │   │   └───research-paper-writing
+│   │   │   │   │   │   │       ├───references
+│   │   │   │   │   │   │       └───templates
+│   │   │   │   │   │   │           ├───aaai2026
+│   │   │   │   │   │   │           ├───acl
+│   │   │   │   │   │   │           ├───colm2025
+│   │   │   │   │   │   │           ├───iclr2026
+│   │   │   │   │   │   │           ├───icml2026
+│   │   │   │   │   │   │           └───neurips2025
+│   │   │   │   │   │   ├───social-media
+│   │   │   │   │   │   │   └───xurl
+│   │   │   │   │   │   └───software-development
+│   │   │   │   │   │       ├───node-inspect-debugger
+│   │   │   │   │   │       ├───plan
+│   │   │   │   │   │       ├───python-debugpy
+│   │   │   │   │   │       ├───requesting-code-review
+│   │   │   │   │   │       ├───spike
+│   │   │   │   │   │       ├───systematic-debugging
+│   │   │   │   │   │       ├───test-driven-development
+│   │   │   │   │   │       └───writing-plans
+│   │   │   │   │   ├───installer
+│   │   │   │   │   │   └───src
+│   │   │   │   │   │       ├───installer
+│   │   │   │   │   │       ├───registry
+│   │   │   │   │   │       ├───utils
+│   │   │   │   │   │       └───__tests__
+│   │   │   │   │   │           ├───registry
+│   │   │   │   │   │           ├───sources
+│   │   │   │   │   │           └───utils
+│   │   │   │   │   └───manager
+│   │   │   │   │       └───__tests__
+│   │   │   │   └───tools
+│   │   │   ├───runtime-fetch
+│   │   │   ├───self-improvement
+│   │   │   ├───services
+│   │   │   ├───sessions
+│   │   │   ├───tasks
+│   │   │   └───__mocks__
+│   │   └───__tests__
+│   │       ├───plugins
+│   │       └───providers
+│   ├───gateway
+│   │   └───src
+│   │       ├───agent
+│   │       ├───channels
+│   │       ├───chat
+│   │       ├───config
+│   │       ├───files
+│   │       ├───memory
+│   │       ├───monitoring
+│   │       ├───plugins
+│   │       │   └───tools
+│   │       ├───providers
+│   │       ├───runtime
+│   │       └───security
+│   ├───memory
+│   │   ├───data_test
+│   │   ├───scripts
+│   │   └───src
+│   │       ├───core
+│   │       ├───file-memory
+│   │       └───test
+│   ├───sqlite
+│   └───ui
+│       ├───frontend
+│       │   ├───public
+│       │   └───src
+│       │       ├───api
+│       │       ├───app
+│       │       │   ├───layout
+│       │       │   └───providers
+│       │       ├───assets
+│       │       ├───features
+│       │       │   ├───activity
+│       │       │   ├───agent
+│       │       │   │   ├───hub
+│       │       │   │   └───plugins
+│       │       │   │       ├───skills
+│       │       │   │       └───tools
+│       │       │   ├───auth
+│       │       │   ├───channels
+│       │       │   │   ├───channel-forms
+│       │       │   │   └───components
+│       │       │   ├───chat
+│       │       │   │   └───components
+│       │       │   │       └───workspace
+│       │       │   ├───config
+│       │       │   │   └───components
+│       │       │   ├───health
+│       │       │   │   └───components
+│       │       │   ├───models
+│       │       │   │   └───components
+│       │       │   ├───monitor
+│       │       │   └───plugins
+│       │       ├───hooks
+│       │       ├───i18n
+│       │       │   └───locales
+│       │       ├───lib
+│       │       ├───pages
+│       │       ├───routes
+│       │       │   ├───agent
+│       │       │   └───channels
+│       │       ├───shared
+│       │       │   ├───feedback
+│       │       │   ├───forms
+│       │       │   ├───navigation
+│       │       │   └───ui
+│       │       ├───store
+│       │       └───theme
+│       └───legacy-go-compat
+│           └───winres
+└───scripts
+    └───autonomy-verify
+
+D:\Miki-clean-source>

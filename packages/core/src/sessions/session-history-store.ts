@@ -1,6 +1,6 @@
 import * as fs from "fs";
 import * as path from "path";
-import Database from "better-sqlite3";
+import Database from "@miki/sqlite";
 import type {
   ChatAttachment,
   ChatMessage,

@@ -1,4 +1,4 @@
-const Database = require("better-sqlite3");
+const Database = require("@miki/sqlite");
 const path = require("path");
 
 const dbPath = process.argv[2] || path.resolve("data/agent-memory.db");

@@ -1,4 +1,4 @@
-import Database from "better-sqlite3"
+import Database from "@miki/sqlite"
 import { RecoveryLearning, classifyIncident } from "./recovery-learning.js"
 import { RecoveryManager, ensureRecoverySchema, type RecoveryIncident } from "./recovery-manager.js"
 

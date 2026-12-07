@@ -23,6 +23,7 @@ type Config = {
   liteLLMPort: number;
   debug: boolean;
   plain: boolean;
+  full: boolean;
 };
 
 function readVersion(): string {
@@ -76,6 +77,7 @@ function parseConfig(args: string[]): Config {
     liteLLMPort: numberEnv("LITELLM_PORT", 4000),
     debug: false,
     plain: false,
+    full: false,
   };
   for (let index = 0; index < args.length; index += 1) {
     const arg = args[index]?.trim() || "";
@@ -83,8 +85,10 @@ function parseConfig(args: string[]): Config {
     else if (["help", "-h", "--help"].includes(arg)) config.command = "help";
     else if (["version", "-v", "--version"].includes(arg)) config.command = "version";
     else if (["doctor", "install", "uninstall"].includes(arg)) config.command = arg;
+    else if (arg === "stop" || arg === "resume") config.command = arg;
     else if (arg === "weke") config.command = "weke";
     else if (arg === "--debug" || arg === "-d") config.debug = true;
+    else if (arg === "--full") config.full = true;
     else if (arg === "--plain") config.plain = true;
     else if (arg === "--host" || arg === "--port") {
       const value = args[++index];
@@ -234,8 +238,39 @@ async function runPlain(config: Config): Promise<number> {
 
 async function runDashboard(config: Config): Promise<number> { const runtime = new Runtime(config); await runtime.start(); if (runtime.currentState === "error") { console.error(`Miki: ${runtime.lastError}`); return 1; } if (!process.stdin.isTTY || !process.stdout.isTTY) return runPlain(config); const stdin = process.stdin; stdin.setRawMode?.(true); stdin.resume(); stdin.setEncoding("utf8"); let selected = 0; let logsFocused = false; let confirmQuit = false; const actions = ["Start / Stop", "Restart", "Logs", "Shutdown"]; const render = () => { process.stdout.write("\x1b[2J\x1b[H"); const state = runtime.currentState.toUpperCase(); console.log(` MIKI  [${state}]  ${runtime.dashboardUrl}  uptime ${formatUptime(runtime.uptime)}`); console.log("─".repeat(Math.max(40, process.stdout.columns || 80))); actions.forEach((action, index) => console.log(`${!logsFocused && selected === index ? "❯" : " "} ${action}`)); console.log("\n Live logs"); console.log(runtime.recentLogs.slice(-12).join("\n") || "Waiting for runtime output..."); console.log(`\n ${confirmQuit ? "Shutdown Miki? Enter confirms, Esc cancels" : logsFocused ? "Tab menu · PgUp/PgDown/Home/End scroll · Q quit" : "Up/Down navigate · Enter action · Tab logs · Q quit"}`); }; const draw = () => render(); const onLog = () => draw(); runtime.onLog(onLog); const onData = async (key: string) => { if (confirmQuit) { if (["\r", " ", "y", "q", "\u0003"].includes(key)) { stdin.off("data", onData); stdin.setRawMode?.(false); await runtime.stop(); process.stdout.write("\n"); process.exit(0); } if (key === "\u001b") confirmQuit = false; draw(); return; } if (key === "q" || key === "\u0003" || key === "\u001b") confirmQuit = true; else if (key === "\t") logsFocused = !logsFocused; else if (!logsFocused && key === "\u001b[A") selected = Math.max(0, selected - 1); else if (!logsFocused && key === "\u001b[B") selected = Math.min(actions.length - 1, selected + 1); else if (key === "\r" || key === " ") { if (selected === 0) await (runtime.currentState === "running" || runtime.currentState === "starting" ? runtime.stop() : runtime.start()); else if (selected === 1) await runtime.restart(); else if (selected === 3) confirmQuit = true; } draw(); }; stdin.on("data", onData); const timer = setInterval(draw, 1000); draw(); return new Promise((resolvePromise) => process.once("exit", () => { clearInterval(timer); stdin.setRawMode?.(false); resolvePromise(0); })); }
 
-function printHelp(): void { console.log(`Miki — modern TypeScript runtime CLI\n\nUsage:\n  miki [start] [options]    Start the dashboard and managed gateway\n  miki doctor                Inspect the local runtime\n  miki install               Prepare workspace directories\n  miki uninstall             Remove registration (keeps data)\n  miki version               Print version\n  miki weke                  Show readiness status\n\nOptions:\n  --host <host>              Gateway bind host\n  --port <port>              Gateway port\n  --debug                    Enable debug logging\n  --plain                    Disable the interactive terminal dashboard\n  -h, --help                 Show this help\n\nInteractive keys: ↑/↓ select, Enter activate, Tab logs, q quit.`); }
+/** Pause or resume autonomous work through the gateway's local-only control endpoint. The gateway keeps serving chat. */
+async function runControl(config: Config): Promise<number> {
+  const action = config.command === "stop" ? "pause" : "resume";
+  const url = `http://${config.host}:${config.port}/api/local/autonomy`;
+  try {
+    const response = await fetch(url, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ action }),
+      signal: AbortSignal.timeout(5_000),
+    });
+    const body = await response.json().catch(() => ({})) as { paused?: boolean; error?: string };
+    if (!response.ok) {
+      console.error(`Miki: ${body.error || `the gateway answered HTTP ${response.status}`}`);
+      return 1;
+    }
+    console.log(action === "pause"
+      ? "Miki: autonomous work is paused. The gateway stays up, so chat and the dashboard keep working."
+      : "Miki: autonomous work is resumed.");
+    if (action === "pause" && config.full) {
+      const shutdown = await fetch(`http://${config.host}:${config.port}/api/gateway/shutdown`, { method: "POST", signal: AbortSignal.timeout(5_000) });
+      console.log(shutdown.ok ? "Miki: gateway shutdown requested." : `Miki: the gateway did not accept the shutdown request (HTTP ${shutdown.status}).`);
+      return shutdown.ok ? 0 : 1;
+    }
+    return 0;
+  } catch (error) {
+    console.error(`Miki: could not reach the gateway at ${url} (${error instanceof Error ? error.message : String(error)})`);
+    return 1;
+  }
+}
 
-async function main(): Promise<number> { try { const config = parseConfig(process.argv.slice(2)); if (config.command === "help") { printHelp(); return 0; } if (config.command === "version") { console.log(VERSION); return 0; } if (config.command === "weke") { console.log("miki weke: ready (runtime services are not started by this command)"); return 0; } if (config.command === "doctor") { console.log(`Miki doctor\n  Node     ${process.version}\n  Gateway  ${existsSync(config.gatewayEntry) ? "found" : "missing"}\n  Runtime  ${config.runtimeRoot}\n  Host     ${config.host}:${config.port}`); return existsSync(config.gatewayEntry) ? 0 : 1; } if (config.command === "install") { ["data", "logs", "config"].forEach((dir) => mkdirSync(join(config.workspaceDir, dir), { recursive: true, mode: 0o700 })); console.log(`Workspace ready: ${config.workspaceDir}`); return 0; } if (config.command === "uninstall") { console.log("Miki uninstall: workspace data retained. Use a separate explicit cleanup command to delete it."); return 0; } return config.plain || !process.stdout.isTTY ? runPlain(config) : runDashboard(config); } catch (error) { console.error(`Miki: ${error instanceof Error ? error.message : String(error)}`); console.error("Run `miki help` for usage."); return 1; } }
+function printHelp(): void { console.log(`Miki — modern TypeScript runtime CLI\n\nUsage:\n  miki [start] [options]    Start the dashboard and managed gateway\n  miki stop                  Pause autonomous work (the gateway keeps serving chat)\n  miki resume                Resume autonomous work\n  miki doctor                Inspect the local runtime\n  miki install               Prepare workspace directories\n  miki uninstall             Remove registration (keeps data)\n  miki version               Print version\n  miki weke                  Show readiness status\n\nOptions:\n  --host <host>              Gateway bind host\n  --port <port>              Gateway port\n  --full                    With "miki stop": also shut the gateway down\n  --debug                    Enable debug logging\n  --plain                    Disable the interactive terminal dashboard\n  -h, --help                 Show this help\n\nInteractive keys: ↑/↓ select, Enter activate, Tab logs, q quit.`); }
+
+async function main(): Promise<number> { try { const config = parseConfig(process.argv.slice(2)); if (config.command === "help") { printHelp(); return 0; } if (config.command === "version") { console.log(VERSION); return 0; } if (config.command === "weke") { console.log("miki weke: ready (runtime services are not started by this command)"); return 0; } if (config.command === "doctor") { console.log(`Miki doctor\n  Node     ${process.version}\n  Gateway  ${existsSync(config.gatewayEntry) ? "found" : "missing"}\n  Runtime  ${config.runtimeRoot}\n  Host     ${config.host}:${config.port}`); return existsSync(config.gatewayEntry) ? 0 : 1; } if (config.command === "install") { ["data", "logs", "config"].forEach((dir) => mkdirSync(join(config.workspaceDir, dir), { recursive: true, mode: 0o700 })); console.log(`Workspace ready: ${config.workspaceDir}`); return 0; } if (config.command === "stop" || config.command === "resume") return runControl(config); if (config.command === "uninstall") { console.log("Miki uninstall: workspace data retained. Use a separate explicit cleanup command to delete it."); return 0; } return config.plain || !process.stdout.isTTY ? runPlain(config) : runDashboard(config); } catch (error) { console.error(`Miki: ${error instanceof Error ? error.message : String(error)}`); console.error("Run `miki help` for usage."); return 1; } }
 
 process.exitCode = await main();

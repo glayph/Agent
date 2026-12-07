@@ -40,10 +40,10 @@ describe("parsePlanJson", () => {
       { title: "Summarize", dependsOn: [1] },
     ]);
   });
-  it("does not impose a default plan-step ceiling", () => {
+  it("applies the finite default plan-step ceiling", () => {
     const rawSteps = Array.from({ length: 30 }, (_, index) => ({ title: `Step ${index + 1}` }));
     const steps = parsePlanJson(JSON.stringify({ steps: rawSteps }), known);
-    expect(steps).toHaveLength(30);
+    expect(steps).toHaveLength(12);
   });
   it("returns null for invalid replies", () => {
     expect(parsePlanJson("no json here", known)).toBeNull();
@@ -61,11 +61,21 @@ describe("createPlan", () => {
     expect(plan.source).toBe("llm");
     expect(plan.steps.map((s) => s.title)).toEqual(["Search", "Fix", "Test"]);
   });
-  it("does not truncate a long plan at an arbitrary default step count", async () => {
+  it("defaults missing dependency metadata to all prior steps without overriding explicit independence", async () => {
+    const { client } = scriptedLLM([{ text: JSON.stringify({ steps: [
+      { title: "Independent read", tool: "file_read", depends_on: [] },
+      { title: "Analyse result" },
+      { title: "Independent search", tool: "workspace_search", depends_on: [] },
+      { title: "Write the fix", tool: "file_write" },
+    ] }) }]);
+    const plan = await createPlan({ goal, llm: client, toolNames: ["file_read", "workspace_search", "file_write"] });
+    expect(plan.steps.map((step) => step.dependsOn ?? [])).toEqual([[], ["s1"], [], ["s1", "s2", "s3"]]);
+  });
+  it("bounds an oversized model plan to the default step ceiling", async () => {
     const steps = Array.from({ length: 30 }, (_, index) => ({ title: `Step ${index + 1}` }));
     const { client } = scriptedLLM([{ text: JSON.stringify({ steps }) }]);
     const plan = await createPlan({ goal, llm: client, toolNames: [] });
-    expect(plan.steps).toHaveLength(30);
+    expect(plan.steps).toHaveLength(12);
   });
   it("falls back to the minimal plan when the model fails or replies badly", async () => {
     const onFallback = jest.fn();

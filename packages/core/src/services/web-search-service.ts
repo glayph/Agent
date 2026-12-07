@@ -225,12 +225,6 @@ function configuredApiProviders(
   );
 }
 
-function isSensitiveQuery(query: string): boolean {
-  return /\b(api[_ -]?key|access[_ -]?token|password|secret|private[_ -]?key|otp|one[- ]time password|bearer)\b/i.test(
-    query,
-  );
-}
-
 function decodeDuckDuckGoUrl(value: string, endpoint: string): string | null {
   try {
     const parsed = new URL(value, endpoint);
@@ -593,10 +587,12 @@ export async function searchWeb(
   configDir: string,
   config: WebSearchConfig,
   query: string,
-  options: { maxResults?: unknown; mode?: unknown; provider?: unknown } = {},
+  options: { maxResults?: unknown; mode?: unknown; provider?: unknown; sensitive?: unknown } = {},
 ): Promise<WebSearchResponse> {
   const trimmedQuery = query.trim();
   if (!trimmedQuery) throw new Error("query parameter is required");
+  // Sensitivity is stated by the caller (the model judges it); no word list inspects the query.
+  const sensitiveQuery = options.sensitive === true;
   const requestedMode = normalizeMode(options.mode ?? config.execution_mode);
   const selectedProvider = String(
     options.provider || config.provider || config.current_service || "native",
@@ -615,7 +611,7 @@ export async function searchWeb(
   const cacheable =
     config.optimization?.cache_enabled !== false &&
     cacheTtlMs > 0 &&
-    !isSensitiveQuery(trimmedQuery);
+    !sensitiveQuery;
   const searchCacheKey = cacheKey(
     configDir,
     requestedMode,
@@ -704,7 +700,7 @@ export async function searchWeb(
       settings,
       snippetChars,
     );
-    if (local.results.length > 0 || isSensitiveQuery(trimmedQuery)) {
+    if (local.results.length > 0 || sensitiveQuery) {
       return remember(
         output(
           trimmedQuery,
@@ -717,7 +713,7 @@ export async function searchWeb(
       );
     }
   } catch {
-    if (isSensitiveQuery(trimmedQuery)) {
+    if (sensitiveQuery) {
       throw new Error(
         "Local search failed and cloud fallback is blocked for sensitive queries",
       );

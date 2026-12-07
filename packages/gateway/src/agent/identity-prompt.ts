@@ -27,15 +27,15 @@ function normalizeSpecialistId(value: string | undefined): string {
   return /^[a-z0-9][a-z0-9_-]{0,63}$/.test(candidate) ? candidate : "miki"
 }
 
-/** Everything the agent knows about itself lives in these markdown files; the code only loads them. */
+/** Everything the agent knows about itself lives in these plain-text files; the code only loads them. */
 function identityFilesFor(specialistId: string): IdentityFile[] {
   return [
-    { file: "SOUL.md", label: "SOUL.md", required: true },
-    { file: "TOOLS.md", label: "TOOLS.md", required: false },
-    { file: "AGENTS.md", label: "AGENTS.md", required: false },
-    { file: path.join("agents", specialistId, "AGENTS.md"), label: `agents/${specialistId}/AGENTS.md`, required: false },
-    { file: "USER.md", label: "USER.md", required: false },
-    { file: path.join("memory", "environment.md"), label: "memory/environment.md", required: false },
+    { file: "SOUL.txt", label: "SOUL.txt", required: true },
+    { file: "TOOLS.txt", label: "TOOLS.txt", required: false },
+    { file: "AGENTS.txt", label: "AGENTS.txt", required: false },
+    { file: path.join("agents", specialistId, "AGENTS.txt"), label: `agents/${specialistId}/AGENTS.txt`, required: false },
+    { file: "USER.txt", label: "USER.txt", required: false },
+    { file: path.join("memory", "environment.txt"), label: "memory/environment.txt", required: false },
   ]
 }
 
@@ -80,8 +80,11 @@ function readIdentityFiles(dirs: string[], specialistId = "miki"): string {
       continue
     }
     try {
-      const content = readFileSync(item.path, "utf8").trim()
-      if (content) parts.push(`# ${entry.label}\n${content}`)
+      const raw = readFileSync(item.path, "utf8")
+        .replace(/<!--[\s\S]*?-->/g, "")
+        .replace(/\n{3,}/g, "\n\n")
+        .trim()
+      if (raw) parts.push(`# ${entry.label}\n${raw}`)
       else if (entry.required) missingRequired.push(entry.file)
     } catch {
       // An unreadable optional/overridden file must not prevent the remaining
@@ -102,7 +105,7 @@ function readIdentityFiles(dirs: string[], specialistId = "miki"): string {
 
 /**
  * Build the identity prefix for each model run. Who the agent is, what it does and how it works is
- * written in the markdown files under `identity/` (see identityFilesFor); this function only adds what
+ * written in the text files under `identity/` (see identityFilesFor); this function only adds what
  * can change at run time: which tool groups are on, the live autonomy status and the configured persona.
  */
 export function buildIdentityContext(input: {
@@ -112,6 +115,8 @@ export function buildIdentityContext(input: {
   specialistId?: string
   /** Snapshot from the live supervisor; omitted means runtime state is unknown, not disabled. */
   autonomyRuntimeContext?: string
+  /** Hard character budget so identity + live state stay compact. */
+  maxChars?: number
 }): string {
   const status = new Map(input.groups.map((group) => [group.key, group.enabled]))
   const known = GROUP_ORDER.filter((key) => status.has(key))
@@ -119,16 +124,23 @@ export function buildIdentityContext(input: {
   const off = known.filter((key) => !status.get(key))
   const specialistId = normalizeSpecialistId(input.specialistId)
 
-  const parts: string[] = []
-  const files = readIdentityFiles(input.identityDirs ?? [], specialistId)
-  parts.push(files || "[No identity files found. Do not invent an identity or owner preferences.]")
-
   const live: string[] = ["# Live state"]
   if (known.length) live.push(`Tool groups on: ${on.join(", ") || "none"}. Off: ${off.join(", ") || "none"}. Do not bypass an off group.`)
   live.push(input.autonomyRuntimeContext?.trim() || "Autonomy status: unknown in this run.")
-  parts.push(live.join("\n"))
+  const liveBlock = live.join("\n")
 
   const persona = input.persona?.trim()
-  if (persona) parts.push(`# Persona\n${persona}`)
-  return parts.join("\n\n")
+  const personaBlock = persona ? `# Persona\n${persona}` : ""
+
+  const files = readIdentityFiles(input.identityDirs ?? [], specialistId)
+    || "[No identity files found. Do not invent an identity or owner preferences.]"
+
+  const maxChars = Math.max(400, input.maxChars ?? 2_400)
+  const fixedLen = liveBlock.length + (personaBlock ? personaBlock.length + 2 : 0) + 2
+  const filesBudget = Math.max(250, maxChars - fixedLen)
+  const boundedFiles = files.length > filesBudget
+    ? `${files.slice(0, Math.max(0, filesBudget - 24)).trimEnd()}\n…[identity trimmed]`
+    : files
+
+  return [boundedFiles, liveBlock, personaBlock].filter(Boolean).join("\n\n")
 }

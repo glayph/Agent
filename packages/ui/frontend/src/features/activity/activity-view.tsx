@@ -1,4 +1,4 @@
-import { IconActivity, IconAlertTriangle, IconBolt, IconBrain, IconCircleCheck, IconClock, IconLoader2, IconPlayerStop, IconRefresh, IconScreenShare, IconTrash } from "@tabler/icons-react"
+import { IconActivity, IconAlertTriangle, IconBolt, IconBrain, IconCircleCheck, IconClock, IconLoader2, IconPlayerPause, IconPlayerPlay, IconPlayerStop, IconRefresh, IconScreenShare, IconTrash } from "@tabler/icons-react"
 import { useAtomValue } from "jotai"
 import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { useTranslation } from "react-i18next"
@@ -27,7 +27,9 @@ import {
   getBackgroundJobs,
   getLearnedRules,
   getScheduledTasks,
+  pauseAutonomy,
   pauseScheduledTask,
+  resumeAutonomy,
   resumeScheduledTask,
   updateScheduledTask,
   type AutonomyStatus,
@@ -121,6 +123,7 @@ export function ActivityView() {
   }
   const [status, setStatus] = useState<AutonomyStatus | null>(null)
   const [statusError, setStatusError] = useState<string>()
+  const [autonomyBusy, setAutonomyBusy] = useState(false)
   const [autonomousActivity, setAutonomousActivity] = useState<AutonomousActivity | null>(null)
   const [autonomousActivityError, setAutonomousActivityError] = useState<string>()
   const [goalBusy, setGoalBusy] = useState<string>()
@@ -249,6 +252,20 @@ export function ActivityView() {
       setStatusError(error instanceof Error ? error.message : String(error))
     } finally {
       setGoalBusy(undefined)
+    }
+  }
+
+  const handleToggleAutonomy = async () => {
+    setAutonomyBusy(true)
+    setStatusError(undefined)
+    try {
+      const next = status?.paused ? await resumeAutonomy() : await pauseAutonomy()
+      if (next.autonomous) setStatus(next.autonomous)
+      else setStatus(await getAutonomyStatus())
+    } catch (error) {
+      setStatusError(error instanceof Error ? error.message : String(error))
+    } finally {
+      setAutonomyBusy(false)
     }
   }
 
@@ -709,6 +726,16 @@ export function ActivityView() {
               <span className={cn("size-2 rounded-full", systemOnline ? "bg-emerald-500" : "bg-amber-500")} aria-hidden="true" />
               {status?.paused ? "Paused" : systemOnline ? "Live" : "Stopped"}
             </span>
+            <button
+              type="button"
+              onClick={() => void handleToggleAutonomy()}
+              disabled={autonomyBusy}
+              title={status?.paused ? t("pages.activity.resume", { defaultValue: "Resume" }) : t("pages.activity.pause", { defaultValue: "Pause" })}
+              className="border-border bg-background/70 inline-flex items-center gap-1.5 rounded-md border px-2.5 py-1.5 text-xs shadow-sm transition-colors hover:bg-background disabled:opacity-50"
+            >
+              {status?.paused ? <IconPlayerPlay className="size-3.5" /> : <IconPlayerPause className={cn("size-3.5", autonomyBusy && "animate-pulse")} />}
+              {status?.paused ? t("pages.activity.resume", { defaultValue: "Resume" }) : t("pages.activity.pause", { defaultValue: "Pause" })}
+            </button>
             <button type="button" onClick={() => void refreshAll()} disabled={refreshBusy} className="border-border bg-background/70 inline-flex items-center gap-1.5 rounded-md border px-2.5 py-1.5 text-xs shadow-sm transition-colors hover:bg-background disabled:opacity-50">
               <IconRefresh className={cn("size-3.5", refreshBusy && "animate-spin")} />
               {refreshBusy ? "Refreshing…" : "Refresh"}

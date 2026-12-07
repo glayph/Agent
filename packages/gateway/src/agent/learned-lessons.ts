@@ -2,7 +2,7 @@ import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "
 import path from "node:path"
 
 /**
- * Writes what the agent learned from its own work into identity/AGENTS.md, under "Agent-Proposed
+ * Writes what the agent learned from its own work into identity/AGENTS.txt, under "Agent-Proposed
  * Additions", so every later model call reads it as part of who the agent is. The section is rewritten
  * from the current set of applied lessons (not appended forever), so the file, and therefore every
  * prompt, stays short.
@@ -17,14 +17,14 @@ export interface LessonOptions {
   now?: () => Date
 }
 
-/** First existing identity directory that has an AGENTS.md: the configured path, then <workspace>/identity. */
+/** First existing identity directory that has an AGENTS.txt: the configured path, then <workspace>/identity. */
 export function resolveIdentityDir(workspaceRoot: string, configuredPath?: string): string | undefined {
   const candidates = [
     ...(configuredPath?.trim() ? [path.resolve(workspaceRoot, configuredPath.trim())] : []),
     path.join(workspaceRoot, "identity"),
     path.join(workspaceRoot, "config", "identity"),
   ]
-  return candidates.find((dir) => existsSync(path.join(dir, "AGENTS.md")))
+  return candidates.find((dir) => existsSync(path.join(dir, "AGENTS.txt")))
 }
 
 function clean(line: string, maxChars: number): string {
@@ -32,11 +32,11 @@ function clean(line: string, maxChars: number): string {
 }
 
 /**
- * Replaces the lessons section of AGENTS.md with the given guidance lines (one per line, as returned by
+ * Replaces the lessons section of AGENTS.txt with the given guidance lines (one per line, as returned by
  * the learning engine). Returns true when the file changed.
  */
 export function syncLearnedLessons(identityDir: string, guidance: string, options: LessonOptions = {}): boolean {
-  const file = path.join(identityDir, "AGENTS.md")
+  const file = path.join(identityDir, "AGENTS.txt")
   if (!existsSync(file)) return false
   const maxLines = options.maxLines ?? 5
   const maxChars = options.maxChars ?? 220

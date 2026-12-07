@@ -48,7 +48,7 @@ for (const [id, relative] of [
   ["eslint", "node_modules/eslint/package.json"],
   ["jest", "node_modules/jest/package.json"],
   ["vitest", "node_modules/vitest/package.json"],
-  ["better-sqlite3", "node_modules/better-sqlite3/package.json"],
+  ["@miki/sqlite", "node_modules/@miki/sqlite/package.json"],
 ]) {
   const present = fs.existsSync(path.join(root, relative));
   checks.push(item(id, present ? "PASS" : "BLOCKED", present ? "Project dependency is installed." : `Missing ${relative}.`));
@@ -110,7 +110,7 @@ if (jsonOutput) {
 }
 
 const requiredChecks = checks.filter((check) => [
-  "node-runtime", "workspace-dependencies", "eslint", "jest", "vitest", "better-sqlite3",
+  "node-runtime", "workspace-dependencies", "eslint", "jest", "vitest", "@miki/sqlite",
 ].includes(check.id));
 const failedRequired = requiredChecks.some((check) => check.status !== "PASS");
 const failedComputer = requireComputer && !["PASS", "READY_FOR_TARGET_TEST"].includes(computerStatus);

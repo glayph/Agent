@@ -426,9 +426,11 @@ function stageNativeAndModels() {
     fs.existsSync(candidate),
   );
   if (!llamaSource) {
-    fail(
-      `Missing ${platformKey} ${llamaExecutableName}: ${llamaCandidates.join(", ")}`,
+    // llama.cpp is no longer vendored. Bundle a server only when the builder supplies one.
+    console.warn(
+      `No ${platformKey} ${llamaExecutableName} supplied (set MIKI_LLAMA_SERVER_BIN to bundle one); building without a bundled local model server.`,
     );
+    return;
   }
   const llamaDestination = path.join(runtimeDir, "native", llamaExecutableName);
   copyRequired(llamaSource, llamaDestination, `${platformKey} llama-server`);
@@ -570,33 +572,6 @@ function stageNodeRuntime() {
 
 function stageNotices() {
   const licensesDir = path.join(stageDir, "licenses");
-  const llamaLicenseCandidates = [
-    path.join(
-      root,
-      "packages",
-      "core",
-      "src",
-      "plugins",
-      "providers",
-      "builtin",
-      "llama.cpp",
-      "source",
-      "LICENSE",
-    ),
-  ];
-  const llamaLicense = llamaLicenseCandidates.find((candidate) =>
-    fs.existsSync(candidate),
-  );
-  if (!llamaLicense) {
-    fail(
-      `Missing llama.cpp/GGML license: ${llamaLicenseCandidates.join(", ")}`,
-    );
-  }
-  copyRequired(
-    llamaLicense,
-    path.join(licensesDir, "LLAMA_CPP_AND_GGML_LICENSE"),
-    "llama.cpp/GGML license",
-  );
   const notices = `# Agent Miki ${isWindows ? "Windows x64" : "Linux x64"} offline release notices
 
 This package ships the following third-party artifacts. Their licenses are included in the \`licenses/\` directory and remain separate from the Agent Miki MIT license.
@@ -604,7 +579,6 @@ This package ships the following third-party artifacts. Their licenses are inclu
 | Component | Shipped artifact | License/notice | Official source |
 | --- | --- | --- | --- |
 | Node.js | \`runtime/node/bin/${isWindows ? "node.exe" : "node"}\` (${nodeVersion}) | Node.js license and bundled-runtime notice | https://nodejs.org/dist/${nodeVersion}/${nodeArchiveName} |
-| llama.cpp / GGML | \`runtime/native/${llamaExecutableName}\` | MIT license | https://github.com/ggml-org/llama.cpp |
 `;
   writeText(path.join(stageDir, "THIRD_PARTY_NOTICES.md"), notices);
 }
@@ -769,10 +743,6 @@ function writeManifest() {
     [
       `runtime/node/bin/${isWindows ? "node.exe" : "node"}`,
       "Embedded Node.js runtime",
-    ],
-    [
-      `runtime/native/${llamaExecutableName}`,
-      "Bundled llama.cpp server executable",
     ],
     ["bin/miki-offline.js", "Portable launcher"],
     ["runtime/packages/gateway/dist/index.js", "Gateway build"],

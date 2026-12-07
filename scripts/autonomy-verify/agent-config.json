@@ -154,7 +154,7 @@
  "heartbeat": {
   "enabled": true,
   "interval_seconds": 20,
-  "checklist_path": "identity/HEARTBEAT.md",
+  "checklist_path": "identity/HEARTBEAT.txt",
   "checklist_tasks": {
    "enabled": true,
    "interval_seconds": 3600

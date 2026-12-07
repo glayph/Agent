@@ -83,14 +83,6 @@ const providers: Seed[] = [
     permissions: ["network", "secrets"],
     secrets: ["api_key"],
   },
-  {
-    id: "provider.llama-cpp",
-    name: "llama.cpp (local)",
-    capability: "ai-provider",
-    status: "partial",
-    description: "Local GGUF models served by the bundled llama.cpp runtime.",
-    permissions: ["filesystem-read", "shell"],
-  },
 ];
 
 const channels: Seed[] = [

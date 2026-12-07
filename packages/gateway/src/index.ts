@@ -15,7 +15,7 @@ import { fileURLToPath } from "node:url"
 import { mkdirSync, existsSync, readdirSync, readFileSync, writeFileSync, mkdirSync as makeDirSync, copyFileSync, chmodSync, appendFileSync, statSync } from "node:fs"
 import { createHash, randomBytes, randomUUID, scryptSync, timingSafeEqual } from "node:crypto"
 import { isIP } from "node:net"
-import Database from "better-sqlite3"
+import Database from "@miki/sqlite"
 import { WebSocketServer, type WebSocket } from "ws"
 import * as yaml from "js-yaml"
 import { createLastGoodFileReader } from "./config/last-good-file-reader.js"
@@ -51,9 +51,8 @@ import { consumeFeedbackRateLimit, feedbackLearningInput, feedbackNoteFor, findA
 import { SqliteMemoryIndex } from "./memory/memory-index.js"
 import { MemoryGovernanceStore } from "./memory/memory-governance.js"
 import { wrapAsyncRoutes } from "./runtime/async-route.js"
-import { describeResolution, interpretDefaultModel, normalizeProvider, probeModelProvider, resolveModel } from "./providers/model-resolution.js"
+import { describeResolution, interpretDefaultModel, isProviderCatalogReachable, normalizeProvider, probeModelProvider, resolveModel } from "./providers/model-resolution.js"
 import { startStallWatchdog } from "./runtime/stall-watchdog.js"
-import { createLocalRuntimeGate } from "./runtime/local-runtime-gate.js"
 import { listBuiltinPluginManifests } from "@miki/core/plugins"
 import { providerGateway } from "./providers/provider-gateway.js"
 import { createGatewayErrorMiddleware } from "./security/error-middleware.js"
@@ -633,7 +632,7 @@ const providerEnvironmentApiKey = (provider: unknown): string => {
 }
 const providerKeyOptional = (provider: unknown): boolean => {
   const normalized = String(provider || "").trim().toLowerCase()
-  return ["llama.cpp", "llama-cpp", "llamacpp", "local", "openai-compatible", "compatible", "openai_compatible"].includes(normalized)
+  return ["openai-compatible", "compatible", "openai_compatible"].includes(normalized)
 }
 const configuredModel = () => process.env.MIKI_MODEL || process.env.OPENAI_MODEL || interpretDefaultModel(process.env.DEFAULT_MODEL)?.model || (providerEnvironmentApiKey(process.env.MIKI_PROVIDER) ? "gpt-5-mini" : "")
 const providerDefaultApiBase = (provider: unknown) => {
@@ -641,7 +640,6 @@ const providerDefaultApiBase = (provider: unknown) => {
   if (normalized === "gemini" || normalized === "google") return process.env.GEMINI_BASE_URL || "https://generativelanguage.googleapis.com/v1beta/openai/"
   if (normalized === "openrouter" || normalized === "open-router") return "https://openrouter.ai/api/v1"
   if (normalized === "openai-compatible" || normalized === "compatible" || normalized === "openai_compatible") return process.env.OPENAI_COMPATIBLE_BASE_URL || "http://127.0.0.1:8000/v1"
-  if (normalized === "llama.cpp" || normalized === "llama-cpp" || normalized === "llamacpp" || normalized === "local") return process.env.MIKI_LLAMA_BASE_URL || "http://127.0.0.1:39200/v1"
   if (normalized === "openai" || normalized === "gpt" || normalized === "chatgpt") return "https://api.openai.com/v1"
   return ""
 }
@@ -668,8 +666,6 @@ const modelPayload = (row: { id: number; payload: string; is_default: number }) 
   // Same resolver the chat runtime uses, so the Models page can never claim a
   // model is available while chat reports "No model is configured".
   const resolved = resolveModel([{ payload: raw, isDefault: row.is_default === 1 }])
-  const local = isRecord(raw.local) ? raw.local : undefined
-  const localConfigured = String(raw.provider || "").toLowerCase().includes("llama") && Boolean(local?.model_path)
   // Never send the secret or its vault reference to the UI.
   const publicPayload = { ...source }
   delete publicPayload.api_key
@@ -681,7 +677,7 @@ const modelPayload = (row: { id: number; payload: string; is_default: number }) 
     index: row.id, ...publicPayload, model_name: resolved.modelName, model: resolved.model, api_base: resolved.baseUrl,
     api_key: "", api_key_set: keySet, key_status: resolved.keyCheck.status, ...(resolved.reason ? { status_reason: resolved.reason } : {}),
     enabled: raw.enabled !== false, available: configured,
-    status: configured ? (keySet || localConfigured ? "available" : "configured") : "unconfigured",
+    status: configured ? (keySet ? "available" : "configured") : "unconfigured",
     is_default: row.is_default === 1, is_virtual: false,
   }
 }
@@ -718,7 +714,7 @@ const migrateLegacyModelKeys = async (): Promise<void> => {
 }
 await migrateLegacyModelKeys()
 const envModel = () => {
-  const provider = process.env.MIKI_PROVIDER || interpretDefaultModel(process.env.DEFAULT_MODEL)?.provider || "openai-compatible"
+  const provider = process.env.MIKI_PROVIDER || interpretDefaultModel(process.env.DEFAULT_MODEL)?.provider || "openai"
   return {
     model_name: configuredModel(),
     model: configuredModel(),
@@ -780,22 +776,6 @@ const providerOptions = () => [
     common_models: ["gemini-3-flash-preview", "gemini-3.1-pro-preview"],
     aliases: ["google"],
   },
-  {
-    id: "llama.cpp",
-    display_name: "llama.cpp Local",
-    icon_slug: "llama",
-    domain: "127.0.0.1",
-    default_api_base: process.env.MIKI_LLAMA_BASE_URL || "http://127.0.0.1:39200/v1",
-    empty_api_key_allowed: true,
-    create_allowed: true,
-    default_model_allowed: true,
-    supports_fetch: false,
-    local: true,
-    auth_method_locked: true,
-    default_auth_method: "local",
-    common_models: ["local-model"],
-    aliases: ["llama-cpp", "llamacpp", "local"],
-  },
 ]
 const storedEntries = () => storedModels().map((row) => ({ id: row.id, payload: hydrateStoredModel(row.id, JSON.parse(row.payload) as Record<string, unknown>), isDefault: row.is_default === 1 }))
 /** What chat will actually run right now (stored default, or environment fallback). */
@@ -812,14 +792,19 @@ const probeModelForHealth = async (): Promise<ModelProbeResult> => {
     const local = /^https?:\/\/(127\.0\.0\.1|localhost|\[::1\])(:|\/|$)/i.test(resolved.baseUrl)
     // A local llama server answers 503 while it is still loading the model: that is "starting", not "broken".
     const loading = local && probe.status === 503
-    const catalogReachable = probe.reachable && probe.state === "ok"
+    // The provider ANSWERED, so the host is reachable even when it answered with an error status (429/5xx).
+    // Only a transport failure is an outage; a rejected key is a configuration problem worth reporting.
+    // Treating a rate limit as "not reachable" opened a recovery incident on every quota error, and closing that
+    // incident replayed the unanswered messages, which spent even more of the exhausted quota.
+    const catalogReachable = isProviderCatalogReachable(probe)
+    const rateLimited = probe.status === 429
     lastModelCatalogErrorAt = catalogReachable ? null : new Date().toISOString()
     const completion = lastModelCompletionTest
       && lastModelCompletionTest.provider.toLowerCase() === String(resolved.provider).toLowerCase()
       && normalizedHealthModel(lastModelCompletionTest.model) === normalizedHealthModel(resolved.modelName || resolved.model)
       ? lastModelCompletionTest
       : null
-    return { configured: true, reachable: catalogReachable, catalogReachable, completionReachable: completion?.reachable ?? null, entitlementBlocked: completion?.entitlementBlocked ?? null, lastErrorAt: completion?.lastErrorAt ?? lastModelCatalogErrorAt, loading, detail: loading ? "The local model server is still loading." : probe.detail }
+    return { configured: true, reachable: catalogReachable, catalogReachable, completionReachable: completion?.reachable ?? null, entitlementBlocked: completion?.entitlementBlocked ?? null, lastErrorAt: completion?.lastErrorAt ?? lastModelCatalogErrorAt, loading, rateLimited, detail: loading ? "The local model server is still loading." : rateLimited ? "The provider answered with HTTP 429: the quota or rate limit is exhausted." : probe.detail }
   } catch (error) {
     lastModelCatalogErrorAt = new Date().toISOString()
     return { configured: true, reachable: false, catalogReachable: false, completionReachable: null, entitlementBlocked: null, lastErrorAt: lastModelCatalogErrorAt, detail: error instanceof Error ? error.message : String(error) }
@@ -835,44 +820,6 @@ const effectiveModel = () => {
     ? { index: 0, ...envModel(), model_name: resolved.modelName, model: resolved.model, api_key: "", available: resolved.configured, status: resolved.configured ? (resolved.keyCheck.status === "valid" ? "available" : "configured") : "unconfigured", key_status: resolved.keyCheck.status, is_default: true, is_virtual: true }
     : null
 }
-// The llama.cpp runtime (core) is the only owner of the local server. It is told about the stored models after every
-// change, and it starts or stops the server for the default model. Starts run in the background; the result is logged.
-const refreshLocalRuntimeConfig = (): void => {
-  try {
-    providerGateway.configureLocalModels(storedModels().map((row) => JSON.parse(row.payload) as Record<string, unknown>))
-  } catch (error) {
-    appendGatewayLog(`Local model list not updated: ${error instanceof Error ? error.message : String(error)}`)
-  }
-}
-let localRuntimeSyncGeneration = 0
-let localRuntimeSyncTail: Promise<void> = Promise.resolve()
-// Declared before the startup sync is queued so the promise reference is initialized.
-let pendingLocalRuntimeSync: Promise<void> | undefined
-const syncLocalRuntimeForDefault = (reason: string): void => {
-  const model = currentResolution().model
-  if (!model) return
-  const generation = ++localRuntimeSyncGeneration
-  const task = localRuntimeSyncTail.catch(() => undefined).then(async () => {
-    // Existing runs own their already-resolved provider client. Keep the old local
-    // process alive until they finish; new runs wait through beforeRunModel above.
-    while (agent.activeRunCount() > 0) {
-      await new Promise<void>((resolve) => setTimeout(resolve, 100))
-      if (generation !== localRuntimeSyncGeneration) return
-    }
-    if (generation !== localRuntimeSyncGeneration) return
-    const transition = await providerGateway.synchronizeLocalRuntimeForModel(model)
-    appendGatewayLog(`Local runtime (${reason}): ${transition.action}${transition.error ? ` - ${transition.error}` : ""}`)
-  }).catch((error: unknown) => {
-    appendGatewayLog(`Local runtime (${reason}) failed: ${error instanceof Error ? error.message : String(error)}`)
-  })
-  localRuntimeSyncTail = task
-  pendingLocalRuntimeSync = task
-  void task.finally(() => {
-    if (pendingLocalRuntimeSync === task) pendingLocalRuntimeSync = undefined
-  })
-}
-refreshLocalRuntimeConfig()
-syncLocalRuntimeForDefault("startup")
 
 app.get("/api/models", (_req, res) => {
   const rows = storedModels()
@@ -888,7 +835,7 @@ app.get("/api/models", (_req, res) => {
 const providerModelIds = async (base: string, key: string, provider = "openai"): Promise<string[] | undefined> => {
   if (!base) return undefined
   try {
-    const response = await safeProviderFetch(`${base.replace(/\/+$/, "")}/models`, { headers: key ? { Authorization: `Bearer ${key}` } : {}, signal: AbortSignal.timeout(8_000) }, { allowPrivateNetwork: isLocalProvider(provider, base), timeoutMs: 8_000 })
+    const response = await safeProviderFetch(`${base.replace(/\/+$/, "")}/models`, { headers: key ? { Authorization: `Bearer ${key}` } : {}, signal: AbortSignal.timeout(8_000) }, { allowPrivateNetwork: /^https?:\/\/(127\.0\.1|localhost|\[::1\])(?::|\/|$)/i.test(base), timeoutMs: 8_000 })
     if (!response.ok) return undefined
     const body = await response.json().catch(() => ({})) as { data?: Array<{ id?: unknown }>; models?: Array<{ name?: unknown }> }
     const ids = [
@@ -916,15 +863,6 @@ app.post("/api/models", (req, res) => {
   const payload = { ...(req.body as Record<string, unknown>) }
   const model = String(payload.model || payload.model_name || "").trim()
   if (!model) return res.status(400).json({ error: "model is required" })
-  // A GGUF/local runtime is self-describing. Do not make callers repeat the
-  // provider or bundled llama-server endpoint when the local model config is
-  // present; an explicit provider/base URL still wins for advanced use cases.
-  const localPayload = isRecord(payload.local) && String(payload.local.runtime || "").toLowerCase() === "llama.cpp"
-  const providerFromModel = /^(?:llama\.cpp|llama-cpp|llamacpp|local)\//i.test(model)
-  if (payload.provider === undefined && (localPayload || providerFromModel)) payload.provider = "llama.cpp"
-  if (isLocalProvider(String(payload.provider || ""), String(payload.api_base || "")) && !payload.api_base) {
-    payload.api_base = providerDefaultApiBase("llama.cpp")
-  }
   const key = typeof payload.api_key === "string" ? payload.api_key.trim() : ""
   delete payload.api_key
   delete payload.api_key_ref
@@ -942,8 +880,6 @@ app.post("/api/models", (req, res) => {
       return id
     })()
     modelConfigVersion += 1
-    refreshLocalRuntimeConfig()
-    if (!existing) syncLocalRuntimeForDefault("first model created")
     autonomy.wake({ forceAmbient: !existing })
     return res.json({ status: "created", index, default_model: existing ? undefined : model, ...modelMutationState() })
   } catch (error) {
@@ -970,7 +906,7 @@ app.put("/api/models/:index", async (req, res) => {
   // P1: a changed provider or API address is a new host. The saved key belongs to the old one and is never sent there.
   const hostChanged = providerChanged || apiOrigin(baseAfter) !== apiOrigin(current.api_base)
   const providerAfter = String(incoming.provider ?? current.provider ?? "")
-  const keyOptionalHere = providerKeyOptional(providerAfter) || isLocalProvider(providerAfter, String(baseAfter || ""))
+  const keyOptionalHere = providerKeyOptional(providerAfter)
   if (hostChanged && !keyProvided && !clearKey && !keyOptionalHere) {
     return res.status(400).json({ error: "The provider or API address changed. Enter the API key for the new provider; the saved key belongs to the previous one and is not sent to it.", error_category: "provider_api_key_required" })
   }
@@ -983,7 +919,7 @@ app.put("/api/models/:index", async (req, res) => {
   // P3: the model id must exist at the provider. Checked when the provider, host, model or key changes; skipped when the provider gives no list.
   const modelChanged = incoming.model !== undefined && String(incoming.model) !== String(current.model ?? "")
   let modelCheck: "matched" | "skipped" = "skipped"
-  if (!isLocalProvider(String(payload.provider || ""), String(payload.api_base || "")) && (providerChanged || modelChanged || hostChanged || keyProvided)) {
+  if (providerChanged || modelChanged || hostChanged || keyProvided) {
     const checkKey = keyProvided ? suppliedKey : dropOldKey ? "" : String((hydrateStoredModel(id, current).api_key as string | undefined) || "")
     const base = String(payload.api_base || providerDefaultApiBase(payload.provider) || "")
     const offered = await providerModelIds(base, checkKey, providerAfter)
@@ -1014,8 +950,6 @@ app.put("/api/models/:index", async (req, res) => {
     if (clearKey || dropOldKey) modelSecrets().delete(modelSecretRef(id))
     else if (keyProvided) modelSecrets().set(modelSecretRef(id), suppliedKey)
     modelConfigVersion += 1
-    refreshLocalRuntimeConfig()
-    if (row.is_default === 1) syncLocalRuntimeForDefault("model updated")
     autonomy.wake({ forceAmbient: false })
     return res.json({ status: "updated", index: id, api_key_set: !clearKey && !dropOldKey && Boolean(modelSecrets().get(modelSecretRef(id))), model_check: modelCheck, key_check: keyCheck, ...modelMutationState() })
   } catch (error) {
@@ -1044,8 +978,6 @@ app.delete("/api/models/:index", (req, res) => {
   }
   modelConfigVersion += 1
   const remaining = storedModels(); if (remaining.length && !remaining.some((row) => row.is_default)) db.prepare("UPDATE model_configs SET is_default=1 WHERE id=?").run(remaining[0].id)
-  refreshLocalRuntimeConfig()
-  syncLocalRuntimeForDefault("model deleted")
   autonomy.wake({ forceAmbient: true })
   return res.json({ status: "deleted", index: id, ...modelMutationState() })
 })
@@ -1084,9 +1016,8 @@ app.post("/api/models/default", async (req, res) => {
   const hydrated = hydrateStoredModel(row.id, source)
   const candidate = resolveModel([{ payload: hydrated, isDefault: true }])
   if (!candidate.configured) return res.status(409).json({ error: candidate.reason || "This model is not configured yet.", error_category: "model_not_configured" })
-  const local = isLocalProvider(String(source.provider || ""), String(candidate.baseUrl || ""))
   let availability: Awaited<ReturnType<typeof probeModelProvider>> | undefined
-  if (!local) {
+  {
     availability = await probeModelProvider(candidate, { timeoutMs: 8_000 })
     if (!availability.reachable || availability.state === "key_rejected") {
       return res.status(409).json({ error: `The model did not pass its availability check, so it was not made the default. ${availability.detail ?? ""}`.trim(), error_category: "model_unavailable", availability })
@@ -1112,9 +1043,8 @@ app.post("/api/models/default", async (req, res) => {
     throw error
   }
   modelConfigVersion += 1
-  syncLocalRuntimeForDefault("default changed")
   autonomy.wake({ forceAmbient: true })
-  return res.json({ status: "ok", index: row.id, default_model: modelName, local, availability, resolved: describeResolution(currentResolution()), ...modelMutationState() })
+  return res.json({ status: "ok", index: row.id, default_model: modelName, availability, resolved: describeResolution(currentResolution()), ...modelMutationState() })
 })
 const providerCredentialOverrideError = (candidateBase: unknown, trustedBase: unknown, explicitKey: unknown): string | undefined => {
   const keyWasExplicit = typeof explicitKey === "string" && explicitKey.trim().length > 0
@@ -1156,7 +1086,7 @@ app.post("/api/models/fetch", async (req, res) => {
   if (credentialError) return res.status(400).json({ error: credentialError, error_category: "provider_credential_origin", provider })
   if (!key && !keyOptional) return res.status(400).json({ error: `API key is required for provider '${provider}'.`, error_category: "provider_api_key", provider })
   try {
-    const response = await safeProviderFetch(`${base}/models`, { headers: key ? { Authorization: `Bearer ${key}` } : {}, signal: AbortSignal.timeout(30_000) }, { allowPrivateNetwork: isLocalProvider(provider, base), timeoutMs: 30_000 })
+    const response = await safeProviderFetch(`${base}/models`, { headers: key ? { Authorization: `Bearer ${key}` } : {}, signal: AbortSignal.timeout(30_000) }, { allowPrivateNetwork: /^https?:\/\/(127\.0\.1|localhost|\[::1\])(?::|\/|$)/i.test(base), timeoutMs: 30_000 })
     const body = await response.json().catch(() => ({})) as { data?: Array<{ id: string; owned_by?: string; [key: string]: unknown }>; error?: { message?: string } }
     if (!response.ok) throw new ProviderRequestError(body.error?.message || `Model provider returned HTTP ${response.status}`, "upstream_provider_error", provider, response.status)
     const models = Array.isArray(body.data) ? body.data : []
@@ -1454,24 +1384,6 @@ const globalMemory = createGlobalMemory({
   getConfig: getAppConfig,
   log: (message, details) => appendGatewayLog(`${message} ${details ? JSON.stringify(details) : ""}`.trim()),
 })
-// A model change can require stopping/restarting the managed llama.cpp server. Only a run that will use that
-// managed local server has to wait for the transition; runs on cloud/remote models start immediately, so one
-// long local run can never hold back every other conversation. The wait is bounded: if the transition does not
-// finish in time the run starts anyway and any real local-server failure surfaces as a normal, visible run error.
-const LOCAL_RUNTIME_WAIT_MS = Math.max(1_000, Number(process.env.MIKI_LOCAL_RUNTIME_WAIT_MS) || 5 * 60_000)
-const waitForLocalRuntimeSync = createLocalRuntimeGate({
-  getPending: () => pendingLocalRuntimeSync,
-  maxWaitMs: LOCAL_RUNTIME_WAIT_MS,
-  log: appendGatewayLog,
-  usesManagedLocalModel: (requested, requestedIndex) => {
-    try {
-      const resolved = agent.resolveCurrentModel(requested, requestedIndex)
-      return Boolean(resolved.configured && isLocalProvider(String(resolved.provider || ""), String(resolved.baseUrl || "")))
-    } catch {
-      return false
-    }
-  },
-})
 let autonomyRuntimeContext = (): string | undefined =>
   "LIVE AUTONOMY RUNTIME STATUS: the AutonomousSupervisor has not finished initializing; current state is unknown."
 externalMcpManager = new ExternalMcpConnectorManager(workspaceRoot, appMcpConfig(getAppConfig()))
@@ -1507,7 +1419,6 @@ const agent = createAgentRuntime({
     },
   },
   deliverChatMedia: (delivery) => deliverChatMedia(delivery),
-  beforeRunModel: waitForLocalRuntimeSync,
   dataRoot,
   workspaceRoot,
   getAppConfig,
@@ -1537,24 +1448,13 @@ const agent = createAgentRuntime({
     const payload = {
       model_name: name,
       model: name,
-      provider: "llama.cpp",
-      api_base: providerDefaultApiBase("llama.cpp"),
+      provider: "openai-compatible",
+      api_base: providerDefaultApiBase("openai-compatible"),
       enabled: true,
-      local: {
-        runtime: "llama.cpp",
-        model_format: "gguf",
-        model_path: absolutePath,
-        context_size: Math.max(512, Number(process.env.MIKI_LOCAL_CONTEXT_SIZE) || 4096),
-        gpu_layers: "auto",
-        enabled: true,
-        auto_start: false,
-        allowed_model_dirs: [path.dirname(absolutePath)],
-      },
       download: { bytes, sha256 },
     }
     const result = db.prepare("INSERT INTO model_configs(payload,is_default,created_at,updated_at) VALUES(?,0,?,?)").run(JSON.stringify(payload), now(), now())
     modelConfigVersion += 1
-    refreshLocalRuntimeConfig()
     autonomy.wake({ forceAmbient: false })
     return { registered: true, reused: false, index: Number(result.lastInsertRowid), model_name: name, is_default: false, auto_start: false }
   },
@@ -1732,7 +1632,20 @@ const broadcastProactive = async (input: { text?: string; event?: Record<string,
   db.prepare("INSERT OR IGNORE INTO proactive_dashboard_outbox(message_id,payload_json,status,created_at) VALUES(?,?,'pending',?)")
     .run(messageId, JSON.stringify(payload), createdAt)
   const dashboard = await sendDashboardNotice(messageId, JSON.stringify(payload))
-  const channelResult = input.sendChannels !== false && channelRuntime
+  const messagingCfg = (getAppConfig() as LooseConfig)?.messaging || {}
+  const avoidUnnecessary = messagingCfg.avoidUnnecessaryMessages !== false
+  const eventType = typeof input.event?.type === "string" ? input.event.type : ""
+  const suppressExternalChannel = avoidUnnecessary && (
+    input.kind === "progress"
+    || (input.kind === "warning" && [
+      "goal_queued",
+      "goal_run_ended",
+      "approval_gate_blocked",
+      "background_autonomy_recovered",
+      "goal_resumed_after_provider_recovery",
+    ].includes(eventType))
+  )
+  const channelResult = input.sendChannels !== false && !suppressExternalChannel && channelRuntime
     ? await channelRuntime.sendProactiveNoticeWithResult(text, messageId)
     : undefined
   const channels = {
@@ -1977,6 +1890,22 @@ app.post("/api/autonomy/pause", requireAuth, (_req, res) => {
 app.post("/api/autonomy/resume", requireAuth, (_req, res) => {
   autonomy.resume()
   return res.json({ ok: true, autonomous: autonomy.status() })
+})
+
+// Local operator control for the CLI on this machine: pause or resume autonomy without a dashboard session.
+// Only a direct loopback request (no proxy headers, trusted Host) is accepted, so a remote caller cannot stop the agent.
+// The pause itself is durable: it survives a crash and a supervisor restart until the operator resumes autonomy.
+app.post("/api/local/autonomy", (req, res) => {
+  if (!isLocalDirectRequest(req.socket.remoteAddress, req.socket.localAddress, req.headers, { allowedHosts: parseAllowedHosts(process.env.MIKI_ALLOWED_HOSTS) })) {
+    return res.status(403).json({ error: "Local control requests must come from this machine." })
+  }
+  const body = req.body && typeof req.body === "object" ? req.body as Record<string, unknown> : {}
+  const action = String(body.action ?? "").trim().toLowerCase()
+  if (action === "pause") autonomy.pause()
+  else if (action === "resume") autonomy.resume()
+  else return res.status(400).json({ error: 'action must be "pause" or "resume".' })
+  appendGatewayLog(`Autonomy ${action} requested through the local control endpoint.`)
+  return res.json({ ok: true, action, paused: autonomy.status().paused })
 })
 
 // Persistent autonomous task/schedule queue. All endpoints require gateway auth.
@@ -2740,9 +2669,6 @@ app.post("/api/miki/setup", requireAuth, (req, res) => {
 })
 
 
-function isLocalProvider(provider: string, base: string): boolean {
-  return /llama[-.]?cpp|local/.test(provider.toLowerCase()) || /https?:\/\/(127\.0\.0\.1|localhost|::1)(:\d+)?(?:\/|$)/i.test(base)
-}
 
 function sanitizeProviderFailure(value: string, knownSecrets: readonly string[] = []): string {
   let safe = value
@@ -2763,7 +2689,7 @@ function providerFailure(error: unknown, provider: string, base: string): { erro
   const detail = sanitizeProviderFailure(error instanceof Error ? error.message : String(error))
   return {
     error: detail,
-    error_category: isLocalProvider(provider, base) ? "local_model_unavailable" : "provider_network",
+    error_category: "provider_network",
     provider,
   }
 }
@@ -2797,12 +2723,9 @@ async function completeWithProviderResult(messages: { role: string; content: str
         ...(!/^(gemini|google)$/i.test(provider) && /^(gpt-5|o\d)/i.test(requestModel) ? { reasoning_effort: "minimal" } : {}),
         ...(tools?.length ? { tools, tool_choice: "required" } : {}),
       }),
-      signal: AbortSignal.timeout(isLocalProvider(provider, base) ? 30 * 60_000 : 30_000),
-    }, { allowPrivateNetwork: isLocalProvider(provider, base), timeoutMs: isLocalProvider(provider, base) ? 30 * 60_000 : 30_000 })
+      signal: AbortSignal.timeout(30_000),
+    }, { allowPrivateNetwork: /^https?:\/\/(127\.0\.1|localhost|\[::1\])(?::|\/|$)/i.test(base), timeoutMs: 30_000 })
   } catch (error) {
-    if (isLocalProvider(provider, base)) {
-      throw new ProviderRequestError(`Local model is unavailable at ${base}.`, "local_model_unavailable", provider)
-    }
     throw new ProviderRequestError(`Unable to reach provider '${provider}': ${sanitizeProviderFailure(error instanceof Error ? error.message : String(error), [key, base])}`, "provider_network", provider, undefined, undefined, undefined, [key, base])
   }
   const body = await response.json().catch(() => ({})) as {
@@ -3157,7 +3080,7 @@ let recoveryManager: RecoveryManager | undefined
 if (recoveryV2 && process.env.MIKI_RESUME_INTERRUPTED !== "0") {
   replaySweeper = new ReplaySweeper({
     db,
-    taskStore: agentRuntime.taskStore,
+    taskStore: durableTaskStore,
     isContextActive: (contextId) => chatTurns.isContextActive(contextId),
     replay: (message) => resumeCarryover(message, restartNote),
     onGivenUp: (message, why) => channelRuntime!.noticeForMessage(message.id, why),

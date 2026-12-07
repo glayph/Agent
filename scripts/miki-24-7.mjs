@@ -7,9 +7,13 @@ import process from "node:process";
 import { fileURLToPath } from "node:url";
 import {
   computeRestartDelay,
+  DEFAULT_BREAKER_COOLDOWN_MS,
+  DEFAULT_MAX_RESTARTS,
   DEFAULT_RESTART_RESET_AFTER_MS,
   resolveMaxBackoffMs,
+  resolveMaxRestarts,
   resolvePositiveDuration,
+  restartLimitReached,
 } from "./miki-24-7-policy.mjs";
 
 const __filename = fileURLToPath(import.meta.url);
@@ -35,6 +39,14 @@ const restartResetAfterMs = resolvePositiveDuration(
   process.env.MIKI_24_7_RESTART_RESET_AFTER_MS,
   DEFAULT_RESTART_RESET_AFTER_MS,
 );
+// A crash loop must not spin forever: after this many consecutive crash restarts (the counter
+// resets after a healthy stretch) the supervisor keeps the gateway down for the cooldown window.
+// MIKI_24_7_MAX_RESTARTS=0 restores the old unlimited-restart behaviour.
+const maxRestarts = resolveMaxRestarts(process.env.MIKI_24_7_MAX_RESTARTS);
+const breakerCooldownMs = resolvePositiveDuration(
+  process.env.MIKI_24_7_BREAKER_COOLDOWN_MS,
+  DEFAULT_BREAKER_COOLDOWN_MS,
+);
 const gatewayPort = Number.isFinite(Number(process.env.GATEWAY_PORT))
   ? Math.max(1, Number(process.env.GATEWAY_PORT))
   : 18_800;
@@ -56,8 +68,11 @@ let stopping = false;
 let restartCount = 0;
 let restartTimer = null;
 let restartResetTimer = null;
+let breakerTimer = null;
 let heartbeatTimer = null;
 let watchdogTimer = null;
+// The open crash-loop breaker, if any. It is persisted so a supervisor restart cannot reopen the loop.
+let breaker = null;
 
 function now() {
   return new Date().toISOString();
@@ -140,6 +155,7 @@ function persist(status, extra = {}) {
     workspaceDir,
     sourceRoot,
     runtimeRoot,
+    ...(breaker ? { breaker } : {}),
     ...extra,
   });
 }
@@ -273,6 +289,76 @@ function startWatchdog(child) {
 }
 
 /**
+ * Stops a crash loop: the gateway is not restarted while the breaker is open, so a broken build or a
+ * permanent crash cannot spin the supervisor forever. The supervisor stays alive, the owner is notified
+ * through the webhook, and the gateway is tried again after the cooldown window.
+ */
+function tripBreaker(code, signal) {
+  const trippedAt = now();
+  const cooldownUntil = new Date(Date.now() + breakerCooldownMs).toISOString();
+  breaker = {
+    trippedAt,
+    cooldownUntil,
+    restartCount,
+    maxRestarts,
+    reason: `restart_limit_reached:${restartCount}`,
+    lastExitCode: code ?? null,
+    lastSignal: signal ?? null,
+  };
+  console.error(
+    `[miki-24-7] restart limit reached (${restartCount}/${maxRestarts}); the gateway stays down for ${Math.ceil(breakerCooldownMs / 1000)}s.`,
+  );
+  persist("stopped", {
+    lastFailureAt: trippedAt,
+    lastFailureReason: breaker.reason,
+    breakerTripped: true,
+  });
+  void notify("gateway_restart_limit_reached", {
+    reason: breaker.reason,
+    restartCount,
+    maxRestarts,
+    cooldownUntil,
+  });
+  if (breakerTimer) clearTimeout(breakerTimer);
+  breakerTimer = setTimeout(() => {
+    breakerTimer = null;
+    breaker = null;
+    restartCount = 0;
+    console.warn("[miki-24-7] restart-limit cooldown elapsed; trying the gateway again.");
+    void spawnGateway().catch((error) => {
+      const reason = `restart_spawn_failed:${error instanceof Error ? error.message : String(error)}`;
+      restartCount += 1;
+      persist("restarting", { reason, lastFailureAt: now(), lastFailureReason: reason, restartCount });
+      void notify("gateway_restart_failed", { reason, restartCount });
+      scheduleRestart(null, null);
+    });
+  }, breakerCooldownMs);
+}
+
+/**
+ * A breaker that tripped before this supervisor started is still open: the gateway must not be started
+ * again straight away. MIKI_24_7_RESET_BREAKER=1 clears it by hand.
+ */
+function restoreBreaker() {
+  const saved = readJson(statePath)?.breaker;
+  if (!saved?.trippedAt) return 0;
+  const until = Date.parse(String(saved.cooldownUntil ?? ""));
+  if (!Number.isFinite(until) || until <= Date.now()) return 0;
+  if (String(process.env.MIKI_24_7_RESET_BREAKER || "").trim() === "1") {
+    console.warn("[miki-24-7] MIKI_24_7_RESET_BREAKER=1: the restart-limit cooldown was cleared by hand.");
+    return 0;
+  }
+  breaker = {
+    trippedAt: saved.trippedAt,
+    cooldownUntil: saved.cooldownUntil,
+    restartCount: Number(saved.restartCount) || 0,
+    maxRestarts: Number(saved.maxRestarts) || maxRestarts,
+    reason: saved.reason ?? "restart_limit_reached",
+  };
+  return until - Date.now();
+}
+
+/**
  * Restarts the gateway after the backoff delay. A failure to even start it (spawn error, missing build for a moment)
  * is retried with the same growing delay; the supervisor never gives up and never exits because of it.
  */
@@ -365,8 +451,12 @@ async function spawnGateway() {
       signal,
       restartCount,
     });
-    // There is no restart limit: the gateway is restarted for as long as the
-    // supervisor runs, with the wait capped at maxBackoffMs (three minutes).
+    // A crash loop is stopped here: the gateway stays down for the cooldown window instead of
+    // restarting forever. MIKI_24_7_MAX_RESTARTS=0 keeps the unlimited-restart behaviour.
+    if (restartLimitReached(restartCount, maxRestarts)) {
+      tripBreaker(code, signal);
+      return;
+    }
     scheduleRestart(code, signal);
   });
 
@@ -395,6 +485,7 @@ async function shutdown(signal) {
   if (stopping) return;
   stopping = true;
   if (restartTimer) clearTimeout(restartTimer);
+  if (breakerTimer) clearTimeout(breakerTimer);
   if (restartResetTimer) clearTimeout(restartResetTimer);
   if (heartbeatTimer) clearInterval(heartbeatTimer);
   stopWatchdog();
@@ -421,7 +512,8 @@ async function main() {
           sourceRoot,
           workspaceDir,
           runtimeRoot,
-          maxRestarts: "unlimited",
+          maxRestarts: maxRestarts === 0 ? "unlimited" : maxRestarts,
+          breakerCooldownMs,
           maxBackoffMs,
           restartResetAfterMs,
           gatewayReadyTimeoutMs,
@@ -434,6 +526,7 @@ async function main() {
   }
   acquireLock();
   persist("booting");
+  const cooldownRemaining = restoreBreaker();
   heartbeatTimer = setInterval(() => {
     if (!stopping && gateway) persist("running", { heartbeatAt: now() });
   }, 30_000);
@@ -455,7 +548,28 @@ async function main() {
     console.error("[miki-24-7] unhandled rejection:", reason);
     void shutdown("unhandledRejection").finally(() => process.exit(1));
   });
-  await spawnGateway();
+  if (cooldownRemaining > 0) {
+    // The breaker tripped before this supervisor started: keep the gateway down until the cooldown
+    // is over instead of crashing it again immediately.
+    console.error(
+      `[miki-24-7] the restart limit tripped earlier; the gateway stays down for another ${Math.ceil(cooldownRemaining / 1000)}s.`,
+    );
+    persist("stopped", { breakerTripped: true });
+    breakerTimer = setTimeout(() => {
+      breakerTimer = null;
+      breaker = null;
+      restartCount = 0;
+      void spawnGateway().catch((error) => {
+        const reason = `restart_spawn_failed:${error instanceof Error ? error.message : String(error)}`;
+        restartCount += 1;
+        persist("restarting", { reason, lastFailureAt: now(), lastFailureReason: reason, restartCount });
+        void notify("gateway_restart_failed", { reason, restartCount });
+        scheduleRestart(null, null);
+      });
+    }, cooldownRemaining);
+  } else {
+    await spawnGateway();
+  }
   await new Promise(() => {});
 }
 

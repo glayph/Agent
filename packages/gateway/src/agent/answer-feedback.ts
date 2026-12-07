@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto"
-import type Database from "better-sqlite3"
+import type Database from "@miki/sqlite"
 
 /**
  * Explicit feedback on one chat answer. Each event is stored as a reinforcement-learning experience through

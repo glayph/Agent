@@ -147,7 +147,7 @@ export const EMPTY_FORM: CoreConfigForm = {
   dmScope: "per-channel-peer",
   preActionDoubleCheck: false,
   heartbeatEnabled: true,
-  heartbeatInterval: "5",
+  heartbeatInterval: "60",
   mcpEnabled: false,
   mcpDiscoveryEnabled: false,
   mcpDiscoveryTTL: "5",
@@ -410,7 +410,7 @@ export function buildFormFromConfig(config: unknown): CoreConfigForm {
       : asBool(agent.pre_action_double_check),
     heartbeatEnabled: proactive.enabled !== false && proactive.llm_when_idle !== false,
     heartbeatInterval: (() => {
-      const rawSeconds = asRecord(heartbeat.proactive).decision_interval_seconds ?? 5
+      const rawSeconds = asRecord(heartbeat.proactive).decision_interval_seconds ?? 60
       const num = typeof rawSeconds === "number" ? rawSeconds : Number(rawSeconds)
       if (!Number.isFinite(num) || num < 5) return EMPTY_FORM.heartbeatInterval
       return String(Math.min(86_400, Math.round(num)))

@@ -696,8 +696,8 @@ select:focus-visible {
     transparent
   ) !important;
 }
-[class*="bg-green-500"],
-[class*="bg-emerald-500"] {
+[class*="bg-green-500"]:not([class*="bg-green-500/"]),
+[class*="bg-emerald-500"]:not([class*="bg-emerald-500/"]) {
   background-color: var(--success) !important;
 }
 [class*="border-green-"],
@@ -3785,5 +3785,239 @@ main[data-motion-surface="route"] > * {
   .miki-sidebar__nav-item[data-labels="true"] {
     transition: none !important;
     transform: none !important;
+  }
+}
+
+/* =============================================================================
+   Sidebar v2 — quiet, professional navigation rail
+   No decorative gradients, glow, or oversized cards. Hierarchy comes from type,
+   spacing, and a single active-state accent.
+   ============================================================================= */
+.miki-sidebar {
+  background: var(--background) !important;
+  border-right: 1px solid color-mix(in srgb, var(--border) 72%, transparent) !important;
+  box-shadow: none !important;
+}
+
+.miki-sidebar__header {
+  height: var(--app-topbar-height) !important;
+  min-height: var(--app-topbar-height) !important;
+  flex-direction: row !important;
+  justify-content: space-between !important;
+  border-bottom: 1px solid color-mix(in srgb, var(--border) 72%, transparent) !important;
+  padding: 0 0.875rem !important;
+}
+
+.miki-sidebar__brand-row {
+  width: auto !important;
+  min-width: 0;
+  flex: 1 1 auto;
+  gap: 0.625rem;
+  padding: 0 !important;
+}
+
+.miki-sidebar__brand {
+  width: 1.875rem !important;
+  height: 1.875rem !important;
+  flex-basis: 1.875rem !important;
+  border: 1px solid color-mix(in srgb, var(--border) 84%, transparent);
+  border-radius: 0.5rem !important;
+  box-shadow: 0 1px 2px rgb(0 0 0 / 8%) !important;
+}
+
+.miki-sidebar__brand-label {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  gap: 0.125rem;
+  line-height: 1.1;
+}
+
+.miki-sidebar__brand-label strong {
+  overflow: hidden;
+  color: var(--foreground);
+  font-size: 0.84rem;
+  font-weight: 680;
+  letter-spacing: -0.02em;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.miki-sidebar__brand-label small {
+  color: var(--muted-foreground);
+  font-size: 0.625rem;
+  font-weight: 600;
+  letter-spacing: 0.075em;
+  text-transform: uppercase;
+}
+
+.miki-sidebar__toggle {
+  color: var(--muted-foreground) !important;
+  border-radius: 0.375rem !important;
+}
+
+.miki-sidebar__toggle:hover {
+  background: var(--muted) !important;
+  color: var(--foreground) !important;
+}
+
+.miki-sidebar__content {
+  padding: 0.75rem 0.625rem 1rem !important;
+}
+
+.miki-sidebar__sections {
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+}
+
+.miki-sidebar__section {
+  padding: 0 !important;
+}
+
+.miki-sidebar__section + .miki-sidebar__section {
+  border-top: 1px solid color-mix(in srgb, var(--border) 58%, transparent);
+  padding-top: 0.75rem !important;
+}
+
+.miki-sidebar__section-label {
+  height: 1.5rem !important;
+  padding: 0 0.625rem !important;
+  color: var(--muted-foreground) !important;
+  font-size: 0.625rem !important;
+  font-weight: 700 !important;
+  letter-spacing: 0.1em;
+  line-height: 1 !important;
+  text-transform: uppercase;
+}
+
+.miki-sidebar__section [data-slot="sidebar-menu"] {
+  gap: 0.125rem;
+}
+
+.miki-sidebar__nav-item[data-labels="true"] {
+  min-height: 2.25rem;
+  border: 1px solid transparent;
+  border-radius: 0.375rem;
+  padding: 0 0.625rem;
+  color: var(--muted-foreground);
+  font-size: 0.8125rem;
+  font-weight: 520;
+  letter-spacing: -0.005em;
+  transition: background-color 140ms ease, border-color 140ms ease, color 140ms ease;
+}
+
+.miki-sidebar__nav-item[data-labels="true"] svg {
+  width: 1rem;
+  height: 1rem;
+  color: color-mix(in srgb, var(--muted-foreground) 86%, var(--foreground));
+  stroke-width: 1.8;
+  transition: color 140ms ease;
+}
+
+.miki-sidebar__nav-item[data-labels="true"]:hover {
+  border-color: color-mix(in srgb, var(--border) 78%, transparent);
+  background: color-mix(in srgb, var(--muted) 48%, transparent);
+  color: var(--foreground);
+}
+
+.miki-sidebar__nav-item[data-labels="true"].active {
+  border-color: color-mix(in srgb, var(--primary) 22%, var(--border));
+  background: color-mix(in srgb, var(--primary) 10%, var(--background));
+  color: var(--foreground);
+  font-weight: 650;
+}
+
+.miki-sidebar__nav-item[data-labels="true"].active svg {
+  color: var(--primary);
+}
+
+.miki-sidebar__nav-item.active::before {
+  top: 0.5rem;
+  bottom: 0.5rem;
+  left: -0.625rem;
+  width: 2px;
+  border-radius: 0 2px 2px 0;
+  background: var(--primary);
+}
+
+.miki-sidebar__nav-item[data-labels="false"] {
+  width: 2.25rem;
+  height: 2.25rem;
+  border-radius: 0.375rem;
+}
+
+.miki-sidebar__nav-item[data-labels="false"]:hover {
+  background: var(--muted);
+  color: var(--foreground);
+}
+
+.miki-sidebar__nav-item[data-labels="false"].active {
+  border-color: color-mix(in srgb, var(--primary) 22%, var(--border));
+  background: color-mix(in srgb, var(--primary) 10%, var(--background));
+  color: var(--primary);
+}
+
+.miki-sidebar__nav-item[data-labels="false"].active::before {
+  display: none;
+}
+
+.miki-sidebar__footer {
+  border-top-color: color-mix(in srgb, var(--border) 72%, transparent) !important;
+  padding: 0.625rem !important;
+}
+
+.group[data-state="collapsed"] .miki-sidebar {
+  flex: 0 0 var(--sidebar-width-icon);
+  width: var(--sidebar-width-icon);
+  min-width: var(--sidebar-width-icon);
+}
+
+.group[data-state="collapsed"] .miki-sidebar__header {
+  justify-content: center !important;
+  padding: 0 0.375rem !important;
+}
+
+.group[data-state="collapsed"] .miki-sidebar__brand-row {
+  flex: 0 0 auto;
+  justify-content: center;
+}
+
+.group[data-state="collapsed"] .miki-sidebar__brand {
+  width: 1.5rem !important;
+  height: 1.5rem !important;
+  flex-basis: 1.5rem !important;
+}
+
+.group[data-state="collapsed"] .miki-sidebar__toggle {
+  width: 1.5rem !important;
+  height: 1.5rem !important;
+}
+
+.group[data-state="collapsed"] .miki-sidebar__section-label {
+  display: none;
+}
+
+@media (max-width: 767px) {
+  .miki-sidebar__header {
+    justify-content: flex-start !important;
+    padding: 0 1rem !important;
+  }
+
+  .miki-sidebar__content {
+    padding: 0.75rem !important;
+  }
+
+  .miki-sidebar__nav-item[data-labels="true"] {
+    min-height: 2.5rem;
+    border-radius: 0.5rem;
+    font-size: 0.875rem;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .miki-sidebar__nav-item,
+  .miki-sidebar__nav-item svg {
+    transition: none !important;
   }
 }

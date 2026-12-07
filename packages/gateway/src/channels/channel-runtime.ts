@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from "node:crypto"
 import WebSocket from "ws"
-import type Database from "better-sqlite3"
+import type Database from "@miki/sqlite"
 import type { ChatTurnOutcome, ChatTurnRunner } from "../chat/chat-turn-runner.js"
 import { ChannelDeliveryStore, OutboxWorker, PermanentDeliveryError, type OutboxKind, type OutboxRow, type OutboxStats } from "./outbox.js"
 import { factualNoticeFromEvent } from "../monitoring/notice-fallback.js"
@@ -612,11 +612,14 @@ export class ChannelRuntimeManager {
   private async runTelegram(settings: ChannelSettings, entry: ManagedEntry): Promise<void> {
     let offset = 0
     let failures = 0
+    let firstPoll = true
     while (!entry.controller.signal.aborted) {
       try {
+        const timeoutSeconds = firstPoll ? 0 : 25
+        firstPoll = false
         const response = await this.fetchImpl(`https://api.telegram.org/bot${settings.token}/getUpdates`, {
           method: "POST", headers: { "content-type": "application/json" },
-          body: JSON.stringify({ offset, timeout: 25, allowed_updates: ["message"] }),
+          body: JSON.stringify({ offset, timeout: timeoutSeconds, allowed_updates: ["message"] }),
           signal: AbortSignal.any([entry.controller.signal, AbortSignal.timeout(35_000)]),
         })
         const body = await response.json().catch(() => ({})) as RecordValue

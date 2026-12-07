@@ -2,7 +2,7 @@ import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
 import { createHash } from "node:crypto";
-import Database from "better-sqlite3";
+import Database from "@miki/sqlite";
 import { FileMemoryService } from "@miki/memory/file-memory";
 import { SqliteMemoryIndex } from "./memory-index.js";
 

@@ -174,9 +174,11 @@ const WebSearchSchema = z
   .passthrough();
 
 /**
- * Local speech-to-text is opt-in. The runtime never downloads binaries/models
- * or forwards audio to a cloud provider implicitly; an operator must provide
- * an official whisper.cpp endpoint or executable/model pair.
+ * Local speech-to-text uses whisper.cpp. Audio is never forwarded to a cloud
+ * provider implicitly. With `auto_install` (default) the official whisper.cpp
+ * model is downloaded (SHA-1 verified) the first time the Voice button is used
+ * and no runtime is ready; otherwise an operator must provide an endpoint or
+ * an executable/model pair.
  */
 export const SpeechToTextModelSchema = z
   .object({
@@ -198,6 +200,15 @@ export const SpeechToTextSchema = z
     executable: z.string().min(1).optional(),
     model: z.string().min(1).optional(),
     active_model_id: z.string().min(1).optional(),
+    /**
+     * When true (default), the first Voice-button use downloads the default
+     * whisper.cpp model automatically if no local runtime is ready yet.
+     */
+    auto_install: z.boolean().default(true),
+    default_model_id: z
+      .string()
+      .regex(/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/)
+      .default("base"),
     models: z.array(SpeechToTextModelSchema).default([]),
     language: z
       .string()
@@ -1099,6 +1110,8 @@ function validateSpeechToTextConfig(
   const executable = stringValue(activeModel?.executable ?? speech.executable);
   const model = stringValue(activeModel?.model ?? speech.model);
   if (!endpoint && !(executable && model)) {
+    // The gateway downloads the default model on first Voice use.
+    if (speech.auto_install === true) return;
     errors.push(
       issue(
         "speech_to_text",

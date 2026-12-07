@@ -1,8 +1,9 @@
 import fs from 'node:fs';
 import assert from 'node:assert/strict';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 
-const root = path.resolve(new URL('..', import.meta.url).pathname);
+const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const supervisor = fs.readFileSync(`${root}/packages/core/src/autonomy/autonomous-supervisor.ts`, 'utf8');
 const gw = fs.readFileSync(`${root}/packages/gateway/src/index.ts`, 'utf8');
 const runtime = fs.readFileSync(`${root}/packages/gateway/src/agent/agent-runtime.ts`, 'utf8');
@@ -29,7 +30,7 @@ assert.match(gw, /createChatTurnRunner\(/);
 assert.match(gw, /const autonomy = new AutonomousSupervisor\(/);
 assert.match(gw, /agent: agent\.engine/);
 assert.match(supervisor, /this\.options\.agent\.run\(/);
-assert.match(supervisor, /plan: false/);
+assert.match(supervisor, /planAutonomousRun\(/);
 assert.match(supervisor, /start\(\): void/);
 assert.match(supervisor, /while \(this\.running/);
 assert.match(supervisor, /idleBackoffMultiplier/);

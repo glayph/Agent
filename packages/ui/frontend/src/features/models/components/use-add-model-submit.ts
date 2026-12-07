@@ -7,7 +7,6 @@ import {
 import { useTranslation } from "react-i18next"
 
 import {
-  type LocalLlamaModelConfig,
   addModel,
   setDefaultModel,
 } from "@/api/models"
@@ -42,26 +41,6 @@ interface UseAddModelSubmitOptions {
 
 function parseJsonField<T>(raw: string): T | undefined {
   return raw.trim() ? (JSON.parse(raw.trim()) as T) : ({} as T)
-}
-
-function buildLocalConfig(form: AddForm): LocalLlamaModelConfig {
-  return {
-    runtime: "llama.cpp",
-    model_format: "gguf",
-    model_path: form.localModelPath.trim() || undefined,
-    executable_path: form.localExecutablePath.trim() || undefined,
-    port: form.localPort ? Number(form.localPort) : undefined,
-    context_size: form.localContextSize
-      ? Number(form.localContextSize)
-      : undefined,
-    gpu_layers: form.localGpuLayers
-      ? form.localGpuLayers === "auto"
-        ? "auto"
-        : Number(form.localGpuLayers)
-      : undefined,
-    enabled: true,
-    auto_start: form.localAutoStart,
-  }
 }
 
 /**
@@ -110,9 +89,7 @@ export function useAddModelSubmit(options: UseAddModelSubmitOptions) {
     setSaving(true)
     setServerError("")
     try {
-      const local =
-        provider === "llama.cpp" ? buildLocalConfig(form) : undefined
-      const requestedName = form.modelName.trim()
+        const requestedName = form.modelName.trim()
 
       for (const [index, modelId] of modelIds.entries()) {
         const modelName =
@@ -134,7 +111,6 @@ export function useAddModelSubmit(options: UseAddModelSubmitOptions) {
               defaultAuthMethod: options.defaultAuthMethod,
               extraBody,
               customHeaders,
-              local,
             }),
           )
           successfulModelIds.push(modelId)

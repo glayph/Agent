@@ -1,4 +1,4 @@
-import Database from "better-sqlite3"
+import Database from "@miki/sqlite"
 import { createHealthMonitor, type HealthDeps } from "./health.js"
 
 function build(overrides: Partial<HealthDeps> = {}) {
@@ -95,6 +95,18 @@ describe("gateway health", () => {
     expect(report.status).toBe("degraded")
     expect(report.ok).toBe(true) // restarting the gateway would not fix a model outage
     expect(report.degraded_reasons).toContain("model server is not reachable")
+  })
+
+  it("reports a rate-limited provider as degraded, not as an unreachable model server", async () => {
+    // The provider answered with HTTP 429. It IS reachable, so this must not read as "model server is not
+    // reachable": that opened a recovery incident on every quota error and replayed unanswered messages.
+    const { monitor } = build({ probeModel: async () => ({ configured: true, reachable: true, rateLimited: true, detail: "HTTP 429" }) })
+    await monitor.refreshModel()
+    const report = monitor.report()
+    expect(report.status).toBe("degraded")
+    expect(report.ok).toBe(true)
+    expect(report.degraded_reasons).toContain("model provider is rate limited (HTTP 429)")
+    expect(report.degraded_reasons).not.toContain("model server is not reachable")
   })
 
   it("says loading for a local model server that is still starting", async () => {

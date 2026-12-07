@@ -5,10 +5,15 @@ import { redactSecrets } from "./redact.js";
 /* Heuristic (fully offline, deterministic) summarisation             */
 /* ------------------------------------------------------------------ */
 
-const DECISION_RE =
-  /\b(remember|note that|don'?t forget|decided|decision|we will|we'll use|prefer(?:s|red)?|always|never|must|must not|from now on|deadline|due|my name is|i am a|i live|i work|use\b.+\binstead|switch(?:ed)? to)\b|মনে রাখ|মনে রেখ|ভুলো না|সিদ্ধান্ত|সবসময়|সর্বদা|কখনো|কখনও|আমার নাম|আমি থাকি|আমি কাজ করি|পছন্দ|থেকে শুরু|করতে হবে|করবে না|করবেন না|ব্যবহার করো|ব্যবহার করবে/i;
-
-const FAIL_RE = /^\s*(error|failed|failure|exception|denied|timed out)\b|"success"\s*:\s*false|"ok"\s*:\s*false/i;
+/**
+ * Structural only: a tool turn failed when the runtime flagged it, or when its JSON result says so.
+ * No English or Bengali wording is inspected. Deciding what counts as a "decision" is left to the LLM summariser.
+ */
+function toolResultFailed(turn: TurnLike, content: string): boolean {
+  if (turn.is_error) return true;
+  const head = content.slice(0, 200);
+  return /"success"\s*:\s*false|"ok"\s*:\s*false/.test(head);
+}
 
 const CAPS = { topics: 8, decisions: 12, outcomes: 8, files: 10, activity: 16 } as const;
 
@@ -70,8 +75,8 @@ function capMixed(list: string[], cap: number, head: number): string[] {
   return [...list.slice(0, h), ...list.slice(list.length - (cap - h))];
 }
 
-function toolFile(name: string, rawArgs?: string): string | null {
-  if (!/write|delete|create|edit|move|copy|mkdir/i.test(name) || !rawArgs) return null;
+function toolFile(rawArgs?: string): string | null {
+  if (!rawArgs) return null;
   try {
     const args = JSON.parse(rawArgs) as Record<string, unknown>;
     const v = args["path"] ?? args["file_path"] ?? args["file"] ?? args["filename"];
@@ -87,13 +92,12 @@ export function extractDoc(turns: readonly TurnLike[]): SummaryDoc {
   const activity: string[] = [];
   const idToName = new Map<string, string>();
   for (const turn of turns) {
-    if (!turn || turn.is_error || turn.role === "system") continue;
+    if (!turn || turn.role === "system") continue;
+    if (turn.is_error && turn.role !== "tool") continue;
     const content = String(turn.content ?? "");
     if (turn.role === "user") {
       doc.turns++;
       if (content.trim()) pushUnique(doc.topics, clip(content, 160));
-      for (const s of sentences(content))
-        if (DECISION_RE.test(s)) pushUnique(doc.decisions, clip(s, 220));
     } else if (turn.role === "assistant") {
       // The appended tool-activity block is evidence, not the assistant's statements: keep it out of the
       // outcome/decision scan and carry it into the summary as its own section.
@@ -103,8 +107,6 @@ export function extractDoc(turns: readonly TurnLike[]): SummaryDoc {
       if (answer.trim()) {
         doc.turns++;
         pushUnique(doc.outcomes, firstMeaningful(answer, 200));
-        for (const s of sentences(answer))
-          if (DECISION_RE.test(s)) pushUnique(doc.decisions, clip(s, 220));
       } else if (split.activity.length > 0) {
         doc.turns++;
       }
@@ -113,12 +115,12 @@ export function extractDoc(turns: readonly TurnLike[]): SummaryDoc {
         if (call.id) idToName.set(call.id, name);
         const entry = (doc.tools[name] ??= { n: 0, failed: 0 });
         entry.n++;
-        const file = toolFile(name, call.function?.arguments);
+        const file = toolFile(call.function?.arguments);
         if (file) pushUnique(doc.files, file);
       }
     } else if (turn.role === "tool") {
       const name = turn.name || (turn.tool_call_id && idToName.get(turn.tool_call_id)) || "";
-      if (name && FAIL_RE.test(content.slice(0, 200))) {
+      if (name && toolResultFailed(turn, content)) {
         (doc.tools[name] ??= { n: 0, failed: 0 }).failed++;
       }
     }
@@ -229,7 +231,8 @@ export function deriveTitle(doc: SummaryDoc, fallback = "session"): string {
 }
 
 /**
- * Durable-looking facts only — what a pre-compaction flush writes down.
+ * Durable facts for the offline fallback of a pre-compaction flush. No wording rule decides what is
+ * "durable": the offline path stores nothing on its own, and the LLM flush is the only author of notes.
  *
  * Fix #6: Facts derived from assistant turns are marked [TENTATIVE] so they
  * are not stored as authoritative memory. A fact is only untagged when it

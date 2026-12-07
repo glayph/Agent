@@ -511,7 +511,7 @@ async function runWhisperCli(
         new SpeechToTextError(
           503,
           code,
-          "The configured whisper.cpp executable could not be started.",
+          "The whisper.cpp executable (whisper-cli) could not be started. Install whisper.cpp and add it to PATH, or set MIKI_WHISPER_CPP_EXECUTABLE to its full path.",
         ),
       );
     });

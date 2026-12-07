@@ -4,6 +4,8 @@ import * as fs from "fs";
 import { promises as fsp } from "fs";
 import * as os from "os";
 import * as path from "path";
+import { Readable } from "stream";
+import { pipeline } from "stream/promises";
 import * as tar from "tar";
 import { TextDecoder } from "util";
 import { type RuntimePaths } from "../paths.js";
@@ -932,30 +934,29 @@ async function sendArchiveDownload(
     contentDispositionFilename(archiveDownloadName(sourcePaths)),
   );
 
-  await new Promise<void>((resolve, reject) => {
-    const archive = tar.c(
-      {
-        cwd: archiveRoot,
-        gzip: true,
-        portable: true,
-        filter: (archivePath, stat) => {
-          // Protected files are left out of archives instead of failing the download.
-          if (isExcluded(path.resolve(archiveRoot, archivePath))) return false;
-          const filesystemStat = stat as fs.Stats | undefined;
-          return Boolean(
-            filesystemStat &&
-            typeof filesystemStat.isFile === "function" &&
-            (filesystemStat.isFile() || filesystemStat.isDirectory()),
-          );
-        },
+  const archive = tar.c(
+    {
+      cwd: archiveRoot,
+      gzip: true,
+      portable: true,
+      filter: (archivePath, stat) => {
+        // Protected files are left out of archives instead of failing the download.
+        if (isExcluded(path.resolve(archiveRoot, archivePath))) return false;
+        const filesystemStat = stat as fs.Stats | undefined;
+        return Boolean(
+          filesystemStat &&
+          typeof filesystemStat.isFile === "function" &&
+          (filesystemStat.isFile() || filesystemStat.isDirectory()),
+        );
       },
-      relativePaths,
-    );
-    archive.on("error", reject);
-    res.on("error", reject);
-    res.on("finish", resolve);
-    archive.pipe(res);
-  });
+    },
+    relativePaths,
+  );
+  const nodeStream =
+    typeof (archive as unknown as { pipe?: unknown }).pipe === "function"
+      ? (archive as unknown as NodeJS.ReadableStream)
+      : Readable.fromWeb(archive as unknown as import("stream/web").ReadableStream);
+  await pipeline(nodeStream, res);
 }
 
 function pushRoot(roots: FileRoot[], seen: Set<string>, root: FileRoot): void {

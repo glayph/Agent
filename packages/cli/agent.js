@@ -40,6 +40,30 @@ function configuredWorkspaceDir() {
   );
 }
 
+const INSTALL_BAR_WIDTH = 28;
+const installProgressIsTTY = Boolean(process.stdout.isTTY && process.env.CI !== "true");
+
+function drawInstallProgress(percent, stage, detail = "") {
+  const bounded = Math.max(0, Math.min(100, percent));
+  const filled = Math.round((bounded / 100) * INSTALL_BAR_WIDTH);
+  const bar = `${"█".repeat(filled)}${"░".repeat(INSTALL_BAR_WIDTH - filled)}`;
+  const line = `Agent Miki install  [${bar}] ${String(bounded).padStart(3, " ")}%  ${stage}${detail ? ` — ${detail}` : ""}`;
+
+  if (installProgressIsTTY) {
+    process.stdout.write(`\r\x1b[2K${line}`);
+  } else {
+    process.stdout.write(`${line}\n`);
+  }
+}
+
+function finishInstallProgress() {
+  if (installProgressIsTTY) process.stdout.write("\n");
+}
+
+function waitForInstallProgress() {
+  return new Promise((resolve) => setTimeout(resolve, installProgressIsTTY ? 80 : 0));
+}
+
 function resolveGatewayPath() {
   const configured =
     process.env.MIKI_GATEWAY_PATH || process.env.Miki_GATEWAY_PATH || "";
@@ -54,12 +78,7 @@ function resolveGatewayPath() {
 }
 
 function resolveInstallerExecutable() {
-  const candidates = [
-    join(packageDir, "..", "installer", "windows", "launcher-go", "Miki.exe"),
-    join(repoRoot, "packages", "installer", "windows", "launcher-go", "Miki.exe"),
-    join(repoRoot, "installer", "windows", "launcher-go", "Miki.exe"),
-  ];
-  return candidates.find((candidate) => fs.existsSync(candidate)) || null;
+  return null;
 }
 
 async function runCommand() {
@@ -177,7 +196,8 @@ async function runDoctor() {
 }
 
 async function installPackage() {
-  console.log("=== miki Package Installation ===\n");
+  console.log("=== miki Package Installation ===");
+  console.log("Preparing the local Agent Miki workspace...\n");
 
   if (isWindowsInstaller) {
     console.log("This appears to be running from the Windows installer.");
@@ -186,16 +206,24 @@ async function installPackage() {
   }
 
   const workspaceDir = configuredWorkspaceDir();
-  console.log(`Preparing workspace at ${workspaceDir}...`);
-  for (const directory of ["data", "logs", "config"]) {
+  drawInstallProgress(8, "Preparing workspace", workspaceDir);
+  await waitForInstallProgress();
+
+  const directories = ["data", "logs", "config"];
+  for (const [index, directory] of directories.entries()) {
     const directoryPath = join(workspaceDir, directory);
     fs.mkdirSync(directoryPath, { recursive: true, mode: 0o700 });
-    console.log(`   ✓ Ready: ${directoryPath}`);
+    const percent = 25 + Math.round(((index + 1) / directories.length) * 55);
+    drawInstallProgress(percent, `Creating ${directory}`, directoryPath);
+    await waitForInstallProgress();
   }
 
+  drawInstallProgress(92, "Finalizing workspace", "permissions and runtime defaults");
+  await waitForInstallProgress();
   if (!process.env.NODE_ENV) process.env.NODE_ENV = "production";
-  console.log("\nInstallation preparation complete.");
-  console.log("Run `miki start` to launch the dashboard.");
+  drawInstallProgress(100, "Installation complete", "workspace is ready");
+  finishInstallProgress();
+  console.log("\nRun `miki start` to launch the dashboard.");
 }
 
 async function uninstallPackage() {
@@ -232,7 +260,7 @@ async function showVersion() {
     console.log("Version:          ", pkg.version);
     console.log("Description:      ", pkg.description || "Local-first AI assistant runtime");
     console.log("License:          ", pkg.license || "MIT");
-    console.log("Node Requirement: ", pkg.engines?.node || "^20.19.0 || ^22.13.0 || >=24");
+    console.log("Node Requirement: ", pkg.engines?.node || ">=22.19.0");
     console.log("Package Manager:  ", pkg.packageManager || "npm");
   } catch (error) {
     console.error("Error reading version information:", error.message);

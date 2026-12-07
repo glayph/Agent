@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import ts from '/opt/nvm/versions/node/v22.16.0/lib/node_modules/typescript/lib/typescript.js';
+import ts from 'typescript';
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 export async function resolve(specifier, context, defaultResolve) {
   if (specifier === '@miki/config') return { url: pathToFileURL(path.join(root, 'scripts', 'p0-config-stub.mjs')).href, shortCircuit: true };

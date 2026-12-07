@@ -1,4 +1,4 @@
-import Database from "better-sqlite3"
+import Database from "@miki/sqlite"
 import { ChannelDeliveryStore, OutboxWorker, PermanentDeliveryError, type OutboxRow } from "./outbox.js"
 
 function clock(start = Date.parse("2026-10-27T10:00:00.000Z")) {

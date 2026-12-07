@@ -356,7 +356,10 @@ function reportsUnsupportedField(error: unknown, field: string): boolean {
   if (statusCode(error) !== 400) return false;
   const metadata = providerErrorMetadata(error);
   const reportedField = metadata.param ?? metadata.parameter ?? metadata.field ?? metadata.target;
-  return typeof reportedField === "string" && reportedField === field;
+  if (typeof reportedField === "string" && reportedField === field) return true;
+  const msg = String(metadata.message ?? (error instanceof Error ? error.message : "")).toLowerCase();
+  const escaped = field.toLowerCase().replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  return new RegExp(`\\b${escaped}\\b.*(?:not supported|unsupported|unknown|unrecognized|invalid)|(?:unknown|unsupported|unrecognized|invalid)\\s+(?:parameter|field|option|argument)[^a-z0-9_]{0,12}${escaped}\\b`, "i").test(msg);
 }
 
 function reportsUnsupportedStreaming(error: unknown): boolean {
@@ -364,8 +367,15 @@ function reportsUnsupportedStreaming(error: unknown): boolean {
   const metadata = providerErrorMetadata(error);
   const reportedField = metadata.param ?? metadata.parameter ?? metadata.field ?? metadata.target;
   const code = String(metadata.code ?? metadata.type ?? "").toLowerCase();
-  return reportedField === "stream" || reportedField === "stream_options"
-    || ["unsupported_streaming", "stream_not_supported", "streaming_not_supported"].includes(code);
+  if (
+    reportedField === "stream"
+    || reportedField === "stream_options"
+    || ["unsupported_streaming", "stream_not_supported", "streaming_not_supported"].includes(code)
+  ) {
+    return true;
+  }
+  const msg = String(metadata.message ?? (error instanceof Error ? error.message : "")).toLowerCase();
+  return /\bstream(?:ing)?\b.*(?:not supported|unsupported)|(?:unsupported|not supported).*\bstream(?:ing)?\b/i.test(msg);
 }
 
 function providerResponseMessage(raw: string, status: number): { message: string; payload?: unknown } {
@@ -408,7 +418,15 @@ async function requestNonStreamingCompletion(
     const parsed = providerResponseMessage(raw, response.status);
     throw new ProviderHttpError(parsed.message, response.status, parsed.payload, retryAfterHeaderMs(response.headers.get("retry-after")));
   }
-  return await response.json() as LLMResponse;
+  const raw = await response.text();
+  try {
+    return JSON.parse(raw) as LLMResponse;
+  } catch {
+    throw new ProviderHttpError(
+      `Provider returned invalid JSON response (${raw.slice(0, 200) || "empty body"}).`,
+      response.status,
+    );
+  }
 }
 
 async function* parseSseStream(
@@ -603,7 +621,7 @@ async function readStreamingCompletion(
     choices: [{
       message: {
         role: "assistant",
-        content: content || "",
+        content: content || (completeCalls.length ? null : ""),
         ...(reasoningContent ? { reasoning_content: reasoningContent } : {}),
         ...(completeCalls.length ? { tool_calls: completeCalls } : {}),
         ...(messageExtraContent ? { extra_content: messageExtraContent } : {}),
@@ -717,7 +735,8 @@ export class OpenAICompatibleAdapter implements LLMProviderAdapter {
     }
 
     let lastError: unknown;
-    for (let attempt = 0; attempt < 1; attempt += 1) {
+    let fallbackCount = 0;
+    for (let attempt = 0; attempt < 1 && fallbackCount < 5; attempt += 1, fallbackCount += 1) {
       try {
         if (streaming) return await requestStreamingCompletion(provider, apiKey, requestBody, request, model);
         return await requestNonStreamingCompletion(provider, apiKey, requestBody, request);

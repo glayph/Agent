@@ -1,4 +1,4 @@
-import Database from "better-sqlite3";
+import Database from "@miki/sqlite";
 import { describe, expect, it } from "vitest";
 import { GlobalResourceArbiter } from "./global-resource-arbiter.js";
 

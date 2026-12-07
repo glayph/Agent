@@ -1,4 +1,4 @@
-import Database from "better-sqlite3";
+import Database from "@miki/sqlite";
 import { Router } from "express";
 
 import { getErrorMessage } from "../errors.js";

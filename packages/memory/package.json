@@ -48,8 +48,11 @@
   ],
   "license": "MIT",
   "dependencies": {
-    "better-sqlite3": "^12.11.1",
-    "@miki/config": "file:../config"
+    "@miki/config": "file:../config",
+    "@miki/sqlite": "file:../sqlite"
+  },
+  "engines": {
+    "node": ">=22.19.0"
   },
   "turbo": {
     "outputs": []

@@ -2,12 +2,13 @@
 
 import fs from "node:fs";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 import { SkillSearchEngine } from "../packages/core/dist/plugins/skills/manager/skill-search.js";
 import { SkillLoader } from "../packages/core/dist/plugins/skills/manager/skill-loader.js";
 import { normalizeRuntimePaths } from "../packages/core/dist/paths.js";
 import { bundledSkillsRoot } from "../packages/core/dist/plugins/skills/catalog/index.js";
 
-const root = path.resolve(new URL("..", import.meta.url).pathname);
+const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const catalogRoot = bundledSkillsRoot();
 if (!fs.existsSync(catalogRoot)) {
   throw new Error(`Bundled skills catalog is missing: ${catalogRoot}`);

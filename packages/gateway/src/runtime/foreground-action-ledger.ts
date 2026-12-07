@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto"
-import type Database from "better-sqlite3"
+import type Database from "@miki/sqlite"
 import { redactSecrets, stableStringify, ToolRegistry } from "@miki/core/engine"
 
 const MAX_RESULT_BYTES = 48 * 1024

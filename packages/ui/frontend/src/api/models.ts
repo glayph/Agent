@@ -3,44 +3,6 @@ import { refreshGatewayState } from "@/store/gateway"
 
 // API client for model list management.
 
-export interface LocalLlamaModelConfig {
-  runtime: "llama.cpp"
-  model_path?: string
-  model_format: "gguf"
-  context_size?: number
-  gpu_layers?: number | "auto"
-  batch_size?: number
-  ubatch_size?: number
-  threads?: number
-  temperature?: number
-  top_p?: number
-  top_k?: number
-  min_p?: number
-  seed?: number
-  chat_template?: string
-  use_mmap?: boolean
-  use_mlock?: boolean
-  flash_attention?: boolean
-  enabled: boolean
-  auto_start?: boolean
-  executable_path?: string
-  port?: number
-  allowed_model_dirs?: string[]
-}
-
-export interface LocalRuntimeHealth {
-  provider: "llama.cpp"
-  ready: boolean
-  configured: boolean
-  executable_available: boolean
-  pid?: number
-  port?: number
-  base_url?: string
-  model?: string
-  model_path?: string
-  last_error?: string
-}
-
 export interface ModelInfo {
   index: number
   model_name: string
@@ -68,8 +30,6 @@ export interface ModelInfo {
   }
   extra_body?: Record<string, unknown>
   custom_headers?: Record<string, string>
-  local?: LocalLlamaModelConfig
-  local_runtime?: LocalRuntimeHealth
   capability_warning?: string
   // Meta
   enabled: boolean
@@ -297,7 +257,6 @@ export interface TestModelResponse {
     | "model_not_found"
     | "provider_bad_request"
     | "provider_unavailable"
-    | "local_model_unavailable"
     | "upstream_provider_error"
     | "provider_network"
     | "frontend_network"

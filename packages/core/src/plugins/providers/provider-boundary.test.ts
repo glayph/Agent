@@ -17,17 +17,18 @@ import {
 } from "./errors.js";
 
 describe("provider gateway boundary", () => {
-  it("exposes Gemini, local, OpenAI, OpenAI-compatible, and OpenRouter", () => {
+  it("exposes the supported cloud providers and excludes local runtimes", () => {
     expect(DIRECT_PROVIDERS.map((provider) => provider.id)).toEqual([
       "gemini",
-      "llama.cpp",
       "openai",
       "openai-compatible",
       "openrouter",
+      "opencode",
     ]);
     expect(getDirectProviderById("google")?.id).toBe("gemini");
     expect(getDirectProviderById("openai")?.id).toBe("openai");
     expect(getDirectProviderById("openrouter")?.id).toBe("openrouter");
+    expect(getDirectProviderById("opencode")?.id).toBe("opencode");
     expect(getDirectProviderById("ollama")).toBeUndefined();
   });
 
@@ -36,39 +37,14 @@ describe("provider gateway boundary", () => {
       "gemini",
     );
     expect(directProviderForModel("llama.cpp/local-model")?.id).toBe(
-      "llama.cpp",
     );
     expect(directProviderForModel("gpt-4o")?.id).toBe("openai");
     expect(directProviderForModel("openrouter/model-a")?.id).toBe("openrouter");
     expect(normalizeDirectModelName("gemini", "gemini/gemini-2.0-flash")).toBe(
       "gemini-2.0-flash",
     );
-    expect(normalizeDirectModelName("llama.cpp", "llama.cpp/local-model")).toBe(
-      "local-model",
-    );
   });
 
-  it("uses a 60-second idle window for local llama.cpp, with the legacy env var still honoured", () => {
-    const previous = process.env.MIKI_LOCAL_LLM_TIMEOUT_MS;
-    const previousIdle = process.env.MIKI_LOCAL_LLM_IDLE_TIMEOUT_MS;
-    const localProvider = getDirectProviderById("llama.cpp")!;
-    const geminiProvider = getDirectProviderById("gemini")!;
-    try {
-      delete process.env.MIKI_LOCAL_LLM_TIMEOUT_MS;
-      delete process.env.MIKI_LOCAL_LLM_IDLE_TIMEOUT_MS;
-      expect(defaultTimeoutMs(localProvider)).toBe(60_000);
-      process.env.MIKI_LOCAL_LLM_TIMEOUT_MS = "75000";
-      expect(defaultTimeoutMs(localProvider)).toBe(75_000);
-      process.env.MIKI_LOCAL_LLM_TIMEOUT_MS = "1000";
-      expect(defaultTimeoutMs(localProvider)).toBe(60_000);
-      expect(defaultTimeoutMs(geminiProvider)).toBe(120_000);
-    } finally {
-      if (previous === undefined) delete process.env.MIKI_LOCAL_LLM_TIMEOUT_MS;
-      else process.env.MIKI_LOCAL_LLM_TIMEOUT_MS = previous;
-      if (previousIdle === undefined) delete process.env.MIKI_LOCAL_LLM_IDLE_TIMEOUT_MS;
-      else process.env.MIKI_LOCAL_LLM_IDLE_TIMEOUT_MS = previousIdle;
-    }
-  });
 
   it("uses typed provider errors for missing Gemini credentials", async () => {
     const provider = getDirectProviderById("gemini")!;
@@ -116,7 +92,6 @@ describe("provider gateway boundary", () => {
       "gemini",
     );
     expect(providerRegistry.resolve("llama.cpp/local-model")?.id).toBe(
-      "llama.cpp",
     );
     expect(providerRegistry.resolve("gpt-4o")?.id).toBe("openai");
     expect(providerRegistry.resolve("openrouter/model-a")?.id).toBe(

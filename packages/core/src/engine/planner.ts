@@ -4,7 +4,10 @@ import type {
   EngineLLMClient,
   PlanStep,
 } from "./types.js";
-import { errorMessage } from "./util.js";
+import { errorMessage, withBoundedSignal } from "./util.js";
+
+/** Hard ceiling prevents accidental or adversarial mega-plans from consuming unbounded context. */
+export const DEFAULT_MAX_PLAN_STEPS = 12;
 
 function newPlanId(): string {
   return `plan_${randomUUID().slice(0, 8)}`;
@@ -68,7 +71,7 @@ function parseComplexity(text: string): AgentPlan["complexity"] | undefined {
 export function parsePlanJson(
   text: string,
   knownTools: ReadonlySet<string>,
-  maxSteps = Number.POSITIVE_INFINITY,
+  maxSteps = DEFAULT_MAX_PLAN_STEPS,
 ): Array<{ title: string; tool?: string; dependsOn?: number[] }> | null {
   const start = text.indexOf("{");
   const end = text.lastIndexOf("}");
@@ -82,7 +85,8 @@ export function parsePlanJson(
   const rawSteps = (parsed as { steps?: unknown })?.steps;
   if (!Array.isArray(rawSteps)) return null;
   const steps: Array<{ title: string; tool?: string; dependsOn?: number[] }> = [];
-  const limit = Number.isFinite(maxSteps) ? Math.max(1, Math.floor(maxSteps)) : Number.POSITIVE_INFINITY;
+  const requestedLimit = Number.isFinite(maxSteps) ? Math.floor(maxSteps) : DEFAULT_MAX_PLAN_STEPS;
+  const limit = Math.max(1, Math.min(DEFAULT_MAX_PLAN_STEPS, requestedLimit));
   for (const item of rawSteps) {
     if (steps.length >= limit) break;
     if (typeof item !== "string" && (!item || typeof item !== "object" || Array.isArray(item))) return null;
@@ -135,15 +139,19 @@ export interface CreatePlanInput {
 }
 
 /**
- * Plans a goal. The model alone decides how many steps the request needs
- * (a single step for a simple request); only a planner failure falls back to
- * the minimal internal fallback plan.
+ * Plans a goal. The model decides the necessary steps within a finite default
+ * ceiling; callers may choose a smaller explicit ceiling, but never exceed the hard cap. Planner
+ * failure falls back to the minimal internal fallback plan.
  */
 export async function createPlan(input: CreatePlanInput): Promise<AgentPlan> {
   if (!input.llm) return fallbackPlan(input.goal);
 
-  const maxSteps = input.maxSteps ?? Number.POSITIVE_INFINITY;
+  const requestedMaxSteps = input.maxSteps ?? DEFAULT_MAX_PLAN_STEPS;
+  const maxSteps = Number.isFinite(requestedMaxSteps)
+    ? Math.max(1, Math.min(DEFAULT_MAX_PLAN_STEPS, Math.floor(requestedMaxSteps)))
+    : DEFAULT_MAX_PLAN_STEPS;
   const stepRange = Number.isFinite(maxSteps) ? `up to ${Math.max(1, Math.floor(maxSteps))}` : `as many as the goal requires`;
+  const bounded = withBoundedSignal(input.signal, 45_000);
   try {
     const response = await input.llm.complete(
       [
@@ -159,7 +167,7 @@ export async function createPlan(input: CreatePlanInput): Promise<AgentPlan> {
         },
         { role: "user", content: input.goal },
       ],
-      { json: true, toolChoice: "none", signal: input.signal },
+      { json: true, toolChoice: "none", signal: bounded.signal },
     );
     const text = response.choices?.[0]?.message?.content;
     const steps = parsePlanJson(
@@ -168,17 +176,14 @@ export async function createPlan(input: CreatePlanInput): Promise<AgentPlan> {
       maxSteps,
     );
     if (steps && steps.length >= 1) {
-      // If the model ignores depends_on entirely, prefer a safe sequential DAG
-      // over accidentally parallelizing data-dependent work. Explicit [] still
-      // means the step is independent and may run in parallel.
-      const hasDependencyMetadata = steps.some((step) => step.dependsOn !== undefined);
-      const normalizedSteps =
-        !hasDependencyMetadata && steps.length > 1
-          ? steps.map((step, index) => ({
-              ...step,
-              ...(index > 0 ? { dependsOn: [index] } : {}),
-            }))
-          : steps;
+      // Missing dependency metadata is not the same as an explicit empty list.
+      // Default each unspecified step to the prior step so partial model metadata
+      // cannot accidentally make dependent work run in parallel. Explicit [] remains independent.
+      const normalizedSteps = steps.length > 1
+        ? steps.map((step, index) => step.dependsOn !== undefined || index === 0
+          ? step
+          : { ...step, dependsOn: Array.from({ length: index }, (_, priorIndex) => priorIndex + 1) })
+        : steps;
       const complexity =
         parseComplexity(typeof text === "string" ? text : "") ??
         (normalizedSteps.length > 1 ? "multi_step" : "simple");
@@ -188,6 +193,8 @@ export async function createPlan(input: CreatePlanInput): Promise<AgentPlan> {
   } catch (error) {
     if (input.signal?.aborted) throw error;
     input.onFallback?.(errorMessage(error));
+  } finally {
+    bounded.cleanup();
   }
   return fallbackPlan(input.goal);
 }
@@ -230,8 +237,14 @@ export function appendPlanSteps(plan: AgentPlan | undefined, goal: string, title
     next.complexity = "multi_step";
   }
   const stamp = Date.now().toString(36);
-  titles.forEach((title, index) => {
-    next.steps.push({ id: `added_${stamp}_${index}`, title, status: "pending" });
+  let previousStepId = next.steps.at(-1)?.id;
+  // Steering can arrive repeatedly during a long run. Enforce the same hard ceiling
+  // across the whole accumulated plan, not only per individual addition message.
+  const remainingCapacity = Math.max(0, DEFAULT_MAX_PLAN_STEPS - next.steps.length);
+  titles.slice(0, remainingCapacity).forEach((title, index) => {
+    const id = `added_${stamp}_${index}`;
+    next.steps.push({ id, title, ...(previousStepId ? { dependsOn: [previousStepId] } : {}), status: "pending" });
+    previousStepId = id;
   });
   return next;
 }

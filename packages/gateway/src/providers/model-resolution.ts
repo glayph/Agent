@@ -63,7 +63,6 @@ export const normalizeProvider = (provider: unknown): string => String(provider 
 const isGemini = (p: string) => p === "gemini" || p === "google"
 const isOpenRouter = (p: string) => p === "openrouter" || p === "open-router"
 const isCompatible = (p: string) => p === "openai-compatible" || p === "compatible" || p === "openai_compatible"
-const isLocalProvider = (p: string) => ["llama.cpp", "llama-cpp", "llamacpp", "local"].includes(p)
 
 export function isLocalUrl(url: string): boolean {
   try {
@@ -79,14 +78,13 @@ export function providerDefaults(provider: string, env: Env = process.env): { ba
   if (isGemini(p)) return { baseUrl: env.GEMINI_BASE_URL || "https://generativelanguage.googleapis.com/v1beta/openai/", apiKey: env.GEMINI_API_KEY || env.GOOGLE_API_KEY || "" }
   if (isOpenRouter(p)) return { baseUrl: "https://openrouter.ai/api/v1", apiKey: env.OPENROUTER_API_KEY || "" }
   if (isCompatible(p)) return { baseUrl: env.OPENAI_COMPATIBLE_BASE_URL || env.OPENAI_API_BASE || "http://127.0.0.1:8000/v1", apiKey: env.OPENAI_COMPATIBLE_API_KEY || env.OPENAI_API_KEY || "" }
-  if (isLocalProvider(p)) return { baseUrl: env.MIKI_LLAMA_BASE_URL || "http://127.0.0.1:39200/v1", apiKey: "" }
   return { baseUrl: env.OPENAI_API_BASE || "https://api.openai.com/v1", apiKey: env.OPENAI_API_KEY || "" }
 }
 
 /** Providers that can legitimately run without a key. */
 export function providerKeyOptional(provider: unknown, baseUrl = ""): boolean {
   const p = normalizeProvider(provider)
-  return isLocalProvider(p) || isCompatible(p) || (baseUrl !== "" && isLocalUrl(baseUrl))
+  return isCompatible(p) || (baseUrl !== "" && isLocalUrl(baseUrl))
 }
 
 const PLACEHOLDER = /^(?:your[\w-]*|changeme|change[_-]?me|replace[\w-]*|insert[\w-]*|paste[\w-]*|put[_-]?your[\w-]*|x{3,}|\.{3,}|todo|dummy|example|sample|none|null|undefined|test|<.*>|\[.*\]|\$\{.*\})$/i
@@ -126,7 +124,7 @@ function matchesRequested(entry: StoredModelEntry, requested: string): boolean {
   if (!interpreted?.provider) return false
   const aliases: Record<string, string> = {
     google: "gemini", "open-router": "openrouter", compatible: "openai-compatible",
-    openai_compatible: "openai-compatible", "llama-cpp": "llama.cpp", llamacpp: "llama.cpp", local: "llama.cpp",
+    openai_compatible: "openai-compatible",
     gpt: "openai", chatgpt: "openai",
   }
   const provider = normalizeProvider(entry.payload.provider)
@@ -145,7 +143,6 @@ export function pickDefaultEntry(stored: StoredModelEntry[]): StoredModelEntry |
 
 const DEFAULT_MODEL_PREFIXES: Array<[RegExp, string]> = [
   [/^(?:gemini|google)\//i, "gemini"],
-  [/^(?:llama\.cpp|llama-cpp|llamacpp|local)\//i, "llama.cpp"],
   [/^openrouter\//i, "openrouter"],
   [/^openai\//i, "openai"],
 ]
@@ -194,9 +191,7 @@ export function resolveModel(stored: StoredModelEntry[], requested?: string, env
   const baseUrl = String(payload.api_base || defaults.baseUrl || env.OPENAI_API_BASE || "https://api.openai.com/v1").trim()
   const apiKey = String(payload.api_key || defaults.apiKey || "").trim()
   const modelName = String(payload.model_name || model)
-  const local = isRecord(payload.local) ? payload.local : undefined
-  const localConfigured = normalizeProvider(provider).includes("llama") && Boolean(local?.model_path)
-  const keyCheck = localConfigured ? ({ status: "not_required" } as ApiKeyCheck) : checkApiKey(provider, apiKey, { baseUrl })
+  const keyCheck = checkApiKey(provider, apiKey, { baseUrl })
 
   let reason: string | undefined
   if (unknownRequested) reason = `Requested model "${wanted}" is not configured. Refresh the model list and select an available model.`
@@ -290,12 +285,24 @@ function isLoopbackProviderUrl(value: string): boolean {
  * Availability probe: asks the provider's cheap `GET /models` endpoint. Used
  * only by the explicit verify endpoint (never during chat) with a hard timeout.
  */
+/**
+ * Whether a catalog probe means the provider is reachable.
+ *
+ * The provider ANSWERED in every state except "unreachable" (a transport failure), so an error status such as
+ * HTTP 429 (quota exhausted) or HTTP 500 still proves the host is up. A rejected key is a configuration problem the
+ * owner must fix, and only a transport failure is a real outage. Treating a rate limit as "not reachable" opened a
+ * recovery incident on every quota error, and closing that incident replayed unanswered messages into the same quota.
+ */
+export function isProviderCatalogReachable(probe: Pick<ProbeResult, "reachable" | "state">): boolean {
+  return probe.reachable && probe.state !== "key_rejected"
+}
+
 export async function probeModelProvider(
   resolved: Pick<ResolvedModel, "baseUrl" | "apiKey"> & Partial<Pick<ResolvedModel, "provider">>,
   options: { timeoutMs?: number; fetchImpl?: typeof fetch } = {},
 ): Promise<ProbeResult> {
   const fetchImpl = options.fetchImpl ?? ((url: string, init: RequestInit) => safeProviderFetch(url, init, {
-    allowPrivateNetwork: isLocalProvider(normalizeProvider(resolved.provider)) || isLoopbackProviderUrl(resolved.baseUrl),
+    allowPrivateNetwork: isLoopbackProviderUrl(resolved.baseUrl),
     timeoutMs: options.timeoutMs ?? 5_000,
   }))
   const controller = new AbortController()

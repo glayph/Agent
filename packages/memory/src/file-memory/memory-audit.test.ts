@@ -25,13 +25,12 @@ describe("memory audit regressions", () => {
     expect(await executeOp(store.planLongTermNote("user prefers dark mode"))).toBeNull();
   });
 
-  it("#6 assistant-only facts are tagged tentative", () => {
+  it("#6 the offline fallback stores no wording-derived facts", () => {
     const facts = extractDurableFacts([
       { role: "user", content: "Remember I prefer tabs over spaces." },
       { role: "assistant", content: "Noted: we decided to always deploy on Fridays." },
     ]);
-    expect(facts[0]).not.toMatch(/^\[TENTATIVE\]/);
-    expect(facts[1]).toMatch(/^\[TENTATIVE\]/);
+    expect(facts).toEqual([]);
   });
 
   it("#12 unfinished journal entries are replayed on startup", () => {

@@ -6,7 +6,7 @@ import path from "node:path"
 import { randomUUID, createHash } from "node:crypto"
 import { Router, type Express, type Request, type Response } from "express"
 import * as yaml from "js-yaml"
-import Database from "better-sqlite3"
+import Database from "@miki/sqlite"
 import { createGoalsRouter, GoalStore } from "@miki/core/api/goals"
 import { createLinkPreviewRouter } from "@miki/core/api/link-preview"
 import { WhisperCppService, SpeechToTextError, loadSpeechToTextSettings } from "@miki/core/speech-to-text"
@@ -179,6 +179,9 @@ async function writeYamlConfig(configPath: string, next: Record<string, unknown>
 function publicSpeechSettings(settings: SpeechToTextSettings): Record<string, unknown> {
   return clone(settings)
 }
+
+const VOICE_MODEL_IDS = ["base", "base.en", "small"] as const
+const DEFAULT_VOICE_MODEL_ID = "base"
 
 function voiceCatalog(config: SpeechToTextSettings) {
   const root = "https://huggingface.co/ggerganov/whisper.cpp/resolve/main"
@@ -483,12 +486,12 @@ export function createDashboardExtendedRouter(deps: DashboardExtendedDeps): Rout
       if (force || status.reflectionDue) results.reflection = await engine.runReflectionCycle({ force })
       if (force || status.tuningDue) results.promptTuning = await engine.runPromptTuningCycle({ force })
       if (force || status.optimizationDue) results.optimization = await engine.runOptimizationCycle({ force })
-      // What the agent learned goes into identity/AGENTS.md so every later model call reads it.
+      // What the agent learned goes into identity/AGENTS.txt so every later model call reads it.
       try {
         const appConfig = deps.getAppConfig() as Record<string, unknown>
         const configuredPath = stringValue(asRecord(asRecord(appConfig.agent).identity).path)
         const identityDir = resolveIdentityDir(deps.workspaceRoot, configuredPath)
-        if (identityDir && syncLearnedLessons(identityDir, engine.getLearnedGuidance())) deps.appendGatewayLog("Learned lessons written to identity/AGENTS.md.")
+        if (identityDir && syncLearnedLessons(identityDir, engine.getLearnedGuidance())) deps.appendGatewayLog("Learned lessons written to identity/AGENTS.txt.")
       } catch (error) {
         deps.appendGatewayLog(`Learned lessons could not be written: ${error instanceof Error ? error.message : String(error)}`)
       }
@@ -978,6 +981,48 @@ export function createDashboardExtendedRouter(deps: DashboardExtendedDeps): Rout
     return loadSpeechToTextSettings(deps.configDir)
   }
 
+  // One shared download per model id, so concurrent Voice clicks do not race.
+  const voiceInstalls = new Map<string, Promise<SpeechToTextSettings>>()
+
+  function installVoiceModelNow(id: string): Promise<SpeechToTextSettings> {
+    const running = voiceInstalls.get(id)
+    if (running) return running
+    const job = (async () => {
+      const dir = path.join(deps.configDir, "voice-models")
+      await fsp.mkdir(dir, { recursive: true })
+      const target = path.join(dir, `ggml-${id}.bin`)
+      if (!fs.existsSync(target)) await downloadVoiceModel(id, target)
+      const executable = process.env.MIKI_WHISPER_CPP_EXECUTABLE || "whisper-cli"
+      const next = await mutateSpeechConfig((current) => {
+        const models = [...current.models.filter((m) => m.id !== id), { id, name: `Whisper ${id}`, transport: "cli", enabled: true, executable, model: target }]
+        return { ...current, enabled: true, active_model_id: id, models } as SpeechToTextSettings
+      })
+      deps.appendGatewayLog(`Speech model installed: ${id}`)
+      return next
+    })().finally(() => { voiceInstalls.delete(id) })
+    voiceInstalls.set(id, job)
+    return job
+  }
+
+  // Voice button: if the local runtime is not ready, download the default model
+  // automatically (no approval prompt) instead of failing with "not available".
+  async function ensureLocalVoiceReady(): Promise<void> {
+    let settings: SpeechToTextSettings | undefined
+    try { settings = loadSpeechToTextSettings(deps.configDir) } catch { settings = undefined }
+    if (settings && settings.auto_install === false) return
+    const ready = Boolean(settings?.enabled && (settings.endpoint || (settings.executable && settings.model && fs.existsSync(settings.model))))
+    if (ready) return
+    const known = (value: unknown): value is (typeof VOICE_MODEL_IDS)[number] => VOICE_MODEL_IDS.some((id) => id === value)
+    const id = known(settings?.active_model_id) ? settings.active_model_id
+      : known(settings?.default_model_id) ? settings.default_model_id
+      : DEFAULT_VOICE_MODEL_ID
+    deps.appendGatewayLog(`Local voice model not ready; downloading default model "${id}" automatically.`)
+    try {
+      await installVoiceModelNow(id)
+    } catch (error) {
+      throw new SpeechToTextError(502, "model_download_failed", `Local voice model could not be downloaded automatically: ${error instanceof Error ? error.message : String(error)}`)
+    }
+  }
 
   router.post("/speech-to-text/models", deps.requireAuth, async (req, res) => {
     try {
@@ -1040,16 +1085,7 @@ export function createDashboardExtendedRouter(deps: DashboardExtendedDeps): Rout
       }
     }
     try {
-      const dir = path.join(deps.configDir, "voice-models")
-      await fsp.mkdir(dir, { recursive: true })
-      const target = path.join(dir, `ggml-${id}.bin`)
-      if (!fs.existsSync(target)) await downloadVoiceModel(id, target)
-      const executable = process.env.MIKI_WHISPER_CPP_EXECUTABLE || "whisper-cli"
-      const next = await mutateSpeechConfig((current) => {
-        const models = [...current.models.filter((m) => m.id !== id), { id, name: `Whisper ${id}`, transport: "cli", enabled: true, executable, model: target }]
-        return { ...current, enabled: true, active_model_id: id, models } as SpeechToTextSettings
-      })
-      deps.appendGatewayLog(`Speech model installed: ${id}`)
+      const next = await installVoiceModelNow(id)
       res.json({ status: "installed", ...next, local_runtime: await modelRuntimeStatus(deps.configDir) })
     } catch (error) { res.status(502).json({ error: error instanceof Error ? error.message : String(error) }) }
   })
@@ -1094,6 +1130,7 @@ export function createDashboardExtendedRouter(deps: DashboardExtendedDeps): Rout
           cursor = nextBoundary + 2
         }
         if (!selected) throw new SpeechToTextError(400, "invalid_multipart", "No audio part was found in the upload.")
+        await ensureLocalVoiceReady()
         const service = new WhisperCppService(deps.configDir)
         const result = await service.transcribe({ data: selected.data, filename: selected.filename, mimeType: selected.mimeType, clientDurationMs: Number(req.body?.duration_ms) || undefined })
         res.json({ ok: true, mode: "local", ...result })

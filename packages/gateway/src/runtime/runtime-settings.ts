@@ -1,5 +1,4 @@
 import { TokenBudgetManager } from "@miki/core/token-budget-manager";
-import { getLocalModelContextTokens } from "@miki/core/plugins/providers";
 
 const budgetManager = new TokenBudgetManager();
 
@@ -104,9 +103,6 @@ export type ModelContextLookup = (model: string) => number | undefined;
 
 const defaultModelContextLookup: ModelContextLookup = (model) => {
   try {
-    // A local model's window is whatever llama-server was started with (default 16k), not a catalog guess.
-    const local = positiveInteger(getLocalModelContextTokens(model));
-    if (local !== undefined) return local;
     return positiveInteger(budgetManager.getModelLimits(model).contextWindowTokens);
   } catch {
     return undefined;

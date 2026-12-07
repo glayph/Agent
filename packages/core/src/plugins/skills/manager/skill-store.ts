@@ -78,6 +78,11 @@ export interface InstallOutcome {
 }
 
 const MARKER = ".miki-skill.json";
+const SKILL_INSTRUCTION_FILES = ["SKILL.txt", "SKILL.md"] as const;
+
+function resolveSkillInstructionFile(dir: string): string | undefined {
+  return SKILL_INSTRUCTION_FILES.map((name) => path.join(dir, name)).find((file) => fs.existsSync(file));
+}
 const SKIP_DIRS = new Set(["node_modules", "dist", ".git"]);
 const MAX_FILES = 2000;
 const MAX_TOTAL_BYTES = 50 * 1024 * 1024;
@@ -148,10 +153,9 @@ function walkFiles(dir: string, limit = MAX_LISTED_FILES): string[] {
     }
   };
   visit(dir, "");
-  // SKILL.md first, then plain code-point order, so the listing is stable across locales.
-  return out.sort((a, b) =>
-    a === "SKILL.md" ? -1 : b === "SKILL.md" ? 1 : a < b ? -1 : a > b ? 1 : 0,
-  );
+  // Skill instructions first, then plain code-point order, so listings are stable.
+  const priority = (name: string) => name === "SKILL.txt" ? 0 : name === "SKILL.md" ? 1 : 2;
+  return out.sort((a, b) => priority(a) - priority(b) || (a < b ? -1 : a > b ? 1 : 0));
 }
 
 function firstParagraph(body: string): string {
@@ -189,10 +193,11 @@ export class SkillStore {
     kind: SkillOrigin,
     category?: string,
   ): SkillRecord | null {
-    const skillMd = path.join(dir, "SKILL.md");
+    const skillInstructionFile = resolveSkillInstructionFile(dir);
+    if (!skillInstructionFile) return null;
     let text: string;
     try {
-      text = fs.readFileSync(skillMd, "utf8");
+      text = fs.readFileSync(skillInstructionFile, "utf8");
     } catch {
       return null;
     }
@@ -246,7 +251,7 @@ export class SkillStore {
       entries.sort((a, b) => a.name.localeCompare(b.name));
       if (
         segments.length > 0 &&
-        entries.some((entry) => entry.isFile() && entry.name === "SKILL.md")
+        entries.some((entry) => entry.isFile() && (entry.name === "SKILL.txt" || entry.name === "SKILL.md"))
       ) {
         const id = segments.join("/");
         if (!disabled.has(id)) {
@@ -343,7 +348,9 @@ export class SkillStore {
     if (!record) return null;
     let content: string;
     try {
-      content = fs.readFileSync(path.join(record.path, "SKILL.md"), "utf8");
+      const instructionFile = resolveSkillInstructionFile(record.path);
+      if (!instructionFile) throw new Error("missing skill instructions");
+      content = fs.readFileSync(instructionFile, "utf8");
     } catch {
       throw new SkillStoreError(
         422,

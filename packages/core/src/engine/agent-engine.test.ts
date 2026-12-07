@@ -37,6 +37,7 @@ describe("AgentEngine", () => {
   it("refreshes task-aware memory before every model turn with current tool status", async () => {
     const snapshots: Array<{ turn: number; recentActivity: Array<{ tool: string; status: string }> }> = []
     const decisions: string[] = []
+    const decisionLogs: Array<Record<string, unknown>> = []
     const { engine, llm } = setup(
       [
         { calls: [{ name: "available_action", args: {} }] },
@@ -45,7 +46,10 @@ describe("AgentEngine", () => {
       [tool({ name: "available_action", execute: () => ({ ok: true, result: "current workspace verified" }) })],
       {
         logger: (event: string, details?: Record<string, unknown>) => {
-          if (event === "agent.post_llm_decision") decisions.push(String(details?.decision))
+          if (event === "agent.post_llm_decision") {
+            decisions.push(String(details?.decision))
+            if (details) decisionLogs.push(details)
+          }
         },
         turnContextProvider: async (info: { turn: number; recentActivity: Array<{ tool: string; status: string }> }) => {
           snapshots.push({ turn: info.turn, recentActivity: info.recentActivity })
@@ -60,6 +64,12 @@ describe("AgentEngine", () => {
     expect(snapshots[0].recentActivity).toHaveLength(0)
     expect(snapshots[1].recentActivity.some((item) => item.tool === "available_action" && item.status === "succeeded")).toBe(true)
     expect(decisions).toEqual(["ACT", "NOTIFY"])
+    expect(decisionLogs[0].selectedTools).toEqual(["available_action"])
+    expect(decisionLogs[0].hasFinalText).toBe(false)
+    expect(decisionLogs[0].promptTokens).toEqual(expect.any(Number))
+    expect(decisionLogs[0].completionTokens).toEqual(expect.any(Number))
+    expect(decisionLogs[1].selectedTools).toEqual([])
+    expect(decisionLogs[1].hasFinalText).toBe(true)
     expect(llm.requests[0].messages.some((message) => String(message.content).includes("memory-context-for-turn-1"))).toBe(true)
     expect(llm.requests[1].messages.some((message) => String(message.content).includes("memory-context-for-turn-2"))).toBe(true)
   })
@@ -739,7 +749,176 @@ describe("AgentEngine", () => {
 
     expect(result.status).toBe("completed");
     expect(result.toolCalls[0].actionVerification?.status).toBe("needs_more_evidence");
-    expect(result.plan?.steps[0].status).toBe("failed");
+    expect(result.plan?.steps[0].status).toBe("needs_review");
+  });
+
+
+  it("records verifier outages explicitly without claiming the action was independently verified", async () => {
+    const llm = scriptedLLM([
+      { calls: [{ name: "start_job" }] },
+      { error: "verification provider unavailable" },
+      { text: "The tool accepted the request, but completion could not be independently verified." },
+    ]);
+    const registry = new ToolRegistry();
+    registry.register(tool({ name: "start_job", risk: "config_write", execute: () => ({ accepted: true }) }));
+    const engine = new AgentEngine({ llm: llm.client, tools: registry });
+    const plan = {
+      id: "plan-verifier-unavailable",
+      goal: "Start the job",
+      source: "llm" as const,
+      complexity: "simple" as const,
+      createdAt: new Date(0).toISOString(),
+      steps: [{ id: "s1", title: "Start the job", tool: "start_job", status: "pending" as const }],
+    };
+    const result = await engine.run({ history: user("Start the job"), plan, verifyActions: true });
+
+    expect(result.toolCalls[0].status).toBe("succeeded"); // the tool executed
+    expect(result.toolCalls[0].actionVerification?.status).toBe("unavailable"); // goal effect is unproven
+    expect(result.plan?.steps[0].status).toBe("needs_review");
+  });
+
+  it("blocks a tool call that claims a plan step assigned to another tool", async () => {
+    const execute = jest.fn(async () => ({ ok: true }));
+    const { engine } = setup([
+      { calls: [{ name: "write_file", args: { plan_step_id: "s1", path: "notes.txt" } }] },
+      { text: "The planned step was not run because this tool does not match its assignment." },
+    ], [tool({ name: "write_file", risk: "config_write", execute })]);
+    const plan = {
+      id: "plan-tool-mismatch",
+      goal: "Read then write",
+      source: "llm" as const,
+      complexity: "multi_step" as const,
+      createdAt: new Date(0).toISOString(),
+      steps: [{ id: "s1", title: "Read the source", tool: "read_file", status: "pending" as const }],
+    };
+
+    const result = await engine.run({ history: user("Read then write"), plan });
+    expect(execute).not.toHaveBeenCalled();
+    expect(result.toolCalls[0]).toMatchObject({ status: "blocked", planStepId: "s1" });
+    expect(result.toolCalls[0].error).toContain("assigned to read_file");
+  });
+
+  it("blocks a requested plan step until its dependencies are complete", async () => {
+    const execute = jest.fn(async () => ({ ok: true }));
+    const { engine } = setup([
+      { calls: [{ name: "write_file", args: { plan_step_id: "s2", path: "notes.txt" } }] },
+      { text: "The write was held until its prerequisite step is completed." },
+    ], [tool({ name: "write_file", risk: "config_write", execute })]);
+    const plan = {
+      id: "plan-dependency",
+      goal: "Inspect then write",
+      source: "llm" as const,
+      complexity: "multi_step" as const,
+      createdAt: new Date(0).toISOString(),
+      steps: [
+        { id: "s1", title: "Inspect the source", tool: "read_file", status: "pending" as const },
+        { id: "s2", title: "Write the update", tool: "write_file", dependsOn: ["s1"], status: "pending" as const },
+      ],
+    };
+
+    const result = await engine.run({ history: user("Inspect then write"), plan });
+    expect(execute).not.toHaveBeenCalled();
+    expect(result.toolCalls[0]).toMatchObject({ status: "blocked", planStepId: "s2" });
+    expect(result.toolCalls[0].error).toContain("prerequisite step(s) [s1]");
+  });
+
+
+  it("does not mark a shared plan step done while another parallel call for that step is still running", async () => {
+    const firstStarted = jest.fn();
+    let releaseSecond!: () => void;
+    const secondGate = new Promise<void>((resolve) => { releaseSecond = resolve; });
+    let executions = 0;
+    const registry = new ToolRegistry();
+    registry.register(tool({
+      name: "read_file",
+      risk: "read",
+      execute: async () => {
+        executions += 1;
+        if (executions === 1) {
+          firstStarted();
+          return { content: "first file read" };
+        }
+        await secondGate;
+        return { content: "second file read" };
+      },
+    }));
+    const llm = scriptedLLM([
+      { calls: [
+        { name: "read_file", args: { plan_step_id: "s1", path: "a.ts" } },
+        { name: "read_file", args: { plan_step_id: "s1", path: "b.ts" } },
+      ] },
+      { text: "Both files were inspected." },
+    ]);
+    const engine = new AgentEngine({ llm: llm.client, tools: registry });
+    const plan = {
+      id: "plan-parallel-same-step",
+      goal: "Inspect two files",
+      source: "llm" as const,
+      complexity: "simple" as const,
+      createdAt: new Date(0).toISOString(),
+      steps: [{ id: "s1", title: "Inspect both files", tool: "read_file", status: "pending" as const }],
+    };
+    const events: EngineEvent[] = [];
+    const running = engine.run({ history: user("Inspect both files"), plan, onEvent: (event) => events.push(event) });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(firstStarted).toHaveBeenCalled();
+    expect(events.filter((event) => event.type === "plan.updated").every((event) => event.type !== "plan.updated" || event.plan.steps[0].status !== "done")).toBe(true);
+    releaseSecond();
+    const result = await running;
+    expect(result.plan?.steps[0].status).toBe("done");
+  });
+
+  it("does not let one verified parallel call hide another unverified call on the same plan step", async () => {
+    let verificationStarted!: () => void;
+    let releaseVerification!: () => void;
+    const started = new Promise<void>((resolve) => { verificationStarted = resolve; });
+    const verificationGate = new Promise<void>((resolve) => { releaseVerification = resolve; });
+    let modelCalls = 0;
+    const client = {
+      model: "parallel-verification-model",
+      async complete() {
+        modelCalls += 1;
+        if (modelCalls === 1) {
+          return { choices: [{ message: { role: "assistant", content: null, tool_calls: [
+            { id: "call-a", type: "function", function: { name: "write_file", arguments: JSON.stringify({ plan_step_id: "s1", path: "a.txt" }) } },
+            { id: "call-b", type: "function", function: { name: "write_file", arguments: JSON.stringify({ plan_step_id: "s1", path: "b.txt" }) } },
+          ] } }] };
+        }
+        if (modelCalls === 2) {
+          verificationStarted();
+          await verificationGate;
+          throw new Error("independent verifier unavailable");
+        }
+        return { choices: [{ message: { role: "assistant", content: "One write was verified; the other could not be verified." } }] };
+      },
+    };
+    const registry = new ToolRegistry();
+    registry.register(tool({
+      name: "write_file",
+      risk: "config_write",
+      parameters: { type: "object", properties: { path: { type: "string" } }, required: ["path"], additionalProperties: false },
+      execute: async (args: Record<string, unknown>) => args.path === "a.txt"
+        ? { content: "The write request was accepted; completion is not confirmed." }
+        : { ok: true, path: "b.txt" },
+    }));
+    const engine = new AgentEngine({ llm: client as never, tools: registry });
+    const plan = {
+      id: "plan-parallel-unverified",
+      goal: "Write two files",
+      source: "llm" as const,
+      complexity: "simple" as const,
+      createdAt: new Date(0).toISOString(),
+      steps: [{ id: "s1", title: "Write both files", tool: "write_file", status: "pending" as const }],
+    };
+    const running = engine.run({ history: user("Write both files"), plan });
+    await started;
+    releaseVerification();
+    const result = await running;
+
+    expect(result.toolCalls).toHaveLength(2);
+    expect(result.toolCalls.some((record) => record.actionVerification?.status === "verified")).toBe(true);
+    expect(result.toolCalls.some((record) => record.actionVerification?.status === "unavailable")).toBe(true);
+    expect(result.plan?.steps[0].status).not.toBe("done");
   });
 
   it("restores persisted steering messages and marks their stable IDs as consumed", async () => {

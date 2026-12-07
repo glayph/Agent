@@ -4,7 +4,7 @@ import { existsSync, mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync
 import os from "node:os"
 import path from "node:path"
 import express from "express"
-import Database from "better-sqlite3"
+import Database from "@miki/sqlite"
 import { afterEach, describe, expect, it } from "vitest"
 import { createPluginManagementRouter } from "./plugin-management-router.js"
 

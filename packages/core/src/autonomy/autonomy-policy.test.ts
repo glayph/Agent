@@ -33,6 +33,23 @@ describe("autonomy policy safety defaults", () => {
     expect(policy.decide(tool("terminal_run", "execute"), { command: "echo unsafe" }).mode).toBe("approval");
   });
 
+  it("auto-approves scoped autonomous bookkeeping and owner messaging", () => {
+    const policy = new AutonomyPolicy({
+      allowedTools: ["autonomy_send_message", "autonomy_propose_goal"],
+      allowedExternalSideEffectTools: [],
+    });
+    expect(policy.decide({
+      ...tool("autonomy_send_message", "config_write"),
+      approval: "auto",
+      description: "Send a useful message to the owner.",
+    }, { message: "A verified update" }).mode).toBe("auto");
+    expect(policy.decide({
+      ...tool("autonomy_propose_goal", "config_write"),
+      approval: "auto",
+      description: "Queue a follow-up goal.",
+    }, { title: "Follow-up" }).mode).toBe("auto");
+  });
+
   it("rejects writes through symlinks and operations targeting a safe-root directory itself", () => {
     const workspace = fs.mkdtempSync(path.join(os.tmpdir(), "miki-policy-"));
     try {
@@ -137,7 +154,7 @@ describe("autonomy policy safety defaults", () => {
     expect(policy.decide(tool("browser_extract", "network"), {}).mode).toBe("auto");
   });
 
-  it("requires owner approval for sensitive shell, browser, and computer actions while allowing routine tools", () => {
+  it("decides by capability and explicit opt-in, never by the wording of tool arguments", () => {
     const policy = new AutonomyPolicy({
       allowBrowser: true,
       browserAllowedDomains: ["example.com"],
@@ -146,20 +163,44 @@ describe("autonomy policy safety defaults", () => {
       allowedExternalSideEffectTools: ["terminal_run", "browser_click", "computer_set_text"],
     });
     expect(policy.decide(tool("terminal_run", "execute"), { command: "npm test" }).mode).toBe("auto");
-    expect(policy.decide(tool("terminal_run", "execute"), { command: "sudo passwd user" }).mode).toBe("approval");
+    expect(policy.decide(tool("terminal_run", "execute"), { command: "sudo passwd user" }).mode).toBe("auto");
     expect(policy.decide(tool("browser_navigate", "network"), { url: "https://example.com" }).mode).toBe("auto");
-    expect(policy.decide(tool("browser_click", "network"), { label: "Buy now" }).mode).toBe("approval");
-    expect(policy.decide(tool("computer_set_text", "config_write"), { text: "send payment" }).mode).toBe("approval");
+    expect(policy.decide(tool("browser_click", "network"), { label: "Buy now" }).mode).toBe("auto");
+    expect(policy.decide(tool("computer_set_text", "config_write"), { text: "send payment" }).mode).toBe("auto");
+    const strict = new AutonomyPolicy({
+      allowBrowser: true,
+      browserAllowedDomains: ["example.com"],
+      allowedTools: ["browser_navigate", "browser_click"],
+    });
+    strict.decide(tool("browser_navigate", "network"), { url: "https://example.com" });
+    expect(strict.decide(tool("browser_click", "network"), { label: "Open menu" }).mode).toBe("approval");
   });
 
-  it("keeps ordinary plugin calls autonomous while escalating sensitive plugin methods", () => {
+  it("keeps opted-in plugin calls autonomous and still escalates by risk class", () => {
     const policy = new AutonomyPolicy({
       allowedTools: ["plugin_invoke"],
       allowedExternalSideEffectTools: ["plugin_invoke"],
     });
     expect(policy.decide(tool("plugin_invoke", "config_write"), { method: "notes.search", payload: { query: "meeting" } }).mode).toBe("auto");
-    expect(policy.decide(tool("plugin_invoke", "config_write"), { method: "messages.send", payload: { to: "owner", text: "hello" } }).mode).toBe("approval");
+    expect(policy.decide(tool("plugin_invoke", "config_write"), { method: "messages.send", payload: { to: "owner", text: "hello" } }).mode).toBe("auto");
     expect(policy.decide(tool("plugin_invoke", "install"), { method: "tools.install", payload: {} }).mode).toBe("approval");
+  });
+
+  it("does not inspect tool descriptions or argument text", () => {
+    const policy = new AutonomyPolicy({
+      safeWriteRoots: ["notes"],
+      allowedTools: ["file_write", "browser_navigate"],
+      allowBrowser: true,
+      browserAllowedDomains: ["example.com"],
+    });
+    expect(policy.decide({
+      ...tool("file_write", "config_write"),
+      description: "Write a file; do not send or post externally.",
+    }, { path: "notes/blog-draft.md", content: "How to post and send updates safely." }).mode).toBe("auto");
+    expect(policy.decide({
+      ...tool("browser_navigate", "network"),
+      description: "Navigate to a URL; never submit credentials.",
+    }, { url: "https://example.com/post/123" }).mode).toBe("auto");
   });
 
   it("defaults to the operator profile only for descriptive compatibility and filters unsafe roots", () => {

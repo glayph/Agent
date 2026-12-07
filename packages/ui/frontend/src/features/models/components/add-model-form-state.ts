@@ -15,12 +15,6 @@ export interface AddForm {
   streamingEnabled: boolean
   extraBody: string
   customHeaders: string
-  localModelPath: string
-  localExecutablePath: string
-  localPort: string
-  localContextSize: string
-  localGpuLayers: string
-  localAutoStart: boolean
 }
 
 export const EMPTY_ADD_FORM: AddForm = {
@@ -40,12 +34,6 @@ export const EMPTY_ADD_FORM: AddForm = {
   streamingEnabled: false,
   extraBody: "",
   customHeaders: "",
-  localModelPath: "",
-  localExecutablePath: "",
-  localPort: "",
-  localContextSize: "",
-  localGpuLayers: "",
-  localAutoStart: true,
 }
 
 export function generateUniqueModelName(existingNames: string[]): string {
@@ -124,7 +112,6 @@ export interface BuildAddModelPayloadOptions {
   defaultAuthMethod: string
   extraBody?: Record<string, unknown>
   customHeaders?: Record<string, string>
-  local?: import("@/api/models").LocalLlamaModelConfig
 }
 
 export function buildAddModelPayload(
@@ -152,6 +139,5 @@ export function buildAddModelPayload(
     streaming: form.streamingEnabled ? { enabled: true } : undefined,
     extra_body: options.extraBody,
     custom_headers: options.customHeaders,
-    local: options.local,
   }
 }

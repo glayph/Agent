@@ -48,8 +48,6 @@ function npmCommand() {
 
 // ── Step 1: TypeScript compilation ─────────────────────────────────────────────
 function buildTypeScript() {
-  log("Building vendored llama.cpp from source before Agent TypeScript packages...");
-  run(process.execPath, [path.join(root, "scripts", "build-llama.mjs")], { cwd: root });
   log("Building TypeScript packages (tsc -b)...");
   run("npx", ["tsc", "-b", "--force"], { cwd: root });
   log("TypeScript build complete");

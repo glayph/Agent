@@ -1,4 +1,4 @@
-import { normalizeGeminiExtra, normalizeGeminiMessages } from "./compat.js";
+import { normalizeGeminiExtra, normalizeGeminiMessages, normalizeGeminiSchema } from "./compat.js";
 
 describe("normalizeGeminiExtra", () => {
   it("removes OpenAI-only automatic tool_choice while preserving tools", () => {
@@ -50,6 +50,16 @@ describe("normalizeGeminiExtra", () => {
     ];
 
     expect(normalizeGeminiMessages(messages)).toEqual(messages);
+  });
+
+  it("picks the non-null branch for nullable anyOf/oneOf schemas", () => {
+    const schema = normalizeGeminiSchema({
+      type: "object",
+      properties: {
+        note: { anyOf: [{ type: "null" }, { type: "string", description: "Optional note" }] },
+      },
+    });
+    expect((schema.properties as Record<string, Record<string, unknown>>).note.type).toBe("string");
   });
 
   it("preserves provider metadata attached to the assistant message", () => {

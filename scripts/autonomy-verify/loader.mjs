@@ -5,7 +5,7 @@ import { createRequire } from 'node:module'
 const here = path.dirname(fileURLToPath(import.meta.url))
 const req = createRequire(import.meta.url)
 const ts = (() => { for (const id of [process.env.TS_PATH, 'typescript', path.join(here, '../../node_modules/typescript')].filter(Boolean)) { try { return req(id) } catch {} } throw new Error('TypeScript not found: run `npm install` in the project or set TS_PATH=/path/to/node_modules/typescript') })()
-const STUBS = { '@jest/globals': 'stub-jest.mjs', '@miki/config': 'stub-config.mjs', express: 'stub-express.mjs', 'better-sqlite3': 'stub-express.mjs' }
+const STUBS = { '@jest/globals': 'stub-jest.mjs', '@miki/config': 'stub-config.mjs', express: 'stub-express.mjs', '@miki/sqlite': 'stub-express.mjs' }
 export async function resolve(spec, ctx, next) {
   if (STUBS[spec]) return { url: pathToFileURL(path.join(here, STUBS[spec])).href, shortCircuit: true }
   if ((spec.startsWith('.') || spec.startsWith('/')) && ctx.parentURL?.startsWith('file:')) {

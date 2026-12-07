@@ -59,7 +59,7 @@ console.log('\n### T5e first run on an empty install: the startup decision creat
   const queued = await w.supervisor.runAmbientDecision('startup')
   const goal = row(w.db, 'SELECT title, source, priority, acceptance_contract FROM pursue_goals')[0]
   console.log('queued:', queued, '| goal:', goal && { title: goal.title, source: goal.source, priority: goal.priority })
-  check('T5e bootstrap goal created server-side (no model call needed)', () => { assert.equal(queued, true); assert.equal(goal.source, 'drive'); assert.equal(goal.priority, 9); assert.ok(JSON.parse(goal.acceptance_contract).checks.some((c) => c.type === 'file_exists' && c.path === 'identity/memory/environment.md')) })
+  check('T5e bootstrap goal created server-side (no model call needed)', () => { assert.equal(queued, true); assert.equal(goal.source, 'drive'); assert.equal(goal.priority, 9); assert.ok(JSON.parse(goal.acceptance_contract).checks.some((c) => c.type === 'file_exists' && c.path === 'identity/memory/environment.txt')) })
   await stub.close()
 }
 console.log(`\nSUMMARY T5: pass=${pass} fail=${fail}`)

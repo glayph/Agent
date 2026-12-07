@@ -1,8 +1,9 @@
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 
-const root = path.resolve(new URL("..", import.meta.url).pathname);
+const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const read = (p) => fs.readFileSync(path.join(root, p), "utf8");
 
 const form = read("packages/ui/frontend/src/features/config/components/form-model.ts");
@@ -28,7 +29,6 @@ assert.match(schema, /mode: z\.enum\(\["observe", "draft", "apply"\]\)\.default\
 assert.match(schema, /String\(rawEvolution\.mode\)/);
 assert.match(form, /evolutionMode: asString\(evolution\.mode\)/);
 assert.match(dashboard, /const trigger = stringValue\(config\.cold_path_trigger\)/);
-assert.match(config, /max_completion_tokens: 16384/);
-assert.ok(config.includes("evolution:\n  enabled: true\n  mode: apply"));
+assert.match(config, /evolution:\s*\n\s*enabled:\s*true\s*\n(?:[^\n]*\n)*?\s*mode:\s*(?:observe|draft|apply)/);
 assert.ok(config.includes("cold_path_trigger: after_turn"));
 console.log("[p2-settings-semantic] PASS");

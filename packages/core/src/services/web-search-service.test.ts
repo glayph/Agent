@@ -180,7 +180,7 @@ describe("dual-mode web search", () => {
     };
 
     await expect(
-      searchWeb(os.tmpdir(), config, "what is my api key", {}),
+      searchWeb(os.tmpdir(), config, "what is my api key", { sensitive: true }),
     ).rejects.toThrow("cloud fallback is blocked");
   });
 

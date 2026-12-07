@@ -1,4 +1,4 @@
-import Database from "better-sqlite3";
+import Database from "@miki/sqlite";
 import { createChatMediaDelivery } from "./chat-media-delivery.js";
 import type { RunStream } from "./stream-hub.js";
 

@@ -1,13 +1,11 @@
 import {
   IconDownload,
   IconLoader2,
-  IconPlugConnected,
 } from "@tabler/icons-react"
 import { useCallback, useEffect, useRef, useState } from "react"
 import { useTranslation } from "react-i18next"
 
 import {
-  type LocalLlamaModelConfig,
   type ModelInfo,
   type ModelProviderOption,
   getCatalogs,
@@ -18,11 +16,9 @@ import {
 import { ConfigChangeNotice } from "@/app/layout/config-change-notice"
 import { useUnsavedChangesGuard } from "@/hooks/use-unsaved-changes-guard"
 import { showSaveSuccessOrRestartToast } from "@/lib/restart-required"
-import { maskedSecretPlaceholder } from "@/shared/forms/secret-placeholder"
 import {
   AdvancedSection,
   Field,
-  KeyInput,
   SwitchCardField,
 } from "@/shared/forms/shared-form"
 import { Badge } from "@/shared/ui/badge"
@@ -79,12 +75,6 @@ interface EditForm {
   streamingEnabled: boolean
   extraBody: string
   customHeaders: string
-  localModelPath: string
-  localExecutablePath: string
-  localPort: string
-  localContextSize: string
-  localGpuLayers: string
-  localAutoStart: boolean
 }
 
 interface EditModelSheetProps {
@@ -116,17 +106,6 @@ function buildInitialEditForm(model: ModelInfo, savedApiKey = ""): EditForm {
     customHeaders: model.custom_headers
       ? JSON.stringify(model.custom_headers, null, 2)
       : "",
-    localModelPath: model.local?.model_path ?? "",
-    localExecutablePath: model.local?.executable_path ?? "",
-    localPort: model.local?.port ? String(model.local.port) : "",
-    localContextSize: model.local?.context_size
-      ? String(model.local.context_size)
-      : "",
-    localGpuLayers:
-      model.local?.gpu_layers !== undefined
-        ? String(model.local.gpu_layers)
-        : "",
-    localAutoStart: model.local?.auto_start !== false,
   }
 }
 
@@ -154,12 +133,6 @@ export function EditModelSheet({
     streamingEnabled: false,
     extraBody: "",
     customHeaders: "",
-    localModelPath: "",
-    localExecutablePath: "",
-    localPort: "",
-    localContextSize: "",
-    localGpuLayers: "",
-    localAutoStart: true,
   })
   const [saving, setSaving] = useState(false)
   const [setAsDefault, setSetAsDefault] = useState(false)
@@ -371,10 +344,6 @@ export function EditModelSheet({
   )
     .trim()
     .toLowerCase()
-  const isOAuth = effectiveAuthMethod === "oauth"
-  const defaultModelAllowed = providerDef?.defaultModelAllowed === true
-  const apiBasePlaceholder =
-    getProviderDefaultAPIBase(form.provider, providerOptions) ||
     "https://api.example.com/v1"
   const effectiveApiBase = getEffectiveAPIBase(
     form.provider,
@@ -431,26 +400,6 @@ export function EditModelSheet({
         model.streaming?.enabled === true || form.streamingEnabled
           ? { enabled: form.streamingEnabled }
           : undefined
-      const local: LocalLlamaModelConfig | null =
-        provider === "llama.cpp"
-          ? {
-              runtime: "llama.cpp",
-              model_format: "gguf",
-              model_path: form.localModelPath.trim() || undefined,
-              executable_path: form.localExecutablePath.trim() || undefined,
-              port: form.localPort ? Number(form.localPort) : undefined,
-              context_size: form.localContextSize
-                ? Number(form.localContextSize)
-                : undefined,
-              gpu_layers: form.localGpuLayers
-                ? form.localGpuLayers === "auto"
-                  ? "auto"
-                  : Number(form.localGpuLayers)
-                : undefined,
-              enabled: true,
-              auto_start: form.localAutoStart,
-            }
-          : null
       await updateModel(model.index, {
         model_name: model.model_name,
         provider: provider,
@@ -478,7 +427,6 @@ export function EditModelSheet({
         streaming,
         extra_body: extraBody,
         custom_headers: customHeaders,
-        local,
       })
       if (setAsDefault && !model.is_default) {
         await setDefaultModel(model.index)
@@ -499,13 +447,6 @@ export function EditModelSheet({
     }
   }
 
-  const hasSavedAPIKey = Boolean(model?.api_key_set || model?.api_key)
-  const apiKeyPlaceholder = hasSavedAPIKey
-    ? maskedSecretPlaceholder(
-        "configured",
-        t("models.field.apiKeyPlaceholderSet"),
-      )
-    : t("models.field.apiKeyPlaceholder")
 
   return (
     <>
@@ -627,131 +568,6 @@ export function EditModelSheet({
                   )}
                 </div>
               </Field>
-
-              {canonicalProvider === "llama.cpp" ? (
-                <Field
-                  label="llama.cpp runtime"
-                  hint="Use a GGUF file with llama-server, or an existing loopback OpenAI-compatible endpoint. No API key is used."
-                >
-                  <div className="grid gap-2">
-                    <div className="flex gap-2">
-                      <Input
-                        value={form.localModelPath}
-                        onChange={setField("localModelPath")}
-                        placeholder="/models/Miki-7B-Instruct.Q4_K_M.gguf"
-                        className="min-w-0 flex-1"
-                      />
-                      <Button
-                        type="button"
-                        variant="outline"
-                        size="sm"
-                        onClick={() => setFilePickerKind("llm")}
-                      >
-                        Explore models
-                      </Button>
-                    </div>
-                    <div className="flex gap-2">
-                      <Input
-                        value={form.localExecutablePath}
-                        onChange={setField("localExecutablePath")}
-                        placeholder="/usr/local/bin/llama-server"
-                        className="min-w-0 flex-1"
-                      />
-                      <Button
-                        type="button"
-                        variant="outline"
-                        size="sm"
-                        onClick={() => setFilePickerKind("executable")}
-                      >
-                        Explore executable
-                      </Button>
-                    </div>
-                    <div className="grid grid-cols-3 gap-2">
-                      <Input
-                        value={form.localPort}
-                        onChange={setField("localPort")}
-                        placeholder="39200"
-                      />
-                      <Input
-                        value={form.localContextSize}
-                        onChange={setField("localContextSize")}
-                        placeholder="4096"
-                      />
-                      <Input
-                        value={form.localGpuLayers}
-                        onChange={setField("localGpuLayers")}
-                        placeholder="auto"
-                      />
-                    </div>
-                    <label className="text-muted-foreground flex items-center gap-2 text-xs">
-                      <input
-                        type="checkbox"
-                        checked={form.localAutoStart}
-                        onChange={(e) =>
-                          setForm((f) => ({
-                            ...f,
-                            localAutoStart: e.target.checked,
-                          }))
-                        }
-                      />
-                      Start llama-server automatically when this model is
-                      selected
-                    </label>
-                  </div>
-                </Field>
-              ) : (
-                !isOAuth && (
-                  <Field
-                    label={t("models.field.apiKey")}
-                    hint={
-                      hasSavedAPIKey ? t("models.edit.apiKeyHint") : undefined
-                    }
-                  >
-                    <KeyInput
-                      value={form.apiKey}
-                      onChange={(v) => setForm((f) => ({ ...f, apiKey: v }))}
-                      placeholder={apiKeyPlaceholder}
-                      initiallyVisible
-                    />
-                  </Field>
-                )
-              )}
-
-              <Field
-                label={t("models.field.apiBase")}
-                hint={isOAuth ? t("models.edit.oauthNote") : undefined}
-              >
-                <Input
-                  value={form.apiBase}
-                  onChange={setField("apiBase")}
-                  placeholder={apiBasePlaceholder}
-                  disabled={isOAuth}
-                />
-              </Field>
-
-              <div className="flex items-center gap-2">
-                <Button
-                  variant="outline"
-                  size="sm"
-                  onClick={() => setTestOpen(true)}
-                  disabled={!model}
-                >
-                  <IconPlugConnected className="size-4" />
-                  {t("models.test.testConnection")}
-                </Button>
-              </div>
-
-              <SwitchCardField
-                label={t("models.defaultOnSave.label")}
-                hint={
-                  !defaultModelAllowed
-                    ? t("models.defaultOnSave.unsupportedProvider")
-                    : t("models.defaultOnSave.description")
-                }
-                checked={setAsDefault}
-                onCheckedChange={setSetAsDefault}
-                disabled={!defaultModelAllowed}
-              />
 
               <AdvancedSection>
                 <Field
@@ -951,11 +767,9 @@ export function EditModelSheet({
         open={filePickerKind !== null}
         onOpenChange={(open) => !open && setFilePickerKind(null)}
         kind={filePickerKind ?? "llm"}
-        onSelect={(path) => {
+        onSelect={() => {
           if (filePickerKind === "llm") {
-            setForm((current) => ({ ...current, localModelPath: path }))
           } else if (filePickerKind === "executable") {
-            setForm((current) => ({ ...current, localExecutablePath: path }))
           }
           setFilePickerKind(null)
         }}

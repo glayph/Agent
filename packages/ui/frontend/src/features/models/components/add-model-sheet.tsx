@@ -268,9 +268,7 @@ export function AddModelSheet({
               setForm={setForm}
               setField={setField}
               apiKeyId={fieldIds.apiKey}
-              isLocalRuntime={canonicalProvider === "llama.cpp"}
               isOAuth={isOAuth}
-              onPickFile={setFilePickerKind}
             />
 
             <div className="border-t pt-5">

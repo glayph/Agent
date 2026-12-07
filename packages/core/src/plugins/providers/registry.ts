@@ -111,32 +111,7 @@ export class ProviderRegistry {
         reason: `No provider plugin matches ${model}.`,
       };
     }
-    // Remote credential validation remains in the provider completion path so
-    // the user receives its precise authentication error. Local plugins expose
-    // a truthful runtime health probe and must pass it before routing.
-    //
-    // NOTE (BUG-04 investigation): an earlier fix attempted to also check
-    // credentials here for remote plugins, so an unconfigured Gemini would be
-    // reported unavailable *before* routing to it. That broke the documented
-    // contract (see provider-boundary.test.ts and multiple agent.ts tests)
-    // that isModelReady() is a lightweight reachability probe, not a full
-    // auth check, for remote providers — several tests intentionally rely on
-    // resolution succeeding immediately so a mocked _callLlmApi can surface
-    // its own error deterministically. BUG-04 (complex task routes to an
-    // unconfigured remote model with no local fallback) is instead fixed at
-    // the call site in agent.ts, which now catches the credential error from
-    // the actual LLM call and retries once against the local model.
-    if (!plugin.manifest.capabilities.local) return { available: true };
-    const connection = await this.pluginRegistry.testConnection(
-      plugin.manifest.id,
-    );
-    return connection.ok
-      ? { available: true }
-      : {
-          available: false,
-          reason:
-            connection.error || `${plugin.manifest.id} runtime is not ready.`,
-        };
+    return { available: true };
   }
 
   /** Provider id that serves `model`, if any plugin matches. */
@@ -212,11 +187,7 @@ export class ProviderRegistry {
       }
     }
 
-    const pluginModel =
-      plugin.manifest.capabilities.local && !model.includes("/")
-        ? `${plugin.manifest.id}/${model}`
-        : model;
-    return this.pluginRegistry.complete(pluginModel, messages, {
+    return this.pluginRegistry.complete(model, messages, {
       extra: options.extra,
       timeoutMs: options.timeoutMs,
       timeoutScale: options.timeoutScale,

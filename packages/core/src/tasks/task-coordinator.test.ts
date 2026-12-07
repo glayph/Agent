@@ -1,4 +1,4 @@
-import Database from "better-sqlite3";
+import Database from "@miki/sqlite";
 import { DurableTaskStore } from "./task-store.js";
 import { UnifiedTaskCoordinator } from "./task-coordinator.js";
 
