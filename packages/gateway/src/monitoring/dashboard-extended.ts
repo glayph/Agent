@@ -1176,7 +1176,8 @@ export function createDashboardExtendedRouter(deps: DashboardExtendedDeps): Rout
     deps.db.prepare("UPDATE auth_sessions SET expires_at=? WHERE expires_at>? OR expires_at=?").run(expiresAt, deps.now(), noExpirySentinel)
     const currentToken = req.headers.cookie?.match(/(?:^|;\s*)miki_session=([^;]+)/)?.[1]
     if (currentToken) {
-      res.setHeader("Set-Cookie", sessionCookie(currentToken, noExpiry ? undefined : timeout * 60, req.secure))
+      const isSecure = req.secure || req.headers["x-forwarded-proto"] === "https"
+      res.setHeader("Set-Cookie", sessionCookie(currentToken, noExpiry ? undefined : timeout * 60, isSecure))
     }
     let runtimeApplyStatus: "applied" | "pending_restart" | "failed" = changedRuntime ? "pending_restart" : "applied"
     let runtimeApplyError: string | undefined

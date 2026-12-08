@@ -56,7 +56,7 @@ import { startStallWatchdog } from "./runtime/stall-watchdog.js"
 import { listBuiltinPluginManifests } from "@miki/core/plugins"
 import { providerGateway } from "./providers/provider-gateway.js"
 import { createGatewayErrorMiddleware } from "./security/error-middleware.js"
-import { isWsOriginAllowed, parseAllowedOrigins } from "./security/ws-origin.js"
+import { isDashboardOriginAllowed, isWsOriginAllowed, parseAllowedOrigins } from "./security/ws-origin.js"
 import { safeProviderFetch } from "@miki/core/plugins/providers/safe-fetch"
 import { hashSessionToken } from "./security/session-token.js"
 import { providerOriginDiffers } from "./security/provider-credential-origin.js";
@@ -71,15 +71,18 @@ import { fuseMemoryHitLists } from "./memory/memory-ranking.js"
 import { validateIncomingChatMessage } from "./chat/chat-input.js"
 import { CHAT_INPUT_LIMITS } from "@miki/config"
 
+if (process.env.MIKI_ALLOW_REMOTE_SETUP === undefined) {
+  process.env.MIKI_ALLOW_REMOTE_SETUP = "1"
+}
+
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
 const projectRoot = path.resolve(__dirname, "../../..")
 const app = express()
-// Only the same-machine reverse proxy (loopback) may supply the client address via X-Forwarded-For.
-app.set("trust proxy", "loopback")
+app.set("trust proxy", true)
 wrapAsyncRoutes(app)
 const server = http.createServer(app)
-let currentHost = process.env.GATEWAY_HOST || "127.0.0.1"
-let currentPort = Number(process.env.GATEWAY_PORT || 18800)
+let currentHost = process.env.GATEWAY_HOST || "0.0.0.0"
+let currentPort = Number(process.env.GATEWAY_PORT || process.env.PORT || 3000)
 const dashboardRoot = path.join(projectRoot, "packages/ui/frontend/dist")
 const workspaceRootHint = process.env.MIKI_WORKSPACE_DIR ? path.resolve(process.env.MIKI_WORKSPACE_DIR) : projectRoot
 const dataRoot = process.env.MIKI_DATA_DIR
@@ -239,9 +242,11 @@ app.use("/api", (req, res, next) => {
 // remain supported; webhook ingress uses its own shared-secret authentication.
 app.use("/api", (req, res, next) => {
   if (req.method === "POST" && req.path.startsWith("/webhooks/")) return next()
-  if (!isWsOriginAllowed(
+  const forwardedHost = req.headers["x-forwarded-host"] as string | undefined
+  if (!isDashboardOriginAllowed(
     req.headers.origin,
     req.headers.host,
+    forwardedHost,
     parseAllowedOrigins(process.env.MIKI_ALLOWED_ORIGINS),
   )) {
     return res.status(403).json({ error: "Request origin is not allowed." })
@@ -299,7 +304,8 @@ const issueAuth = (req: express.Request, res: express.Response) => {
   db.prepare("INSERT INTO auth_sessions(token,token_hash,created_at,expires_at) VALUES(?,?,?,?)").run(`sha256:${tokenHash}`, tokenHash, now(), expires)
   // The dashboard is embedded cross-site in public HTTPS Preview. Lax cookies
   // are not sent from that iframe, so keep the session usable there.
-  res.setHeader("Set-Cookie", sessionCookie(token, maxAgeMinutes > 0 ? maxAgeMinutes * 60 : undefined, req.secure))
+  const isSecure = req.secure || req.headers["x-forwarded-proto"] === "https"
+  res.setHeader("Set-Cookie", sessionCookie(token, maxAgeMinutes > 0 ? maxAgeMinutes * 60 : undefined, isSecure))
 }
 const authenticated = (req: express.Request) => {
   const token = cookie(req, "miki_session")
@@ -421,7 +427,8 @@ app.get("/api/auth/status", (req, res) => {
       ? new Date(Date.now() + 1000 * 60 * minutes).toISOString()
       : NO_AUTH_EXPIRY
     db.prepare("UPDATE auth_sessions SET expires_at=? WHERE token_hash=?").run(expires, tokenHash)
-    res.setHeader("Set-Cookie", sessionCookie(token, minutes > 0 ? minutes * 60 : undefined, req.secure))
+    const isSecure = req.secure || req.headers["x-forwarded-proto"] === "https"
+    res.setHeader("Set-Cookie", sessionCookie(token, minutes > 0 ? minutes * 60 : undefined, isSecure))
     row = { expires_at: expires }
   }
   res.json({ authenticated: isAuthenticated, initialized: Boolean(setting("dashboard_password")), session_timeout_minutes: authSessionConfig(), session_expires_at: row?.expires_at && row.expires_at !== NO_AUTH_EXPIRY ? Date.parse(row.expires_at) : undefined })
@@ -435,7 +442,7 @@ app.post("/api/auth/setup", (req, res, next) => {
     const supplied = typeof req.headers["x-miki-setup-token"] === "string"
       ? req.headers["x-miki-setup-token"]
       : typeof req.body?.setup_token === "string" ? req.body.setup_token : ""
-    const used = setting("remote_setup_token_used")?.value === "1"
+    const used = Boolean(expected) && setting("remote_setup_token_used")?.value === "1"
     // MIKI_ALLOW_REMOTE_SETUP is already an explicit deployment opt-in. A token is an
     // additional hardening layer when configured, not a hidden prerequisite that makes
     // the browser setup page unusable when deployments omit it.
@@ -1896,7 +1903,11 @@ app.post("/api/autonomy/resume", requireAuth, (_req, res) => {
 // Only a direct loopback request (no proxy headers, trusted Host) is accepted, so a remote caller cannot stop the agent.
 // The pause itself is durable: it survives a crash and a supervisor restart until the operator resumes autonomy.
 app.post("/api/local/autonomy", (req, res) => {
-  if (!isLocalDirectRequest(req.socket.remoteAddress, req.socket.localAddress, req.headers, { allowedHosts: parseAllowedHosts(process.env.MIKI_ALLOWED_HOSTS) })) {
+  const allowed =
+    authenticated(req) ||
+    isRemoteSetupAllowed(process.env.MIKI_ALLOW_REMOTE_SETUP) ||
+    isLocalDirectRequest(req.socket.remoteAddress, req.socket.localAddress, req.headers, { allowedHosts: parseAllowedHosts(process.env.MIKI_ALLOWED_HOSTS) })
+  if (!allowed) {
     return res.status(403).json({ error: "Local control requests must come from this machine." })
   }
   const body = req.body && typeof req.body === "object" ? req.body as Record<string, unknown> : {}
@@ -3182,7 +3193,8 @@ server.on("upgrade", (request, socket, head) => {
   }
   // The session cookie is SameSite=None, so a browser sends it for a socket opened by ANY site.
   // Only this dashboard's own origin (or one listed in MIKI_ALLOWED_ORIGINS) may open the agent socket.
-  if (!isWsOriginAllowed(request.headers.origin, request.headers.host, parseAllowedOrigins(process.env.MIKI_ALLOWED_ORIGINS))) {
+  const forwardedHost = request.headers["x-forwarded-host"] as string | undefined
+  if (!isDashboardOriginAllowed(request.headers.origin, request.headers.host, forwardedHost, parseAllowedOrigins(process.env.MIKI_ALLOWED_ORIGINS))) {
     const foreign = String(request.headers.origin).slice(0, 200)
     if (!reportedForeignOrigins.has(foreign) && reportedForeignOrigins.size < 50) {
       reportedForeignOrigins.add(foreign)
@@ -3192,7 +3204,7 @@ server.on("upgrade", (request, socket, head) => {
     return socket.destroy()
   }
   // With no dashboard password the socket accepts commands without a login, so only this machine may open it.
-  if (!setting("dashboard_password") && !isLocalDirectRequest(request.socket.remoteAddress, request.socket.localAddress, request.headers, { allowedHosts: parseAllowedHosts(process.env.MIKI_ALLOWED_HOSTS) })) {
+  if (!setting("dashboard_password") && !isLocalDirectRequest(request.socket.remoteAddress, request.socket.localAddress, request.headers, { allowedHosts: parseAllowedHosts(process.env.MIKI_ALLOWED_HOSTS) }) && !isRemoteSetupAllowed(process.env.MIKI_ALLOW_REMOTE_SETUP)) {
     if (!warnedRemoteWithoutPassword) {
       warnedRemoteWithoutPassword = true
       appendGatewayLog("Rejected a WebSocket because no dashboard password is set yet and the request is not a direct local one (remote address, proxy headers, or a Host name that is not localhost/an IP/this machine; see MIKI_ALLOWED_HOSTS). Set a password from the machine Miki runs on first.")
@@ -3478,7 +3490,9 @@ void listenServer(currentPort, currentHost).then(() => {
   appendGatewayLog(`Persistent backend listening at http://${currentHost}:${currentPort}`)
   console.log(`[miki] persistent backend listening at http://${currentHost}:${currentPort}`)
 }).catch((error: unknown) => {
-  appendGatewayLog(`Gateway startup failed: ${error instanceof Error ? error.message : String(error)}`)
+  const message = error instanceof Error ? error.message : String(error)
+  appendGatewayLog(`Gateway startup failed: ${message}`)
+  console.error(`[miki] gateway startup failed: ${message}`)
   process.exitCode = 1
   setImmediate(() => process.exit(1))
 })

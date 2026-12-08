@@ -215,7 +215,7 @@ export function ensurePluginManagementSchema(db: Database.Database) {
 export function createPluginManagementRouter(options: PluginManagementOptions) {
   const { db, dataRoot, configDir, now, builtinIds } = options
   ensurePluginManagementSchema(db)
-  const router = Router()
+  const router: Router = Router()
   router.use(options.requireAuth)
   const root = path.join(dataRoot, "plugins", "installed")
   mkdirSync(root, { recursive: true, mode: 0o700 })

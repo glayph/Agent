@@ -22,8 +22,10 @@ import { cn } from "@/lib/utils"
 import { Button } from "@/shared/ui/button"
 import {
   DropdownMenu,
+  DropdownMenuCheckboxItem,
   DropdownMenuContent,
   DropdownMenuItem,
+  DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/shared/ui/dropdown-menu"
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/shared/ui/tooltip"
@@ -102,6 +104,13 @@ function ComposerActionsMenu({
   attachEnabled,
   onAddImages,
   onAddAudio,
+  onModeClick,
+  modeLabel,
+  showCloudFallbackConsent,
+  allowCloudFallbackForRun,
+  onAllowCloudFallbackForRunChange,
+  cloudFallbackLabel,
+  isWorking,
   attachLabel,
   audioLabel,
   menuLabel,
@@ -109,6 +118,13 @@ function ComposerActionsMenu({
   attachEnabled: boolean
   onAddImages: () => void
   onAddAudio?: () => void
+  onModeClick?: () => void
+  modeLabel?: string
+  showCloudFallbackConsent?: boolean
+  allowCloudFallbackForRun?: boolean
+  onAllowCloudFallbackForRunChange?: (value: boolean) => void
+  cloudFallbackLabel?: string
+  isWorking?: boolean
   attachLabel: string
   audioLabel: string
   menuLabel: string
@@ -120,23 +136,43 @@ function ComposerActionsMenu({
           type="button"
           variant="ghost"
           size="icon"
-          className="text-muted-foreground hover:bg-muted hover:text-foreground size-9 rounded-xl transition-colors"
+          className="text-muted-foreground hover:bg-muted hover:text-foreground size-9 shrink-0 rounded-xl transition-colors"
           aria-label={menuLabel}
           title={menuLabel}
         >
           <IconPlus className="size-[1.125rem]" />
         </Button>
       </DropdownMenuTrigger>
-      <DropdownMenuContent align="start" side="top">
+      <DropdownMenuContent align="start" side="top" className="w-52">
+        {onModeClick && (
+          <DropdownMenuItem onSelect={onModeClick}>
+            <IconAdjustmentsHorizontal className="size-4" />
+            <span className="truncate">{modeLabel || "Mode"}</span>
+          </DropdownMenuItem>
+        )}
         <DropdownMenuItem disabled={!attachEnabled} onSelect={onAddImages}>
           <IconPhotoPlus className="size-4" />
-          {attachLabel}
+          <span>{attachLabel}</span>
         </DropdownMenuItem>
         {onAddAudio && (
           <DropdownMenuItem disabled={!attachEnabled} onSelect={onAddAudio}>
             <IconFileMusic className="size-4" />
-            {audioLabel}
+            <span>{audioLabel}</span>
           </DropdownMenuItem>
+        )}
+        {showCloudFallbackConsent && onAllowCloudFallbackForRunChange && (
+          <>
+            <DropdownMenuSeparator />
+            <DropdownMenuCheckboxItem
+              checked={allowCloudFallbackForRun}
+              disabled={isWorking}
+              onCheckedChange={(checked) =>
+                onAllowCloudFallbackForRunChange(Boolean(checked))
+              }
+            >
+              <span>{cloudFallbackLabel || "Allow cloud fallback"}</span>
+            </DropdownMenuCheckboxItem>
+          </>
         )}
       </DropdownMenuContent>
     </DropdownMenu>
@@ -250,8 +286,8 @@ export function ChatComposer({
   }
 
   return (
-    <div className="pointer-events-none relative z-10 shrink-0 bg-transparent px-[var(--chat-inline-padding)] pt-3 pb-[calc(1rem+env(safe-area-inset-bottom))]">
-      <div className="pointer-events-auto relative mx-auto flex max-w-[var(--chat-content-width)] flex-col overflow-hidden rounded-2xl border [border-color:var(--chat-composer-border)] [box-shadow:var(--chat-composer-shadow)] [background:var(--chat-composer-bg)]">
+    <div className="pointer-events-none relative z-10 shrink-0 bg-transparent px-[var(--chat-inline-padding)] pt-2 pb-[calc(0.75rem+env(safe-area-inset-bottom))]">
+      <div className="pointer-events-auto relative mx-auto flex max-w-[var(--chat-content-width)] flex-col overflow-hidden rounded-2xl border [border-color:var(--chat-composer-border)] [box-shadow:var(--chat-composer-shadow)] [background:var(--chat-composer-bg)] transition-colors focus-within:[border-color:var(--chat-composer-focus-border)]">
         {isEditing && onCancelEdit ? (
           <div className="bg-muted/60 text-muted-foreground flex items-center justify-between gap-2 border-b px-3 py-1.5 text-[12.5px] leading-5">
             <span className="min-w-0 truncate">
@@ -272,7 +308,7 @@ export function ChatComposer({
         ) : null}
 
         {attachments.length > 0 && (
-          <div className="flex max-w-full flex-col gap-1.5 px-3 pt-3 sm:flex-row sm:flex-wrap">
+          <div className="flex max-w-full flex-col gap-1.5 border-b border-border/40 px-3 py-2 sm:flex-row sm:flex-wrap">
             {attachments.map((attachment, index) => (
               <AttachmentCard
                 key={`${attachment.url}-${index}`}
@@ -284,178 +320,144 @@ export function ChatComposer({
           </div>
         )}
 
-        {canEditInput ? (
-          <TextareaAutosize
-            ref={textareaRef}
-            id={textareaId}
-            name="message"
-            maxLength={CHAT_INPUT_LIMITS.textCharacters}
-            value={input}
-            onChange={(e) => onInputChange(e.target.value)}
-            onCompositionStart={() => {
-              composingRef.current = true
-            }}
-            onCompositionEnd={() => {
-              composingRef.current = false
-            }}
-            onKeyDown={handleKeyDown}
-            placeholder={placeholder}
-            disabled={!canEditInput}
-            aria-label={t("chat.messageInput", { defaultValue: "Message" })}
-            aria-describedby={textareaDescription}
-            autoComplete="off"
-            data-chat-composer-input="true"
-            className="text-foreground placeholder:text-muted-foreground/70 max-h-[var(--chat-composer-text-max-height)] min-h-[3rem] w-full min-w-0 resize-none border-0 bg-transparent px-4 pt-3.5 pb-1 text-[15px] leading-6 shadow-none focus-visible:ring-0 focus-visible:outline-none dark:bg-transparent"
-            minRows={1}
-            maxRows={8}
-          />
-        ) : (
-          <div
-            role="textbox"
-            aria-disabled="true"
-            aria-label={t("chat.messageInput", { defaultValue: "Message" })}
-            aria-describedby={disabledMessageId}
-            className="text-muted-foreground flex min-h-[3rem] min-w-0 items-center px-4 pt-3.5 pb-1 text-[14px] leading-6"
-          >
-            <span className="truncate">
-              {t("chat.placeholderCompact", { defaultValue: "Ask anything" })}
-            </span>
-          </div>
-        )}
-        <span id={sendHintId} className="sr-only">
-          {t("chat.sendHint")}
-        </span>
-
-        <div
-          data-chat-composer-controls="true"
-          className="flex min-h-12 items-center gap-1 px-2 pt-1 pb-2"
-        >
-          {showCloudFallbackConsent ? (
-            <label
-              className="text-muted-foreground flex max-w-[15rem] items-center gap-1.5 px-1 text-[11px] leading-tight"
-              title={t("chat.cloudFallbackConsentHelp", { defaultValue: "When enabled, this message and its conversation context may be sent to a configured remote provider if the local model fails. The owner must also enable cloud fallback in settings." })}
-            >
-              <input
-                type="checkbox"
-                className="size-3.5 accent-primary"
-                checked={allowCloudFallbackForRun}
-                disabled={isWorking}
-                onChange={(event) => onAllowCloudFallbackForRunChange?.(event.target.checked)}
-                aria-label={t("chat.cloudFallbackConsent", { defaultValue: "Allow cloud fallback for this message" })}
-              />
-              <span>{t("chat.cloudFallbackConsent", { defaultValue: "Allow cloud fallback" })}</span>
-            </label>
-          ) : null}
+        <div className="flex items-end gap-1.5 p-1.5 sm:px-2">
           <ComposerActionsMenu
             attachEnabled={canUseChatActions}
             onAddImages={onAddImages}
             onAddAudio={onAddAudio}
+            onModeClick={onModeClick}
+            modeLabel={resolvedModeLabel}
+            showCloudFallbackConsent={showCloudFallbackConsent}
+            allowCloudFallbackForRun={allowCloudFallbackForRun}
+            onAllowCloudFallbackForRunChange={onAllowCloudFallbackForRunChange}
+            cloudFallbackLabel={t("chat.cloudFallbackConsent", {
+              defaultValue: "Allow cloud fallback",
+            })}
+            isWorking={isWorking}
             attachLabel={t("chat.attachImage")}
             audioLabel={t("chat.attachAudio", {
               defaultValue: "Upload audio",
             })}
             menuLabel={actionsMenuLabel}
           />
-          {onModeClick ? (
-            <Button
-              type="button"
-              variant="ghost"
-              size="sm"
-              className="text-muted-foreground hover:bg-muted hover:text-foreground h-9 max-w-[10rem] min-w-0 gap-1.5 rounded-xl px-2.5 text-[13px] font-normal"
-              onClick={onModeClick}
-              title={resolvedModeLabel}
-            >
-              <IconAdjustmentsHorizontal className="size-4 shrink-0" />
-              <span className="truncate">{resolvedModeLabel}</span>
-            </Button>
-          ) : null}
 
-          <div className="flex-1" />
-
-          {showVoiceAction && isRecording && (
-            <span
-              className="text-destructive flex items-center gap-1.5 pr-1 text-xs tabular-nums"
-              aria-live="polite"
-            >
-              <span
-                aria-hidden
-                className="bg-destructive size-1.5 rounded-full motion-safe:animate-pulse"
+          <div className="flex min-w-0 flex-1 items-center self-center py-0.5">
+            {canEditInput ? (
+              <TextareaAutosize
+                ref={textareaRef}
+                id={textareaId}
+                name="message"
+                maxLength={CHAT_INPUT_LIMITS.textCharacters}
+                value={input}
+                onChange={(e) => onInputChange(e.target.value)}
+                onCompositionStart={() => {
+                  composingRef.current = true
+                }}
+                onCompositionEnd={() => {
+                  composingRef.current = false
+                }}
+                onKeyDown={handleKeyDown}
+                placeholder={placeholder}
+                disabled={!canEditInput}
+                aria-label={t("chat.messageInput", { defaultValue: "Message" })}
+                aria-describedby={textareaDescription}
+                autoComplete="off"
+                data-chat-composer-input="true"
+                className="text-foreground placeholder:text-muted-foreground/70 max-h-[var(--chat-composer-text-max-height)] min-h-[2.25rem] w-full min-w-0 resize-none border-0 bg-transparent px-2.5 py-1.5 text-[15px] leading-6 shadow-none focus-visible:ring-0 focus-visible:outline-none dark:bg-transparent"
+                minRows={1}
+                maxRows={6}
               />
-              {t("chat.voiceRecording", {
-                defaultValue: "Recording {{seconds}}s",
-                seconds: Math.max(0, Math.floor(voiceElapsedMs / 1000)),
-              })}
-            </span>
-          )}
-          {contextUsage && (
-            <ContextUsageRing
-              usage={contextUsage}
-              onDetailClick={onContextDetail}
-            />
-          )}
-          <Tooltip delayDuration={700}>
-            <TooltipTrigger asChild>
-              <span tabIndex={actionDisabled ? 0 : undefined}>
-                <Button
-                  type="button"
-                  size="icon"
-                  variant={
-                    showStopAction || (showVoiceAction && isRecording) ? "destructive" : "ghost"
-                  }
-                  className={cn(
-                    "size-9 rounded-xl transition-[transform,background-color,color] active:scale-95",
-                    actionDisabled && !isTranscribing
-                      ? "bg-muted text-muted-foreground/50"
-                      : showStopAction
-                        ? ""
-                        : showVoiceAction && !isRecording
-                          ? "bg-muted text-foreground hover:bg-primary/10 hover:text-primary"
-                          : !showVoiceAction
-                            ? "bg-primary text-primary-foreground hover:bg-primary/90"
-                            : "",
-                  )}
-                  onClick={onAction}
-                  disabled={actionDisabled}
-                  aria-label={actionLabel}
-                  aria-describedby={sendHintId}
-                >
-                  {showStopAction ? (
-                    <IconPlayerStop className="size-[1.125rem]" />
-                  ) : showVoiceAction ? (
-                    isTranscribing ? (
-                      <IconLoader2 className="size-[1.125rem] animate-spin" />
-                    ) : isRecording ? (
-                      <IconPlayerStop className="size-[1.125rem]" />
-                    ) : (
-                      <IconMicrophone className="size-[1.125rem]" />
-                    )
-                  ) : (
-                    <IconArrowUp className="size-[1.125rem]" />
-                  )}
-                </Button>
-              </span>
-            </TooltipTrigger>
-            <TooltipContent
-              className="bg-muted text-foreground border-transparent text-center whitespace-pre-line shadow-none"
-              arrowClassName="bg-muted fill-muted"
-            >
-              {showStopAction ? stopLabel : showVoiceAction ? voiceLabel : t("chat.sendHint")}
-            </TooltipContent>
-          </Tooltip>
-        </div>
+            ) : (
+              <div
+                role="textbox"
+                aria-disabled="true"
+                aria-label={t("chat.messageInput", { defaultValue: "Message" })}
+                aria-describedby={disabledMessageId}
+                className="text-muted-foreground flex min-h-[2.25rem] min-w-0 items-center px-2.5 py-1.5 text-[14px] leading-6"
+              >
+                <span className="truncate">
+                  {disabledShortMessage || disabledMessage || placeholder}
+                </span>
+              </div>
+            )}
+          </div>
+          <span id={sendHintId} className="sr-only">
+            {t("chat.sendHint")}
+          </span>
 
-        {!canUseChatActions && (
-          <p
-            id={disabledMessageId}
-            role="status"
-            className="text-muted-foreground border-t px-4 py-2 text-xs leading-5"
-          >
-            {disabledShortMessage || disabledMessage ||
-              t("chat.inputUnavailable", {
-                defaultValue: "Chat input is currently unavailable.",
-              })}
-          </p>
-        )}
+          <div className="flex shrink-0 items-center gap-1 self-end pb-0.5">
+            {showVoiceAction && isRecording && (
+              <span
+                className="text-destructive flex items-center gap-1.5 pr-1 text-xs tabular-nums"
+                aria-live="polite"
+              >
+                <span
+                  aria-hidden
+                  className="bg-destructive size-1.5 rounded-full motion-safe:animate-pulse"
+                />
+                {t("chat.voiceRecording", {
+                  defaultValue: "Recording {{seconds}}s",
+                  seconds: Math.max(0, Math.floor(voiceElapsedMs / 1000)),
+                })}
+              </span>
+            )}
+            {contextUsage && (
+              <ContextUsageRing
+                usage={contextUsage}
+                onDetailClick={onContextDetail}
+              />
+            )}
+            <Tooltip delayDuration={700}>
+              <TooltipTrigger asChild>
+                <span tabIndex={actionDisabled ? 0 : undefined}>
+                  <Button
+                    type="button"
+                    size="icon"
+                    variant={
+                      showStopAction || (showVoiceAction && isRecording) ? "destructive" : "ghost"
+                    }
+                    className={cn(
+                      "size-9 shrink-0 rounded-xl transition-[transform,background-color,color] active:scale-95",
+                      actionDisabled && !isTranscribing
+                        ? "bg-muted text-muted-foreground/50"
+                        : showStopAction
+                          ? ""
+                          : showVoiceAction && !isRecording
+                            ? "bg-muted text-foreground hover:bg-primary/10 hover:text-primary"
+                            : !showVoiceAction
+                              ? "bg-primary text-primary-foreground hover:bg-primary/90"
+                              : "",
+                    )}
+                    onClick={onAction}
+                    disabled={actionDisabled}
+                    aria-label={actionLabel}
+                    aria-describedby={sendHintId}
+                  >
+                    {showStopAction ? (
+                      <IconPlayerStop className="size-[1.125rem]" />
+                    ) : showVoiceAction ? (
+                      isTranscribing ? (
+                        <IconLoader2 className="size-[1.125rem] animate-spin" />
+                      ) : isRecording ? (
+                        <IconPlayerStop className="size-[1.125rem]" />
+                      ) : (
+                        <IconMicrophone className="size-[1.125rem]" />
+                      )
+                    ) : (
+                      <IconArrowUp className="size-[1.125rem]" />
+                    )}
+                  </Button>
+                </span>
+              </TooltipTrigger>
+              <TooltipContent
+                className="bg-muted text-foreground border-transparent text-center whitespace-pre-line shadow-none"
+                arrowClassName="bg-muted fill-muted"
+              >
+                {showStopAction ? stopLabel : showVoiceAction ? voiceLabel : t("chat.sendHint")}
+              </TooltipContent>
+            </Tooltip>
+          </div>
+        </div>
       </div>
     </div>
   )

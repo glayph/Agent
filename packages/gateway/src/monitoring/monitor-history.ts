@@ -300,9 +300,9 @@ function publicRun(row: Record<string, unknown>) {
   return { id: row.run_id, traceId: row.trace_id || row.run_id, ...(row.source_message_id ? { sourceMessageId: row.source_message_id } : {}), ...(row.context_id ? { contextId: row.context_id } : {}), ...(row.parent_run_id ? { parentRunId: row.parent_run_id } : {}), sessionId: row.session_id, status: row.status, startedAt: Date.parse(String(row.started_at)), ...(row.finished_at ? { endedAt: Date.parse(String(row.finished_at)) } : {}), lastSeq: row.last_seq, ...(row.plan_total != null ? { planTotal: row.plan_total } : {}), ...(row.plan_levels != null ? { planLevels: row.plan_levels } : {}), updatedAt: Date.parse(String(row.updated_at)) }
 }
 
-export function createMonitorHistoryRouter(db: Database.Database, requireAuth: RequestHandler, now: () => string) {
+export function createMonitorHistoryRouter(db: Database.Database, requireAuth: RequestHandler, now: () => string): Router {
   ensureMonitorHistorySchema(db)
-  const router = Router()
+  const router: Router = Router()
   router.use(requireAuth)
 
   router.get("/history", (req, res) => {

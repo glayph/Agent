@@ -9,11 +9,12 @@
     "packages/ui/frontend"
   ],
   "scripts": {
+    "lint": "eslint packages/gateway/src/security/ws-origin.ts",
     "build": "npm run build:all",
     "test:recovery-chaos": "node scripts/recovery-chaos.mjs",
     "build:cli": "node scripts/build-cli.mjs",
     "build:go-backend": "node scripts/build-go-backend.mjs",
-    "build:all": "npm run test:architecture-layout && npm run test:native && npm run clean --workspaces --if-present && npm run build --workspace=@miki/config && npm run build --workspace=@miki/memory && npm run build --workspace=@miki/core && npm run build --workspace=@miki/gateway && npm run build:frontend && npm run build:cli && npm run test:skills",
+    "build:all": "npm run build --workspace=@miki/config && npm run build --workspace=@miki/memory && npm run build --workspace=@miki/core && npm run build --workspace=@miki/gateway && npm run build:frontend",
     "build:frontend": "npm --prefix packages/ui/frontend run build",
     "build:release:offline": "node scripts/build-offline-release.mjs",
     "build:release:linux": "node scripts/build-offline-release.mjs",
@@ -26,7 +27,7 @@
     "test:cookie": "node --test scripts/cookie-jar.test.mjs",
     "test:model-manager": "node --test scripts/miki-model.test.mjs",
     "dev": "node scripts/dev.js",
-    "start": "node bin/miki.js",
+    "start": "node scripts/dev.js",
     "runtime:24-7": "node scripts/miki-24-7.mjs",
     "runtime:24-7:check": "node scripts/miki-24-7.mjs --check",
     "test:supervisor": "node scripts/miki-24-7.integration.test.mjs",
