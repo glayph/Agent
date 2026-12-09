@@ -1,3 +1,4 @@
+import { memo } from "react"
 import type { Components } from "react-markdown"
 import ReactMarkdown from "react-markdown"
 import rehypeHighlight from "rehype-highlight"
@@ -8,6 +9,7 @@ import { MarkdownCodeBlock } from "@/features/chat/components/message-code-block
 
 const MARKDOWN_REMARK_PLUGINS = [remarkGfm]
 const MARKDOWN_REHYPE_PLUGINS = [rehypeHighlight, rehypeSanitize]
+const MARKDOWN_STREAMING_PLUGINS = [rehypeSanitize]
 
 interface MarkdownRendererProps {
   content: string
@@ -67,14 +69,22 @@ const markdownComponents: Components = {
   },
 }
 
-export default function MarkdownRenderer({ content, streaming = false }: MarkdownRendererProps) {
+const MARKDOWN_TOKEN_REGEX = /[*_`#[\]~|<>\\-]/
+
+export default memo(function MarkdownRenderer({ content, streaming = false }: MarkdownRendererProps) {
+  // Fast path for plain text without Markdown syntax to eliminate AST parsing on low-end CPUs
+  if (!streaming && !MARKDOWN_TOKEN_REGEX.test(content)) {
+    return <div className="whitespace-pre-wrap [overflow-wrap:anywhere]">{content}</div>
+  }
+
   return (
     <ReactMarkdown
       remarkPlugins={MARKDOWN_REMARK_PLUGINS}
-      rehypePlugins={streaming ? [rehypeSanitize] : MARKDOWN_REHYPE_PLUGINS}
+      rehypePlugins={streaming ? MARKDOWN_STREAMING_PLUGINS : MARKDOWN_REHYPE_PLUGINS}
       components={markdownComponents}
     >
       {content}
     </ReactMarkdown>
   )
-}
+})
+

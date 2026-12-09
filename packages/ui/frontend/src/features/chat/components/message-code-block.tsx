@@ -4,6 +4,7 @@ import {
   type CSSProperties,
   type ComponentProps,
   type ReactNode,
+  memo,
   useMemo,
   useState,
 } from "react"
@@ -41,7 +42,7 @@ interface MarkdownCodeBlockProps extends ComponentProps<"pre"> {
   node?: MarkdownNode
 }
 
-export function MessageCodeBlock({
+export const MessageCodeBlock = memo(function MessageCodeBlock({
   code,
   language = null,
   label,
@@ -200,9 +201,9 @@ export function MessageCodeBlock({
       )}
     </div>
   )
-}
+})
 
-export function MarkdownCodeBlock({
+export const MarkdownCodeBlock = memo(function MarkdownCodeBlock({
   children,
   className,
   node,
@@ -219,4 +220,4 @@ export function MarkdownCodeBlock({
       {children}
     </MessageCodeBlock>
   )
-}
+})

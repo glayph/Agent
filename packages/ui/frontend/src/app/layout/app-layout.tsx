@@ -179,7 +179,7 @@ export function AppLayout({ children }: { children: ReactNode }) {
   ].some((path) => pathname === path || pathname.startsWith(`${path}/`))
 
   return (
-    <TooltipProvider>
+    <TooltipProvider delayDuration={150} skipDelayDuration={100}>
       <OfflineBanner />
       <div className="bg-zinc-50/70 dark:bg-zinc-950 relative flex h-full min-h-0 w-full flex-col overflow-hidden">
         <a

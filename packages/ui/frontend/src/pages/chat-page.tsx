@@ -372,27 +372,6 @@ export function ChatPage() {
   const { state: gwState } = useGateway()
   const isGatewayRunning = gwState === "running"
 
-  // Foreground chat owns `isTyping`, but autonomous ambient/goal runs have no
-  // user message to drive that state. Poll the live autonomy endpoint so the
-  // top-bar loader also proves self-started work is happening.
-  useEffect(() => {
-    let cancelled = false
-    const loadAutonomyStatus = async () => {
-      try {
-        const next = await getAutonomyStatus()
-        if (!cancelled) setAutonomyStatus(next)
-      } catch {
-        // Preserve the last known state through transient status failures.
-      }
-    }
-    void loadAutonomyStatus()
-    const timer = window.setInterval(() => void loadAutonomyStatus(), 2000)
-    return () => {
-      cancelled = true
-      window.clearInterval(timer)
-    }
-  }, [])
-
   const autonomousWorking = Boolean(
     autonomyStatus?.proactive_loop?.ambient_in_flight ||
       autonomyStatus?.in_flight ||
@@ -401,6 +380,60 @@ export function ChatPage() {
       ),
   )
   const isMikiWorking = isTyping || autonomousWorking
+
+  // Foreground chat owns `isTyping`, but autonomous ambient/goal runs have no
+  // user message to drive that state. Poll the live autonomy endpoint adaptively
+  // so low-end hardware is not burdened with continuous state churn.
+  useEffect(() => {
+    let cancelled = false
+    let timeoutId: number | null = null
+
+    const hasChanged = (prev: AutonomyStatus | null, next: AutonomyStatus | null) => {
+      if (prev === next) return false
+      if (!prev || !next) return true
+      if (prev.enabled !== next.enabled || prev.paused !== next.paused) return true
+      if (prev.in_flight !== next.in_flight) return true
+      if (prev.proactive_loop?.ambient_in_flight !== next.proactive_loop?.ambient_in_flight) return true
+      const prevGoals = prev.running_goals?.length ?? 0
+      const nextGoals = next.running_goals?.length ?? 0
+      return prevGoals !== nextGoals
+    }
+
+    const poll = async () => {
+      if (cancelled) return
+      if (typeof document !== "undefined" && document.hidden) {
+        timeoutId = window.setTimeout(poll, 10000)
+        return
+      }
+      try {
+        const next = await getAutonomyStatus()
+        if (!cancelled) {
+          setAutonomyStatus((prev) => (hasChanged(prev, next) ? next : prev))
+        }
+      } catch {
+        // Preserve the last known state through transient status failures.
+      }
+      if (!cancelled) {
+        timeoutId = window.setTimeout(poll, isMikiWorking ? 2000 : 5000)
+      }
+    }
+
+    poll()
+
+    const handleVisibility = () => {
+      if (!document.hidden && !cancelled) {
+        if (timeoutId !== null) window.clearTimeout(timeoutId)
+        poll()
+      }
+    }
+
+    document.addEventListener("visibilitychange", handleVisibility)
+    return () => {
+      cancelled = true
+      if (timeoutId !== null) window.clearTimeout(timeoutId)
+      document.removeEventListener("visibilitychange", handleVisibility)
+    }
+  }, [isMikiWorking])
   const openActivity = useCallback(() => {
     void navigate({ to: "/agent/activity" })
   }, [navigate])

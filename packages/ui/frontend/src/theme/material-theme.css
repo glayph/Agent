@@ -55,7 +55,7 @@
   /* Glass */
   --md-sys-glass-bg: rgba(255, 255, 255, 0.08);
   --md-sys-glass-border: rgba(255, 255, 255, 0.1);
-  --md-sys-glass-blur: blur(20px) saturate(180%);
+  --md-sys-glass-blur: none;
 
   /* Elevation Shadows (spec sm/md/lg spread across the 5 M3 tiers, plus glow) */
   --md-sys-elevation-0: none;
@@ -186,7 +186,7 @@
 
   --md-sys-glass-bg: rgba(255, 255, 255, 0.08);
   --md-sys-glass-border: rgba(255, 255, 255, 0.1);
-  --md-sys-glass-blur: blur(20px) saturate(180%);
+  --md-sys-glass-blur: none;
 
   /* Dark Mode Elevation (same values — the palette is dark-first) */
   --md-sys-elevation-1:
@@ -245,9 +245,9 @@
   --md-sys-color-success: #1d7138;
   --md-sys-color-warning: #855600;
 
-  --md-sys-glass-bg: rgba(255, 255, 255, 0.84);
+  --md-sys-glass-bg: rgba(255, 255, 255, 0.95);
   --md-sys-glass-border: rgba(25, 33, 48, 0.1);
-  --md-sys-glass-blur: blur(16px) saturate(130%);
+  --md-sys-glass-blur: none;
 }
 
 /* =============================================================================

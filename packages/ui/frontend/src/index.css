@@ -297,13 +297,9 @@
     font-weight: 400;
     font-feature-settings: "cv11", "ss01";
     font-variation-settings: "opsz" 32;
-    text-rendering: optimizeLegibility;
+    text-rendering: optimizeSpeed;
     -webkit-font-smoothing: antialiased;
     -moz-osx-font-smoothing: grayscale;
-    /* Theme transition — only background/color, not all props */
-    transition:
-      background-color var(--motion-duration-slow) var(--motion-ease-standard),
-      color var(--motion-duration-slow) var(--motion-ease-standard);
   }
 
   h1 {
@@ -371,10 +367,10 @@
 [data-slot="dialog-overlay"],
 [data-slot="sheet-overlay"],
 [data-slot="alert-dialog-overlay"] {
-  background: rgba(0, 0, 0, 0.4) !important;
-  backdrop-filter: blur(4px) saturate(1.2);
-  -webkit-backdrop-filter: blur(4px) saturate(1.2);
-  animation-duration: var(--motion-duration-base) !important;
+  background: rgba(0, 0, 0, 0.5) !important;
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+  animation-duration: var(--motion-duration-fast) !important;
   animation-timing-function: var(--motion-ease-standard) !important;
 }
 
@@ -534,11 +530,9 @@
 [data-sidebar="menu-button"],
 [data-sidebar="menu-action"],
 [cmdk-item] {
-  transition-property:
-    transform, opacity, background-color, border-color, color;
+  transition-property: opacity, transform;
   transition-duration: var(--motion-duration-fast);
   transition-timing-function: var(--motion-ease-standard);
-  /* GPU compositing hint — only during interaction */
 }
 
 /* Dock item glow shimmer on hover */
@@ -613,10 +607,7 @@
 [data-slot="dropdown-menu-content"],
 [data-slot="dropdown-menu-sub-content"],
 [data-slot="command"] {
-  transition:
-    border-color var(--motion-duration-base) var(--motion-ease-standard),
-    background-color var(--motion-duration-slow) var(--motion-ease-standard),
-    color var(--motion-duration-slow) var(--motion-ease-standard);
+  border-color: var(--border);
 }
 
 .motion-panel:hover {
@@ -680,100 +671,33 @@ select:focus-visible {
 }
 
 /* =============================================================================
-   STATUS COLOR OVERRIDES — Map to success/warning/destructive tokens
+   CONTENT VISIBILITY & CONTAINMENT — High-speed rendering for low-end hardware
    ============================================================================= */
-[class*="text-green-"],
-[class*="text-emerald-"] {
-  color: var(--success) !important;
-}
-[class*="bg-green-"]:not(.floating-status-dot),
-[class*="bg-emerald-"]:not(.floating-status-dot) {
-  background-color: color-mix(
-    in srgb,
-    var(--success) 10%,
-    transparent
-  ) !important;
-}
-[class*="bg-green-500"]:not([class*="bg-green-500/"]):not(.floating-status-dot),
-[class*="bg-emerald-500"]:not([class*="bg-emerald-500/"]):not(.floating-status-dot) {
-  background-color: var(--success) !important;
-}
-[class*="border-green-"],
-[class*="border-emerald-"] {
-  border-color: color-mix(in srgb, var(--success) 30%, transparent) !important;
-}
-[class*="ring-green-"],
-[class*="ring-emerald-"] {
-  --tw-ring-color: color-mix(
-    in srgb,
-    var(--success) 30%,
-    transparent
-  ) !important;
+[data-chat-message] {
+  content-visibility: auto;
+  contain-intrinsic-size: 0 5rem;
+  contain: layout style;
 }
 
-[class*="text-amber-"],
-[class*="text-yellow-"] {
-  color: var(--warning) !important;
-}
-[class*="bg-amber-"],
-[class*="bg-yellow-"] {
-  background-color: color-mix(
-    in srgb,
-    var(--warning) 10%,
-    transparent
-  ) !important;
-}
-[class*="border-amber-"],
-[class*="border-yellow-"] {
-  border-color: color-mix(in srgb, var(--warning) 30%, transparent) !important;
+[data-chat-message="assistant"] {
+  content-visibility: auto;
+  contain-intrinsic-size: 0 8rem;
+  contain: layout style;
 }
 
-/* Red — map to the destructive/error token */
-[class*="text-red-"] {
-  color: var(--destructive) !important;
-}
-[class*="bg-red-"] {
-  background-color: color-mix(
-    in srgb,
-    var(--destructive) 10%,
-    transparent
-  ) !important;
-}
-[class*="border-red-"] {
-  border-color: color-mix(
-    in srgb,
-    var(--destructive) 30%,
-    transparent
-  ) !important;
+[data-page-row="true"],
+.message-trace-item {
+  content-visibility: auto;
+  contain-intrinsic-size: 0 3rem;
+  contain: layout style;
 }
 
-/* Orange is the legacy brand accent — map to the global orange primary */
-[class*="text-orange-"] {
-  color: var(--primary) !important;
-}
-[class*="bg-orange-"] {
-  background-color: color-mix(
-    in srgb,
-    var(--primary) 10%,
-    transparent
-  ) !important;
-}
-[class*="border-orange-"] {
-  border-color: color-mix(in srgb, var(--primary) 30%, transparent) !important;
-}
-
-/* =============================================================================
-   CONTENT VISIBILITY — Chat message performance
-   ============================================================================= */
-@supports (content-visibility: auto) {
-  [data-chat-message] {
-    content-visibility: auto;
-    contain-intrinsic-size: auto 6rem;
-  }
-
-  [data-chat-message="assistant"] {
-    contain-intrinsic-size: auto 9rem;
-  }
+/* Eliminate expensive GPU blur filters globally for low-end GPU relief */
+*,
+*::before,
+*::after {
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
 }
 
 /* =============================================================================

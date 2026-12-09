@@ -119,7 +119,7 @@ export function ChatMessageList({
           }
         }}
         data-chat-scroll="true"
-        className="h-full min-h-0 overflow-y-auto px-4 py-4 [background:var(--chat-surface)] [overflow-anchor:none] sm:px-6 sm:py-7 lg:px-8"
+        className="h-full min-h-0 overflow-y-auto overscroll-y-contain px-4 py-4 [background:var(--chat-surface)] [overflow-anchor:none] [-webkit-overflow-scrolling:touch] sm:px-6 sm:py-7 lg:px-8"
       >
         <div className="mx-auto flex w-full max-w-[var(--chat-content-width)] flex-col gap-6 pb-8 sm:gap-7 sm:pb-10">
           {!hasHydratedActiveSession && (
