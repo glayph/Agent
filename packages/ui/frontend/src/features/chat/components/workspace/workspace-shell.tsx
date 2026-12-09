@@ -1,7 +1,7 @@
 import { type ReactNode } from "react"
 
 interface WorkspaceShellProps {
-  header: ReactNode
+  header?: ReactNode
   activityStream: ReactNode
   composer: ReactNode
 }
@@ -19,10 +19,10 @@ export function WorkspaceShell({
   return (
     <div
       data-workspace-shell="true"
-      className="bg-background relative flex h-full min-h-0 min-w-0 overflow-hidden"
+      className="relative flex h-full min-h-0 min-w-0 overflow-hidden bg-transparent"
     >
-      <section className="relative flex min-w-0 flex-1 flex-col overflow-hidden bg-[var(--chat-surface)]">
-        {header}
+      <section className="relative flex min-w-0 flex-1 flex-col overflow-hidden bg-transparent">
+        {header ?? null}
         <div className="min-h-0 flex-1">{activityStream}</div>
         {composer}
       </section>

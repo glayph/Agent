@@ -1,3 +1,7 @@
+import {
+  type AssistantDetailVisibility,
+  shouldShowAssistantMessage,
+} from "@/features/chat/detail-visibility"
 import type { ChatMessage } from "@/store/chat"
 
 /**
@@ -12,12 +16,17 @@ import type { ChatMessage } from "@/store/chat"
  */
 export function getRenderableChatMessages(
   messages: ChatMessage[],
+  assistantDetailVisibility: AssistantDetailVisibility = "none",
 ): ChatMessage[] {
   return messages.filter(
     (message) =>
       message.role === "user" ||
       (message.role === "assistant" &&
-        (message.kind === "normal" || message.kind === "error") &&
+        shouldShowAssistantMessage(
+          assistantDetailVisibility,
+          message.kind,
+          message.inspectorOnly,
+        ) &&
         (!message.notificationKind ||
           message.notificationKind === "result" ||
           message.notificationKind === "discovery")),

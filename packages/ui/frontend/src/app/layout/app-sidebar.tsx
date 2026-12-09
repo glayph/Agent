@@ -1,196 +1,228 @@
-import { Link, useRouterState } from "@tanstack/react-router"
+import {
+  IconActivity,
+  IconBrain,
+  IconBroadcast,
+  IconChartDots3,
+  IconCode,
+  IconEye,
+  IconFolder,
+  IconHeartRateMonitor,
+  IconMessageCircle,
+  IconPuzzle,
+  IconSettings,
+  IconSparkles,
+  IconTool,
+} from "@tabler/icons-react"
+import { useRouterState } from "@tanstack/react-router"
 import * as React from "react"
 import { useTranslation } from "react-i18next"
 
 import {
-  secondaryNavigation,
-  utilityNavigation,
-  type AppNavigationItem,
-} from "@/app/layout/app-navigation"
-import { cn } from "@/lib/utils"
-import {
-  Sidebar,
-  SidebarContent,
-  SidebarFooter,
-  SidebarGroup,
-  SidebarGroupContent,
-  SidebarGroupLabel,
-  SidebarHeader,
-  SidebarMenu,
-  SidebarMenuItem,
-  SidebarTrigger,
-  useSidebar,
-} from "@/shared/ui/sidebar"
-import { Tooltip, TooltipContent, TooltipTrigger } from "@/shared/ui/tooltip"
+  FloatingSidebar,
+  type FloatingNavItem,
+  type FloatingSidebarBrandStatus,
+} from "@/app/layout/floating-sidebar"
+import { useGateway } from "@/hooks/use-gateway"
 
 function isActivePath(pathname: string, url: string): boolean {
   return pathname === url || (url !== "/" && pathname.startsWith(`${url}/`))
 }
 
-const navigationById = new Map(
-  secondaryNavigation.map((item) => [item.id, item] as const),
-)
-const sidebarSections = [
-  { id: "workspace", titleKey: "navigation.workspace_group", itemIds: ["chat", "drive", "memory"] },
-  { id: "agent", titleKey: "navigation.agent_group", itemIds: ["monitor", "activity", "skills", "tools"] },
-  { id: "system", titleKey: "navigation.system_group", itemIds: ["models", "channels", "plugins", "config", "health"] },
-] as const
-
-function NavList({
-  items,
-  currentPath,
-  onClick,
-  t,
-  showLabels = false,
-}: {
-  items: AppNavigationItem[]
-  currentPath: string
-  onClick: (item: AppNavigationItem, event: React.MouseEvent<HTMLAnchorElement>) => void
-  t: (key: string) => string
-  showLabels?: boolean
-}) {
-  return (
-    <SidebarMenu className="gap-1">
-      {items.map((item) => {
-        const Icon = item.icon
-        const isActive = isActivePath(currentPath, item.url)
-        const label = t(item.titleKey)
-        const link = (
-          <Link
-            to={item.url}
-            onClick={(event) => onClick(item, event)}
-            aria-label={label}
-            aria-current={isActive ? "page" : undefined}
-            title={showLabels ? undefined : label}
-            data-labels={showLabels ? "true" : "false"}
-            data-active={isActive}
-            className={cn(
-              "miki-sidebar__nav-item mx-auto flex items-center border border-transparent",
-              showLabels
-                ? "w-full justify-start gap-3 rounded-lg px-3"
-                : "size-9 justify-center",
-              isActive && "active",
-            )}
-          >
-            <Icon className="size-4 shrink-0" />
-            {showLabels && <span className="miki-sidebar__nav-label truncate">{label}</span>}
-          </Link>
-        )
-
-        return (
-          <SidebarMenuItem key={item.url}>
-            {showLabels ? (
-              link
-            ) : (
-              <Tooltip delayDuration={250}>
-                <TooltipTrigger asChild>{link}</TooltipTrigger>
-                <TooltipContent side="right">{label}</TooltipContent>
-              </Tooltip>
-            )}
-          </SidebarMenuItem>
-        )
-      })}
-    </SidebarMenu>
-  )
-}
-
-export function AppSidebar({ ...props }: React.ComponentProps<typeof Sidebar>) {
-  const currentPath = useRouterState({
-    select: (state) => state.location.pathname,
-  })
+export function AppSidebar() {
   const { t } = useTranslation()
-  const { isMobile, setOpenMobile, state } = useSidebar()
-  const showLabels = isMobile || state === "expanded"
+  const { state: gwState } = useGateway()
+  const { pathname, searchStr } = useRouterState({
+    select: (state) => ({
+      pathname: state.location.pathname,
+      searchStr: state.location.searchStr ?? "",
+    }),
+  })
 
-  const closeMobileSidebar = React.useCallback(() => {
-    if (isMobile) setOpenMobile(false)
-  }, [isMobile, setOpenMobile])
+  const searchParams = React.useMemo(
+    () => new URLSearchParams(searchStr),
+    [searchStr],
+  )
+  const pluginSection = searchParams.get("section") ?? "catalog"
+  const configView = searchParams.get("view")
 
-  const handleNavClick = React.useCallback((
-    _item: AppNavigationItem,
-    _event: React.MouseEvent<HTMLAnchorElement>,
-  ) => {
-    closeMobileSidebar()
-  }, [closeMobileSidebar])
+  const brandTone: FloatingSidebarBrandStatus["tone"] =
+    gwState === "error"
+      ? "error"
+      : gwState === "starting" || gwState === "restarting"
+        ? "starting"
+        : gwState === "stopped"
+          ? "stopped"
+          : "live"
+
+  const brandLabel =
+    gwState === "running"
+      ? t("chat.topbar.gatewayOnline", { defaultValue: "Gateway connected" })
+      : gwState === "starting"
+        ? t("chat.topbar.gatewayStarting", { defaultValue: "Gateway starting" })
+        : gwState === "restarting"
+          ? t("chat.topbar.gatewayRestarting", { defaultValue: "Gateway restarting" })
+          : gwState === "error"
+            ? t("chat.topbar.gatewayError", { defaultValue: "Gateway error" })
+            : t("navigation.control", { defaultValue: "Agent Control" })
+
+  const items: FloatingNavItem[] = React.useMemo(
+    () => [
+      {
+        id: "chat",
+        label: t("navigation.chat"),
+        url: "/",
+        icon: IconMessageCircle,
+        isActive: isActivePath(pathname, "/"),
+      },
+      {
+        id: "drive",
+        label: t("navigation.drive"),
+        url: "/drive",
+        icon: IconFolder,
+        isActive: isActivePath(pathname, "/drive"),
+      },
+      {
+        id: "memory",
+        label: t("navigation.memory"),
+        url: "/memory",
+        icon: IconBrain,
+        isActive: isActivePath(pathname, "/memory"),
+      },
+      {
+        id: "agent",
+        label: t("navigation.agent_group", { defaultValue: "Agent" }),
+        icon: IconSparkles,
+        isActive: pathname.startsWith("/agent"),
+        subMenu: {
+          sectionLabel: t("navigation.agent_group", { defaultValue: "Agent" }),
+          items: [
+            {
+              id: "monitor",
+              label: t("navigation.monitor"),
+              url: "/agent/monitor",
+              icon: IconEye,
+              isActive: isActivePath(pathname, "/agent/monitor"),
+            },
+            {
+              id: "activity",
+              label: t("navigation.activity"),
+              url: "/agent/activity",
+              icon: IconActivity,
+              isActive: isActivePath(pathname, "/agent/activity"),
+            },
+            {
+              id: "skills",
+              label: t("navigation.skills"),
+              url: "/agent/skills",
+              icon: IconSparkles,
+              isActive: isActivePath(pathname, "/agent/skills"),
+            },
+            {
+              id: "tools",
+              label: t("navigation.tools"),
+              url: "/agent/tools",
+              icon: IconTool,
+              isActive: isActivePath(pathname, "/agent/tools"),
+            },
+          ],
+        },
+      },
+      {
+        id: "models",
+        label: t("navigation.models"),
+        url: "/models",
+        icon: IconChartDots3,
+        isActive: isActivePath(pathname, "/models"),
+      },
+      {
+        id: "channels",
+        label: t("navigation.channels"),
+        url: "/channels",
+        icon: IconBroadcast,
+        isActive: isActivePath(pathname, "/channels"),
+      },
+      {
+        id: "plugins",
+        label: t("navigation.plugins"),
+        icon: IconPuzzle,
+        isActive: isActivePath(pathname, "/plugins"),
+        subMenu: {
+          sectionLabel: t("navigation.plugins", { defaultValue: "Plugins" }),
+          items: [
+            {
+              id: "plugins-catalog",
+              label: t("pages.plugins.tabs.catalog", { defaultValue: "Catalog" }),
+              url: "/plugins",
+              search: { section: "catalog" },
+              icon: IconPuzzle,
+              isActive: pathname === "/plugins" && pluginSection === "catalog",
+            },
+            {
+              id: "plugins-core",
+              label: t("pages.plugins.tabs.core", { defaultValue: "Core" }),
+              url: "/plugins",
+              search: { section: "core" },
+              icon: IconTool,
+              isActive: pathname === "/plugins" && pluginSection === "core",
+            },
+            {
+              id: "plugins-health",
+              label: t("pages.plugins.tabs.health", { defaultValue: "Diagnostics" }),
+              url: "/plugins",
+              search: { section: "health" },
+              icon: IconHeartRateMonitor,
+              isActive: pathname === "/plugins" && pluginSection === "health",
+            },
+          ],
+        },
+      },
+      {
+        id: "settings",
+        label: t("navigation.settings", { defaultValue: "Settings" }),
+        icon: IconSettings,
+        isActive:
+          isActivePath(pathname, "/config") || isActivePath(pathname, "/health"),
+        subMenu: {
+          sectionLabel: t("navigation.settings", { defaultValue: "Settings" }),
+          items: [
+            {
+              id: "config",
+              label: t("navigation.config"),
+              url: "/config",
+              icon: IconSettings,
+              isActive: pathname === "/config" && configView !== "raw",
+            },
+            {
+              id: "config-raw",
+              label: t("pages.config.raw_json_title", { defaultValue: "Raw Config" }),
+              url: "/config",
+              search: { view: "raw" },
+              icon: IconCode,
+              isActive: pathname === "/config" && configView === "raw",
+            },
+            {
+              id: "health",
+              label: t("navigation.health"),
+              url: "/health",
+              icon: IconActivity,
+              isActive: isActivePath(pathname, "/health"),
+            },
+          ],
+        },
+      },
+    ],
+    [configView, pathname, pluginSection, t],
+  )
 
   return (
-    <Sidebar
-      {...props}
-      collapsible={isMobile ? "offcanvas" : "icon"}
-      style={isMobile ? ({ "--sidebar-width": "17rem" } as React.CSSProperties) : undefined}
-      className="miki-sidebar border-r"
-    >
-      <SidebarHeader className={cn("miki-sidebar__header relative flex h-[var(--app-topbar-height)] items-center border-b px-2", showLabels ? "justify-between" : "justify-center")}>
-        {showLabels && (
-          <Link
-            to="/"
-            onClick={closeMobileSidebar}
-            className="miki-sidebar__brand-row flex min-w-0 items-center justify-start gap-2 rounded-md p-0 transition-colors"
-            aria-label="Miki"
-            title="Miki"
-          >
-            <span className="miki-sidebar__brand" aria-hidden="true">
-              <img
-                src="/icon.png"
-                alt=""
-                draggable={false}
-                loading="eager"
-                decoding="async"
-                className="size-full rounded-[inherit] object-cover"
-              />
-            </span>
-            <span className="miki-sidebar__brand-label">
-              <strong>Agent Miki</strong>
-              <small>{t("navigation.control")}</small>
-            </span>
-          </Link>
-        )}
-        <SidebarTrigger
-          className="miki-sidebar__toggle shrink-0"
-          aria-label={t("navigation.toggleSidebar", { defaultValue: "Toggle sidebar" })}
-          title={t("navigation.toggleSidebar", { defaultValue: "Toggle sidebar" })}
-        />
-      </SidebarHeader>
-
-      <SidebarContent className="miki-sidebar__content">
-        <div className="miki-sidebar__sections">
-          {sidebarSections.map((section) => {
-            const items = section.itemIds
-              .map((id) => navigationById.get(id))
-              .filter((item): item is AppNavigationItem => Boolean(item))
-            if (!items.length) return null
-
-            return (
-              <SidebarGroup key={section.id} className="miki-sidebar__section">
-                <SidebarGroupLabel className="miki-sidebar__section-label">
-                  {t(section.titleKey)}
-                </SidebarGroupLabel>
-                <SidebarGroupContent>
-                  <NavList
-                    items={items}
-                    currentPath={currentPath}
-                    onClick={handleNavClick}
-                    t={t}
-                    showLabels={showLabels}
-                  />
-                </SidebarGroupContent>
-              </SidebarGroup>
-            )
-          })}
-        </div>
-      </SidebarContent>
-
-      {utilityNavigation.length > 0 && (
-        <SidebarFooter className="miki-sidebar__footer border-t px-3 py-2">
-          <NavList
-            items={utilityNavigation}
-            currentPath={currentPath}
-            onClick={handleNavClick}
-            t={t}
-            showLabels={showLabels}
-          />
-        </SidebarFooter>
-      )}
-    </Sidebar>
+    <FloatingSidebar
+      items={items}
+      brandStatus={{
+        label: `Agent Miki · ${brandLabel}`,
+        href: "/",
+        tone: brandTone,
+      }}
+      ariaLabel={t("navigation.control", { defaultValue: "Primary navigation" })}
+    />
   )
 }

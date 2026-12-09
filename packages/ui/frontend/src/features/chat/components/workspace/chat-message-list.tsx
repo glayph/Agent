@@ -18,6 +18,7 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from "@/shared/ui/alert-dialog"
+import type { AssistantDetailVisibility } from "@/features/chat/detail-visibility"
 import type { ChatMessage } from "@/store/chat"
 
 import { ChatMessage as WorkspaceChatMessage } from "./chat-message"
@@ -39,6 +40,7 @@ interface ChatMessageListProps {
   onDeleteMessage: (messageId: string) => void
   onRetryMessage: (messageId: string) => void
   onInspectMessage: (messageId: string) => void
+  assistantDetailVisibility?: AssistantDetailVisibility
 }
 
 export function ChatMessageList({
@@ -58,6 +60,7 @@ export function ChatMessageList({
   onDeleteMessage,
   onRetryMessage,
   onInspectMessage,
+  assistantDetailVisibility = "none",
 }: ChatMessageListProps) {
   const { t } = useTranslation()
   const actionLabels = useMessageActionLabels()
@@ -68,8 +71,8 @@ export function ChatMessageList({
     string | null
   >(null)
   const renderableMessages = useMemo(
-    () => getRenderableChatMessages(messages),
-    [messages],
+    () => getRenderableChatMessages(messages, assistantDetailVisibility),
+    [messages, assistantDetailVisibility],
   )
   const latestAssistantMessageId = useMemo(
     () =>
@@ -86,9 +89,8 @@ export function ChatMessageList({
     initialCount: 40,
     step: 40,
     fromEnd: true,
-    // Only a session switch resets the collapsed history window. A prepended
-    // older page must not silently reset the user's current reading position.
-    resetKey: sessionId || "empty",
+    // A session switch or detail visibility change recalculates the window cleanly.
+    resetKey: `${sessionId || "empty"}-${assistantDetailVisibility}`,
   })
   let streamingMessageId: string | undefined
   if (isTyping) {

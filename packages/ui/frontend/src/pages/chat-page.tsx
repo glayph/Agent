@@ -28,8 +28,8 @@ import {
 } from "@/features/chat/components/workspace/chat-scroll-utils"
 import { Composer } from "@/features/chat/components/workspace/composer"
 import type { WorkspaceStatusPill } from "@/features/chat/components/workspace/types"
-import { WorkspaceHeader } from "@/features/chat/components/workspace/workspace-header"
 import { WorkspaceShell } from "@/features/chat/components/workspace/workspace-shell"
+import { workspaceTopBarStatusAtom } from "@/features/chat/components/workspace/workspace-status-store"
 import { getRetryableMessageIds } from "@/features/chat/retryable"
 import { monitorAtom } from "@/features/monitor/store"
 import { useChatModels } from "@/hooks/use-chat-models"
@@ -407,61 +407,89 @@ export function ChatPage() {
   const openHealth = useCallback(() => {
     void navigate({ to: "/health" })
   }, [navigate])
-  const headerStatuses = buildStatusPills({
-    connectionState,
-    gatewayState: gwState,
-    isTyping,
-    autonomyStatus,
-    onOpenActivity: openActivity,
-    onOpenHealth: openHealth,
-    labels: {
-      gatewayOnline: t("chat.topbar.gatewayOnline", {
-        defaultValue: "Gateway connected",
+  const headerStatuses = useMemo(
+    () =>
+      buildStatusPills({
+        connectionState,
+        gatewayState: gwState,
+        isTyping,
+        autonomyStatus,
+        onOpenActivity: openActivity,
+        onOpenHealth: openHealth,
+        labels: {
+          gatewayOnline: t("chat.topbar.gatewayOnline", {
+            defaultValue: "Gateway connected",
+          }),
+          gatewayConnecting: t("chat.topbar.gatewayConnecting", {
+            defaultValue: "Connecting",
+          }),
+          gatewayDisconnected: t("chat.topbar.gatewayDisconnected", {
+            defaultValue: "Disconnected",
+          }),
+          gatewayConnectionError: t("chat.topbar.gatewayConnectionError", {
+            defaultValue: "WebSocket error",
+          }),
+          gatewayUnknown: t("chat.topbar.gatewayUnknown", {
+            defaultValue: "Gateway status unknown",
+          }),
+          gatewayStarting: t("chat.topbar.gatewayStarting", {
+            defaultValue: "Gateway starting",
+          }),
+          gatewayRestarting: t("chat.topbar.gatewayRestarting", {
+            defaultValue: "Gateway restarting",
+          }),
+          gatewayStopping: t("chat.topbar.gatewayStopping", {
+            defaultValue: "Gateway stopping",
+          }),
+          gatewayStopped: t("chat.topbar.gatewayStopped", {
+            defaultValue: "Gateway stopped",
+          }),
+          gatewayError: t("chat.topbar.gatewayError", {
+            defaultValue: "Gateway error",
+          }),
+          chatWorking: t("chat.topbar.chatWorking", {
+            defaultValue: "Miki is responding",
+          }),
+          autonomousWorking: t("chat.autonomousWorking", {
+            defaultValue: "Miki is working autonomously",
+          }),
+          autonomyPaused: t("chat.topbar.autonomyPaused", {
+            defaultValue: "Autonomy paused",
+          }),
+          agentReady: t("chat.topbar.agentReady", { defaultValue: "Miki ready" }),
+          activeGoals: (count) =>
+            t("chat.topbar.activeGoals", {
+              count,
+              defaultValue: "{{count}} active goals",
+            }),
+        },
       }),
-      gatewayConnecting: t("chat.topbar.gatewayConnecting", {
-        defaultValue: "Connecting",
-      }),
-      gatewayDisconnected: t("chat.topbar.gatewayDisconnected", {
-        defaultValue: "Disconnected",
-      }),
-      gatewayConnectionError: t("chat.topbar.gatewayConnectionError", {
-        defaultValue: "WebSocket error",
-      }),
-      gatewayUnknown: t("chat.topbar.gatewayUnknown", {
-        defaultValue: "Gateway status unknown",
-      }),
-      gatewayStarting: t("chat.topbar.gatewayStarting", {
-        defaultValue: "Gateway starting",
-      }),
-      gatewayRestarting: t("chat.topbar.gatewayRestarting", {
-        defaultValue: "Gateway restarting",
-      }),
-      gatewayStopping: t("chat.topbar.gatewayStopping", {
-        defaultValue: "Gateway stopping",
-      }),
-      gatewayStopped: t("chat.topbar.gatewayStopped", {
-        defaultValue: "Gateway stopped",
-      }),
-      gatewayError: t("chat.topbar.gatewayError", {
-        defaultValue: "Gateway error",
-      }),
-      chatWorking: t("chat.topbar.chatWorking", {
-        defaultValue: "Miki is responding",
-      }),
-      autonomousWorking: t("chat.autonomousWorking", {
-        defaultValue: "Miki is working autonomously",
-      }),
-      autonomyPaused: t("chat.topbar.autonomyPaused", {
-        defaultValue: "Autonomy paused",
-      }),
-      agentReady: t("chat.topbar.agentReady", { defaultValue: "Miki ready" }),
-      activeGoals: (count) =>
-        t("chat.topbar.activeGoals", {
-          count,
-          defaultValue: "{{count}} active goals",
-        }),
+    [autonomyStatus, connectionState, gwState, isTyping, openActivity, openHealth, t],
+  )
+
+  const setWorkspaceTopBarStatus = useSetAtom(workspaceTopBarStatusAtom)
+  const workingLabel =
+    autonomousWorking && !isTyping
+      ? t("chat.autonomousWorking", {
+          defaultValue: "Miki is working autonomously",
+        })
+      : t("chat.agentWorking", { defaultValue: "Miki is working" })
+
+  useEffect(() => {
+    setWorkspaceTopBarStatus({
+      statuses: headerStatuses,
+      isWorking: isMikiWorking,
+      workingLabel,
+      onWorkingClick: openActivity,
+    })
+  }, [headerStatuses, isMikiWorking, openActivity, setWorkspaceTopBarStatus, workingLabel])
+
+  useEffect(
+    () => () => {
+      setWorkspaceTopBarStatus(null)
     },
-  })
+    [setWorkspaceTopBarStatus],
+  )
 
   const {
     defaultModelName,
@@ -1176,23 +1204,6 @@ export function ChatPage() {
   return (
     <div className="bg-background h-full min-h-0" data-miki-page="chat">
       <WorkspaceShell
-        header={
-          <WorkspaceHeader
-            title="Miki"
-            statuses={headerStatuses}
-            controls={headerControls}
-            isWorking={isMikiWorking}
-            onWorkingClick={openActivity}
-            workingLabel={
-              autonomousWorking && !isTyping
-                ? t("chat.autonomousWorking", {
-                    defaultValue: "Miki is working autonomously",
-                  })
-                : t("chat.agentWorking", { defaultValue: "Miki is working" })
-            }
-          />
-        }
-
         activityStream={
           <div className="flex h-full min-h-0 flex-col">
             <div className="min-h-0 flex-1">
@@ -1213,6 +1224,7 @@ export function ChatPage() {
                 onDeleteMessage={deleteMessage}
                 onRetryMessage={handleRetryMessage}
                 onInspectMessage={handleInspectMessage}
+                assistantDetailVisibility={assistantDetailVisibility}
               />
             </div>
           </div>
@@ -1242,6 +1254,7 @@ export function ChatPage() {
             inputDisabledReason={isEditingMessage ? null : inputDisabledReason}
             canSend={canSubmit && voiceState === "idle"}
             contextUsage={contextUsage}
+            extraControls={headerControls}
           />
         }
       />

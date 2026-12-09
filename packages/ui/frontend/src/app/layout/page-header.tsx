@@ -5,7 +5,6 @@ import { useTranslation } from "react-i18next"
 import { GlobalHeaderActions } from "@/app/layout/global-header-actions"
 import { cn } from "@/lib/utils"
 import { Button } from "@/shared/ui/button"
-import { SidebarTrigger } from "@/shared/ui/sidebar"
 
 interface PageHeaderProps {
   title: string
@@ -40,27 +39,24 @@ export function PageHeader({
 
   return (
     <div
-      data-miki-topbar="true"
       data-page-header="true"
       className={cn(
-        "page-header-surface miki-topbar z-20 flex h-[var(--app-topbar-height)] min-h-[var(--app-topbar-height)] shrink-0 items-center justify-between gap-3 border-b px-[var(--app-content-gutter)]",
+        "flex flex-wrap items-center justify-between gap-3 border-b border-zinc-200/80 pb-4 mb-4 shrink-0 dark:border-zinc-800/80",
         className,
       )}
     >
       <div
         className={cn(
-          "flex min-w-0 items-center gap-2 sm:gap-3",
+          "flex min-w-0 items-center gap-2.5",
           leftClassName,
         )}
       >
-        <SidebarTrigger
-          className="size-8 shrink-0 rounded-md md:hidden"
-          aria-label={t("navigation.toggle_sidebar")}
-          title={t("navigation.toggle_sidebar")}
-        />
         <TitleTag
           data-page-title="true"
-          className={cn("page-header-title min-w-0 truncate", titleClassName)}
+          className={cn(
+            "min-w-0 truncate text-xl font-semibold tracking-tight text-zinc-900 dark:text-zinc-100",
+            titleClassName,
+          )}
         >
           {title}
         </TitleTag>
@@ -69,7 +65,7 @@ export function PageHeader({
       <div
         data-page-actions="true"
         className={cn(
-          "flex min-w-0 items-center justify-end gap-1.5 overflow-x-auto whitespace-nowrap",
+          "flex min-w-0 flex-wrap items-center justify-end gap-2 whitespace-nowrap",
           rightClassName,
         )}
       >

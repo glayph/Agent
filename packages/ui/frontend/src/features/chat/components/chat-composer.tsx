@@ -10,6 +10,7 @@ import {
 } from "@tabler/icons-react"
 import {
   type KeyboardEvent as ReactKeyboardEvent,
+  type ReactNode,
   useId,
   useRef,
 } from "react"
@@ -98,6 +99,7 @@ export interface ChatComposerProps {
   inputDisabledReason: ChatInputDisabledReason | null
   canSend: boolean
   contextUsage?: ContextUsage
+  extraControls?: ReactNode
 }
 
 function ComposerActionsMenu({
@@ -136,11 +138,11 @@ function ComposerActionsMenu({
           type="button"
           variant="ghost"
           size="icon"
-          className="text-muted-foreground hover:bg-muted hover:text-foreground size-9 shrink-0 rounded-xl transition-colors"
+          className="text-muted-foreground hover:bg-muted hover:text-foreground size-8.5 shrink-0 rounded-full sm:rounded-xl transition-all duration-200 hover:scale-105 active:scale-95"
           aria-label={menuLabel}
           title={menuLabel}
         >
-          <IconPlus className="size-[1.125rem]" />
+          <IconPlus className="size-4" />
         </Button>
       </DropdownMenuTrigger>
       <DropdownMenuContent align="start" side="top" className="w-52">
@@ -204,6 +206,7 @@ export function ChatComposer({
   inputDisabledReason,
   canSend,
   contextUsage,
+  extraControls,
 }: ChatComposerProps) {
   const { t } = useTranslation()
   const canUseChatActions = inputDisabledReason === null
@@ -286,8 +289,15 @@ export function ChatComposer({
   }
 
   return (
-    <div className="pointer-events-none relative z-10 shrink-0 bg-transparent px-[var(--chat-inline-padding)] pt-2 pb-[calc(0.75rem+env(safe-area-inset-bottom))]">
-      <div className="pointer-events-auto relative mx-auto flex max-w-[var(--chat-content-width)] flex-col overflow-hidden rounded-2xl border [border-color:var(--chat-composer-border)] [box-shadow:var(--chat-composer-shadow)] [background:var(--chat-composer-bg)] transition-colors focus-within:[border-color:var(--chat-composer-focus-border)]">
+    <div className="pointer-events-none relative z-10 shrink-0 bg-transparent px-[var(--chat-inline-padding)] pt-1 pb-[calc(0.625rem+env(safe-area-inset-bottom))]">
+      <div
+        className={cn(
+          "pointer-events-auto relative mx-auto flex max-w-[var(--chat-content-width)] flex-col overflow-hidden border [border-color:var(--chat-composer-border)] [box-shadow:var(--chat-composer-shadow)] [background:var(--chat-composer-bg)] backdrop-blur-xl transition-all duration-250 focus-within:border-primary/55 focus-within:ring-2 focus-within:ring-primary/20 focus-within:shadow-md",
+          attachments.length > 0 || (isEditing && onCancelEdit)
+            ? "rounded-2xl"
+            : "rounded-full sm:rounded-2xl",
+        )}
+      >
         {isEditing && onCancelEdit ? (
           <div className="bg-muted/60 text-muted-foreground flex items-center justify-between gap-2 border-b px-3 py-1.5 text-[12.5px] leading-5">
             <span className="min-w-0 truncate">
@@ -320,7 +330,7 @@ export function ChatComposer({
           </div>
         )}
 
-        <div className="flex items-end gap-1.5 p-1.5 sm:px-2">
+        <div className="flex items-end gap-1 p-1 sm:p-1.5">
           <ComposerActionsMenu
             attachEnabled={canUseChatActions}
             onAddImages={onAddImages}
@@ -363,7 +373,7 @@ export function ChatComposer({
                 aria-describedby={textareaDescription}
                 autoComplete="off"
                 data-chat-composer-input="true"
-                className="text-foreground placeholder:text-muted-foreground/70 max-h-[var(--chat-composer-text-max-height)] min-h-[2.25rem] w-full min-w-0 resize-none border-0 bg-transparent px-2.5 py-1.5 text-[15px] leading-6 shadow-none focus-visible:ring-0 focus-visible:outline-none dark:bg-transparent"
+                className="text-foreground placeholder:text-muted-foreground/60 max-h-[var(--chat-composer-text-max-height)] min-h-[2.125rem] w-full min-w-0 resize-none border-0 bg-transparent px-2.5 py-1 text-[14.5px] leading-5 shadow-none focus-visible:ring-0 focus-visible:outline-none dark:bg-transparent"
                 minRows={1}
                 maxRows={6}
               />
@@ -373,7 +383,7 @@ export function ChatComposer({
                 aria-disabled="true"
                 aria-label={t("chat.messageInput", { defaultValue: "Message" })}
                 aria-describedby={disabledMessageId}
-                className="text-muted-foreground flex min-h-[2.25rem] min-w-0 items-center px-2.5 py-1.5 text-[14px] leading-6"
+                className="text-muted-foreground flex min-h-[2.125rem] min-w-0 items-center px-2.5 py-1 text-[14px] leading-5"
               >
                 <span className="truncate">
                   {disabledShortMessage || disabledMessage || placeholder}
@@ -386,6 +396,7 @@ export function ChatComposer({
           </span>
 
           <div className="flex shrink-0 items-center gap-1 self-end pb-0.5">
+            {extraControls}
             {showVoiceAction && isRecording && (
               <span
                 className="text-destructive flex items-center gap-1.5 pr-1 text-xs tabular-nums"
@@ -417,15 +428,15 @@ export function ChatComposer({
                       showStopAction || (showVoiceAction && isRecording) ? "destructive" : "ghost"
                     }
                     className={cn(
-                      "size-9 shrink-0 rounded-xl transition-[transform,background-color,color] active:scale-95",
+                      "size-8.5 shrink-0 rounded-full sm:rounded-xl transition-all duration-200 active:scale-90 hover:scale-105",
                       actionDisabled && !isTranscribing
-                        ? "bg-muted text-muted-foreground/50"
+                        ? "bg-muted text-muted-foreground/45"
                         : showStopAction
                           ? ""
                           : showVoiceAction && !isRecording
                             ? "bg-muted text-foreground hover:bg-primary/10 hover:text-primary"
                             : !showVoiceAction
-                              ? "bg-primary text-primary-foreground hover:bg-primary/90"
+                              ? "bg-primary text-primary-foreground shadow-xs hover:bg-primary/90 hover:shadow-md"
                               : "",
                     )}
                     onClick={onAction}
@@ -434,17 +445,17 @@ export function ChatComposer({
                     aria-describedby={sendHintId}
                   >
                     {showStopAction ? (
-                      <IconPlayerStop className="size-[1.125rem]" />
+                      <IconPlayerStop className="size-4" />
                     ) : showVoiceAction ? (
                       isTranscribing ? (
-                        <IconLoader2 className="size-[1.125rem] animate-spin" />
+                        <IconLoader2 className="size-4 animate-spin" />
                       ) : isRecording ? (
-                        <IconPlayerStop className="size-[1.125rem]" />
+                        <IconPlayerStop className="size-4" />
                       ) : (
-                        <IconMicrophone className="size-[1.125rem]" />
+                        <IconMicrophone className="size-4" />
                       )
                     ) : (
-                      <IconArrowUp className="size-[1.125rem]" />
+                      <IconArrowUp className="size-4" />
                     )}
                   </Button>
                 </span>

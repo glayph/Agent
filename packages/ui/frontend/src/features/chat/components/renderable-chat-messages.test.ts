@@ -86,4 +86,21 @@ describe("getRenderableChatMessages", () => {
       ]).map((item) => item.id),
     ).toEqual(["user-1", "notice"])
   })
+
+  it("reveals thoughts and tool calls when assistantDetailVisibility allows it", () => {
+    const thought = {
+      ...message("thought-1", "assistant", "Reasoning step"),
+      kind: "thought" as const,
+    }
+    const toolCall = {
+      ...message("tools-1", "assistant", ""),
+      kind: "tool_calls" as const,
+    }
+    const msgs = [message("user-1", "user", "Hi"), thought, toolCall]
+
+    expect(getRenderableChatMessages(msgs, "none").map((m) => m.id)).toEqual(["user-1"])
+    expect(getRenderableChatMessages(msgs, "thought").map((m) => m.id)).toEqual(["user-1", "thought-1"])
+    expect(getRenderableChatMessages(msgs, "tool_calls").map((m) => m.id)).toEqual(["user-1", "tools-1"])
+    expect(getRenderableChatMessages(msgs, "all").map((m) => m.id)).toEqual(["user-1", "thought-1", "tools-1"])
+  })
 })

@@ -1,15 +1,12 @@
 import { IconLoader2 } from "@tabler/icons-react"
 import type { ReactNode } from "react"
-import { useTranslation } from "react-i18next"
 
-import { GlobalHeaderActions } from "@/app/layout/global-header-actions"
 import { cn } from "@/lib/utils"
-import { SidebarTrigger } from "@/shared/ui/sidebar"
 
 import type { WorkspaceStatusPill, WorkspaceStatusTone } from "./types"
 
 const statusDotClass: Record<WorkspaceStatusTone, string> = {
-  neutral: "bg-muted-foreground",
+  neutral: "bg-zinc-400",
   success: "bg-emerald-500",
   warning: "bg-amber-500",
   info: "bg-sky-500",
@@ -34,25 +31,17 @@ export function WorkspaceHeader({
   workingLabel = "Agent is working",
   onWorkingClick,
 }: WorkspaceHeaderProps) {
-  const { t } = useTranslation()
-  const openNavLabel = t("navigation.openNavigation", { defaultValue: "Open navigation" })
   const statusSummary = statuses.map((status) => status.label).join(", ")
 
   return (
-    <header
-      data-chat-header="true"
-      className="miki-topbar bg-background/96 border-border relative z-10 flex h-[var(--app-topbar-height)] min-h-[var(--app-topbar-height)] shrink-0 items-center gap-2 border-b px-3 backdrop-blur-xl sm:px-6"
+    <div
+      data-workspace-subbar="true"
+      className="relative z-10 mb-2 flex shrink-0 items-center justify-between gap-2 rounded-xl border border-zinc-200/90 bg-white/90 px-3.5 py-2 shadow-xs backdrop-blur-md dark:border-zinc-800/90 dark:bg-zinc-900/90"
     >
-      <SidebarTrigger
-        className="text-muted-foreground hover:bg-primary/10 hover:text-primary md:hidden"
-        aria-label={openNavLabel}
-        title={openNavLabel}
-      />
-
-      <div className="flex min-w-0 flex-1 items-center gap-2 overflow-hidden">
-        <h1 className="text-foreground min-w-0 shrink truncate text-[14px] font-semibold tracking-[-0.01em] sm:text-[15px]">
+      <div className="flex min-w-0 flex-1 items-center gap-2.5 overflow-hidden">
+        <span className="min-w-0 shrink truncate text-sm font-semibold tracking-tight text-zinc-900 dark:text-zinc-100">
           {title}
-        </h1>
+        </span>
 
         <div
           className="flex shrink-0 items-center gap-1 sm:hidden"
@@ -75,7 +64,7 @@ export function WorkspaceHeader({
               <button
                 key={status.label}
                 type="button"
-                className="rounded-full p-1 outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                className="rounded-full p-1 outline-none focus-visible:ring-2 focus-visible:ring-zinc-900"
                 onClick={status.onClick}
                 aria-label={status.label}
                 title={status.label}
@@ -114,14 +103,14 @@ export function WorkspaceHeader({
               </>
             )
             const className =
-              "text-muted-foreground inline-flex max-w-40 shrink items-center gap-1.5 rounded-full border border-border/70 px-2 py-1 text-[10px] leading-none transition-colors"
+              "inline-flex max-w-44 shrink items-center gap-1.5 rounded-full border border-zinc-200/80 bg-zinc-50/80 px-2.5 py-1 text-[11px] leading-none text-zinc-600 transition-colors dark:border-zinc-700/80 dark:bg-zinc-800/60 dark:text-zinc-300"
             return status.onClick ? (
               <button
                 key={status.label}
                 type="button"
                 className={cn(
                   className,
-                  "hover:bg-accent/60 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+                  "hover:bg-zinc-100 hover:text-zinc-900 dark:hover:bg-zinc-800 dark:hover:text-zinc-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-zinc-900 focus-visible:ring-offset-1",
                 )}
                 onClick={status.onClick}
                 aria-label={status.label}
@@ -144,38 +133,38 @@ export function WorkspaceHeader({
         </div>
       </div>
 
-      <div className="flex shrink-0 items-center gap-1">
-        {isWorking && (onWorkingClick ? (
-          <button
-            type="button"
-            data-testid="working-indicator"
-            className="text-primary/90 hover:bg-primary/10 inline-flex size-7 items-center justify-center rounded-md transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring motion-reduce:transition-none"
-            onClick={onWorkingClick}
-            aria-label={workingLabel}
-            title={workingLabel}
-          >
-            <IconLoader2
-              aria-hidden="true"
-              className="size-3.5 motion-safe:animate-spin motion-reduce:animate-none"
-            />
-          </button>
-        ) : (
-          <span
-            data-testid="working-indicator"
-            className="text-primary/90 inline-flex size-7 items-center justify-center"
-            role="status"
-            aria-label={workingLabel}
-            title={workingLabel}
-          >
-            <IconLoader2
-              aria-hidden="true"
-              className="size-3.5 motion-safe:animate-spin motion-reduce:animate-none"
-            />
-          </span>
-        ))}
+      <div className="flex shrink-0 items-center gap-1.5">
+        {isWorking &&
+          (onWorkingClick ? (
+            <button
+              type="button"
+              data-testid="working-indicator"
+              className="inline-flex size-7 items-center justify-center rounded-lg text-zinc-900 hover:bg-zinc-100 dark:text-zinc-100 dark:hover:bg-zinc-800 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-zinc-900 motion-reduce:transition-none"
+              onClick={onWorkingClick}
+              aria-label={workingLabel}
+              title={workingLabel}
+            >
+              <IconLoader2
+                aria-hidden="true"
+                className="size-3.5 motion-safe:animate-spin motion-reduce:animate-none"
+              />
+            </button>
+          ) : (
+            <span
+              data-testid="working-indicator"
+              className="inline-flex size-7 items-center justify-center text-zinc-900 dark:text-zinc-100"
+              role="status"
+              aria-label={workingLabel}
+              title={workingLabel}
+            >
+              <IconLoader2
+                aria-hidden="true"
+                className="size-3.5 motion-safe:animate-spin motion-reduce:animate-none"
+              />
+            </span>
+          ))}
         {controls}
-        <GlobalHeaderActions />
       </div>
-    </header>
+    </div>
   )
 }

@@ -126,7 +126,6 @@ import {
   DropdownMenuTrigger,
 } from "@/shared/ui/dropdown-menu"
 import { Input } from "@/shared/ui/input"
-import { SidebarTrigger } from "@/shared/ui/sidebar"
 
 type ExplorerPage =
   | { kind: "system" }
@@ -2385,18 +2384,12 @@ export function DrivePage() {
         : page.path
 
   return (
-    <div className="bg-background flex min-h-0 flex-1 flex-col overflow-hidden" data-miki-page="drive">
-      <header
-        data-miki-topbar="true"
+    <div className="flex min-h-0 flex-1 flex-col overflow-hidden bg-transparent" data-miki-page="drive">
+      <div
         data-drive-header="true"
-        className="miki-topbar border-border bg-background/96 flex h-[var(--app-topbar-height)] min-h-[var(--app-topbar-height)] shrink-0 items-center gap-2 border-b px-3"
+        className="mb-3 flex shrink-0 items-center gap-2 rounded-xl border border-zinc-200/90 bg-white/95 px-3 py-2 shadow-xs backdrop-blur-md dark:border-zinc-800/90 dark:bg-zinc-900/95"
       >
-        <SidebarTrigger
-          className="size-8 shrink-0 rounded-md md:hidden"
-          aria-label={t("navigation.toggle_sidebar")}
-          title={t("navigation.toggle_sidebar")}
-        />
-        <h1 className="max-w-[20vw] min-w-0 shrink truncate text-sm font-semibold sm:max-w-[min(42vw,24rem)] sm:text-base">
+        <h1 className="max-w-[20vw] min-w-0 shrink truncate text-sm font-semibold text-zinc-900 dark:text-zinc-100 sm:max-w-[min(42vw,24rem)] sm:text-base">
           {page.kind === "system" ? t("drive.system") : basename(title)}
         </h1>
         <form onSubmit={submitPath} className="min-w-[5.5rem] flex-1">
@@ -2615,7 +2608,7 @@ export function DrivePage() {
           className="hidden"
           onChange={uploadSelectedFile}
         />
-      </header>
+      </div>
 
       {error && (
         <div
