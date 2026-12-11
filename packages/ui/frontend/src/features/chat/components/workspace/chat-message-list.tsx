@@ -7,6 +7,7 @@ import { ChatEmptyState } from "@/features/chat/components/chat-empty-state"
 import { getRenderableChatMessages } from "@/features/chat/components/renderable-chat-messages"
 import { useMessageActionLabels } from "@/features/chat/components/use-message-action-labels"
 import { useIncrementalList } from "@/hooks/use-incremental-list"
+import { cn } from "@/lib/utils"
 import { Button } from "@/shared/ui/button"
 import {
   AlertDialog,
@@ -99,6 +100,8 @@ export function ChatMessageList({
       }
     }
   }
+  const isEmptyConversation =
+    hasHydratedActiveSession && messages.length === 0 && !isTyping
 
   return (
     <div className="relative h-full min-h-0">
@@ -117,14 +120,19 @@ export function ChatMessageList({
         data-chat-scroll="true"
         className="h-full min-h-0 overflow-y-auto overscroll-y-contain px-4 py-4 [background:var(--chat-surface)] [overflow-anchor:none] [-webkit-overflow-scrolling:touch] sm:px-6 sm:py-7 lg:px-8"
       >
-        <div className="mx-auto flex w-full max-w-[var(--chat-content-width)] flex-col gap-6 pb-8 sm:gap-7 sm:pb-10">
+        <div
+          className={cn(
+            "mx-auto flex w-full max-w-[var(--chat-content-width)] flex-col gap-6 pb-8 sm:gap-7 sm:pb-10",
+            isEmptyConversation && "min-h-full justify-center pb-16 sm:pb-20",
+          )}
+        >
           {!hasHydratedActiveSession && (
             <div className="text-muted-foreground flex items-center justify-center py-12 text-sm">
               {t("chat.loading", { defaultValue: "Loading conversation…" })}
             </div>
           )}
 
-          {hasHydratedActiveSession && messages.length === 0 && !isTyping && (
+          {isEmptyConversation && (
             <div className="border-0 bg-transparent py-4 sm:py-8">
               <ChatEmptyState
                 hasAvailableModels={hasAvailableModels}
