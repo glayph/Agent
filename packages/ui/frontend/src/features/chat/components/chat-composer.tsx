@@ -289,10 +289,10 @@ export function ChatComposer({
   }
 
   return (
-    <div className="pointer-events-none relative z-10 shrink-0 bg-transparent px-[var(--chat-inline-padding)] pt-3 pb-[calc(1rem+env(safe-area-inset-bottom))]">
+    <div className="pointer-events-none relative z-10 shrink-0 bg-transparent px-[var(--chat-inline-padding)] pt-1.5 pb-[calc(0.625rem+env(safe-area-inset-bottom))]">
       <div
         className={cn(
-          "chat-composer-surface pointer-events-auto relative mx-auto flex max-w-[var(--chat-content-width)] flex-col overflow-hidden rounded-[1.75rem] border transition-[border-color,box-shadow] duration-200 focus-within:ring-2 focus-within:ring-primary/10",
+          "chat-composer-surface pointer-events-auto relative mx-auto flex max-w-[44rem] flex-col overflow-hidden rounded-[1.375rem] border transition-[border-color,box-shadow] duration-200 focus-within:ring-2 focus-within:ring-primary/10",
         )}
       >
         {isEditing && onCancelEdit ? (
@@ -328,7 +328,7 @@ export function ChatComposer({
         )}
 
         <div data-chat-composer-controls="true" className="flex flex-col">
-          <div className="flex min-w-0 items-center px-2 pt-2 sm:px-3 sm:pt-2.5">
+          <div className="flex min-w-0 items-center px-2.5 pt-1.5 sm:px-3">
             {canEditInput ? (
               <TextareaAutosize
                 ref={textareaRef}
@@ -350,7 +350,7 @@ export function ChatComposer({
                 aria-describedby={textareaDescription}
                 autoComplete="off"
                 data-chat-composer-input="true"
-                className="text-foreground placeholder:text-muted-foreground/60 max-h-[var(--chat-composer-text-max-height)] min-h-[2.75rem] w-full min-w-0 resize-none border-0 bg-transparent px-2 py-1.5 text-base leading-6 sm:text-[15px] shadow-none focus-visible:ring-0 focus-visible:outline-none dark:bg-transparent"
+                className="text-foreground placeholder:text-muted-foreground/60 max-h-[var(--chat-composer-text-max-height)] min-h-[2.125rem] w-full min-w-0 resize-none border-0 bg-transparent px-1.5 py-1 text-sm leading-5 shadow-none focus-visible:ring-0 focus-visible:outline-none dark:bg-transparent"
                 minRows={1}
                 maxRows={8}
               />
@@ -360,7 +360,7 @@ export function ChatComposer({
                 aria-disabled="true"
                 aria-label={t("chat.messageInput", { defaultValue: "Message" })}
                 aria-describedby={disabledMessageId}
-                className="text-muted-foreground flex min-h-[2.75rem] min-w-0 items-center px-2 py-1.5 text-[15px] leading-6"
+                className="text-muted-foreground flex min-h-[2.125rem] min-w-0 items-center px-1.5 py-1 text-sm leading-5"
               >
                 <span className="truncate">
                   {disabledShortMessage || disabledMessage || placeholder}
@@ -375,7 +375,7 @@ export function ChatComposer({
 
           <div
             data-chat-composer-toolbar="true"
-            className="flex items-center justify-between gap-2 px-2 pt-1 pb-2 sm:px-3 sm:pb-2.5"
+            className="flex items-center justify-between gap-2 px-2 pt-0.5 pb-1.5 sm:px-2.5 sm:pb-2"
           >
             <div className="flex min-w-0 items-center gap-1">
               <ComposerActionsMenu
@@ -401,16 +401,7 @@ export function ChatComposer({
               {extraControls}
             </div>
 
-            {canEditInput && (
-              <span
-                aria-hidden="true"
-                className="text-muted-foreground/55 hidden min-w-0 flex-1 truncate px-2 text-center text-[11px] leading-4 lg:block"
-              >
-                {t("chat.composerHint", {
-                  defaultValue: "Enter to send · Shift + Enter for a new line",
-                })}
-              </span>
-            )}
+
 
           <div className="flex shrink-0 items-center gap-1.5">
                         {showVoiceAction && isRecording && (
@@ -444,7 +435,7 @@ export function ChatComposer({
                       showStopAction || (showVoiceAction && isRecording) ? "destructive" : "ghost"
                     }
                     className={cn(
-                      "size-9 shrink-0 rounded-full transition-[background-color,color,transform,opacity] duration-150 active:scale-[0.94]",
+                      "size-8 shrink-0 rounded-full transition-[background-color,color,transform,opacity] duration-150 active:scale-[0.94]",
                       actionDisabled && !isTranscribing
                         ? "bg-muted/65 text-muted-foreground/45"
                         : showStopAction

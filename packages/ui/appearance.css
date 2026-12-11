@@ -353,21 +353,28 @@ kbd {
    One accent, quiet surfaces, hairline separation, 8px rhythm.
    ============================================================================= */
 :root {
-  --topbar-bg: var(--background);
-  --topbar-border: color-mix(in srgb, var(--border) 82%, transparent);
-  --leftbar-bg: var(--background);
-  --leftbar-border: color-mix(in srgb, var(--border) 82%, transparent);
-  --leftbar-brand-bg: var(--background);
-  --leftbar-brand-border: color-mix(in srgb, var(--border) 90%, transparent);
+  --topbar-bg: color-mix(in srgb, var(--card) 75%, transparent);
+  --topbar-border: color-mix(in srgb, var(--border) 68%, transparent);
+  --topbar-text: var(--foreground);
+  --topbar-icon: var(--muted-foreground);
+  --topbar-icon-hover-bg: color-mix(in srgb, var(--foreground) 7%, transparent);
+  --topbar-icon-hover-text: var(--foreground);
+  --topbar-input-bg: color-mix(in srgb, var(--background) 85%, var(--card));
+  --topbar-input-border: color-mix(in srgb, var(--border) 85%, transparent);
+  --topbar-control-bg: var(--muted);
+  --topbar-active-bg: var(--foreground);
+  --topbar-active-text: var(--background);
+
+  --leftbar-bg: var(--topbar-bg);
+  --leftbar-border: var(--topbar-border);
+  --leftbar-text: var(--topbar-text);
+  --leftbar-brand-bg: var(--topbar-bg);
+  --leftbar-brand-border: var(--topbar-border);
   --leftbar-item-text: var(--muted-foreground);
-  --leftbar-item-hover-bg: color-mix(
-    in srgb,
-    var(--foreground) 5%,
-    transparent
-  );
+  --leftbar-item-hover-bg: var(--topbar-icon-hover-bg);
   --leftbar-item-hover-text: var(--foreground);
-  --leftbar-item-active-bg: transparent;
-  --leftbar-item-active-text: var(--foreground);
+  --leftbar-item-active-bg: var(--topbar-active-bg);
+  --leftbar-item-active-text: var(--topbar-active-text);
 
   --chat-surface:
     radial-gradient(

@@ -1,0 +1,126 @@
+name: Publish platform npm releases
+
+on:
+  push:
+    tags:
+      - "v*.*.*"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  NODE_VERSION: "22.19.0"
+
+concurrency:
+  group: npm-platform-release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  linux:
+    name: Publish Linux x64 npm package
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          registry-url: https://registry.npmjs.org
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Build all packages and frontend
+        run: npm run build:all
+
+      - name: Build Linux offline npm package
+        env:
+          MIKI_RELEASE_DIR: ${{ runner.temp }}/agent-miki-linux-x64-offline
+        run: npm run build:release:linux
+
+      - name: Validate package artifact
+        env:
+          MIKI_RELEASE_DIR: ${{ runner.temp }}/agent-miki-linux-x64-offline
+        run: |
+          set -euo pipefail
+          package=$(find "$MIKI_RELEASE_DIR" -maxdepth 1 -type f -name 'agent-miki-linux-x64-offline-*.tgz' -print -quit)
+          test -n "$package"
+          npm pack --dry-run "$package"
+
+      - name: Publish Linux package to npm
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+          MIKI_RELEASE_DIR: ${{ runner.temp }}/agent-miki-linux-x64-offline
+        run: |
+          set -euo pipefail
+          test -n "$NODE_AUTH_TOKEN" || { echo 'NPM_TOKEN repository secret is required'; exit 1; }
+          package=$(find "$MIKI_RELEASE_DIR" -maxdepth 1 -type f -name 'agent-miki-linux-x64-offline-*.tgz' -print -quit)
+          npm publish "$package" --access public
+
+      - name: Upload Linux npm artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: agent-miki-linux-x64-offline
+          if-no-files-found: error
+          path: ${{ runner.temp }}/agent-miki-linux-x64-offline/*.tgz
+
+  windows:
+    name: Publish Windows x64 npm package
+    runs-on: windows-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          registry-url: https://registry.npmjs.org
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Build all packages and frontend
+        run: npm run build:all
+
+      - name: Build Windows offline npm package
+        shell: pwsh
+        env:
+          MIKI_RELEASE_DIR: ${{ runner.temp }}\agent-miki-windows-x64-offline
+        run: npm run build:release:windows
+
+      - name: Validate package artifact
+        shell: pwsh
+        env:
+          MIKI_RELEASE_DIR: ${{ runner.temp }}\agent-miki-windows-x64-offline
+        run: |
+          $package = Get-ChildItem -Path $env:MIKI_RELEASE_DIR -Filter 'agent-miki-windows-x64-offline-*.tgz' -File | Select-Object -First 1
+          if (-not $package) { throw 'Windows npm package artifact was not created' }
+          npm pack --dry-run $package.FullName
+
+      - name: Publish Windows package to npm
+        shell: pwsh
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+          MIKI_RELEASE_DIR: ${{ runner.temp }}\agent-miki-windows-x64-offline
+        run: |
+          if ([string]::IsNullOrWhiteSpace($env:NODE_AUTH_TOKEN)) { throw 'NPM_TOKEN repository secret is required' }
+          $package = Get-ChildItem -Path $env:MIKI_RELEASE_DIR -Filter 'agent-miki-windows-x64-offline-*.tgz' -File | Select-Object -First 1
+          if (-not $package) { throw 'Windows npm package artifact was not created' }
+          npm publish $package.FullName --access public
+
+      - name: Upload Windows npm artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: agent-miki-windows-x64-offline
+          if-no-files-found: error
+          path: ${{ runner.temp }}\agent-miki-windows-x64-offline\*.tgz

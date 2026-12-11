@@ -72,13 +72,13 @@ export interface FloatingTopBarProps {
 }
 
 const MICRO_INTERACTION_CLASS =
-  "transition-all duration-200 ease-out hover:scale-105 hover:-translate-y-0.5 active:scale-95 active:translate-y-0 hover:shadow-md hover:shadow-zinc-900/10 active:shadow-xs"
+  "transition-all duration-200 ease-out active:scale-95"
 
 const FOCUS_RING_CLASS =
-  "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-zinc-900 focus-visible:ring-offset-2 dark:focus-visible:ring-zinc-100 dark:focus-visible:ring-offset-zinc-950"
+  "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background"
 
 const STATUS_DOT_CLASS: Record<WorkspaceStatusTone, string> = {
-  neutral: "bg-zinc-400",
+  neutral: "bg-muted-foreground",
   success: "bg-emerald-500",
   warning: "bg-amber-500",
   info: "bg-sky-500",
@@ -309,11 +309,11 @@ export function FloatingTopBar({
       <header
         data-floating-topbar="true"
         className={cn(
-          "pointer-events-none fixed inset-x-0 top-3 z-30 flex items-center justify-between gap-2 px-3 select-none sm:px-6",
+          "relative z-20 flex w-full shrink-0 items-center justify-between gap-2 pt-3 pr-3 pb-1 pl-3 select-none sm:pr-6 md:pl-[4.75rem]",
           className,
         )}
       >
-        <div className="pointer-events-auto flex min-w-0 items-center gap-2 pl-0 md:pl-16">
+        <div className="flex min-w-0 items-center gap-2">
           {onMobileNavigationOpenChange && (
             <button
               type="button"
@@ -324,7 +324,7 @@ export function FloatingTopBar({
               title={mobileNavigationLabel}
               aria-expanded={mobileNavigationOpen}
               className={cn(
-                "relative inline-flex size-[2.625rem] shrink-0 items-center justify-center rounded-full border border-zinc-200/90 bg-white/95 text-zinc-700 shadow-xs backdrop-blur-md transition-colors hover:bg-zinc-100/80 md:hidden dark:border-zinc-800/90 dark:bg-zinc-900/95 dark:text-zinc-200 dark:hover:bg-zinc-800/80",
+                "relative inline-flex size-10 shrink-0 items-center justify-center rounded-full border border-[var(--topbar-border)] bg-[var(--topbar-bg)] text-[var(--topbar-text)] shadow-xs backdrop-blur-md transition-colors hover:bg-[var(--topbar-icon-hover-bg)] md:hidden",
                 FOCUS_RING_CLASS,
               )}
             >
@@ -336,14 +336,14 @@ export function FloatingTopBar({
               <span
                 aria-hidden="true"
                 className={cn(
-                  "absolute right-1 bottom-1 size-2 rounded-full ring-2 ring-white dark:ring-zinc-900",
+                  "ring-card absolute right-1 bottom-1 size-2 rounded-full ring-2",
                   isRunning
                     ? "bg-emerald-500"
                     : isStarting || isRestarting
                       ? "bg-amber-500"
                       : gwState === "error"
                         ? "bg-rose-500"
-                        : "bg-zinc-400",
+                        : "bg-muted-foreground",
                 )}
               />
             </button>
@@ -355,7 +355,7 @@ export function FloatingTopBar({
                 .map((s) => s.label)
                 .join(", ")}
               aria-live="polite"
-              className="hidden h-[2.625rem] items-center gap-1 rounded-full border border-zinc-200/90 bg-white/95 p-1 text-[11px] shadow-xs backdrop-blur-md md:inline-flex dark:border-zinc-800/90 dark:bg-zinc-900/95"
+              className="hidden h-10 items-center gap-1 rounded-full border border-[var(--topbar-border)] bg-[var(--topbar-bg)] p-1 text-[11px] shadow-xs backdrop-blur-md md:inline-flex"
             >
               {workspaceStatus.statuses.map((status) => {
                 const dot = (
@@ -375,7 +375,7 @@ export function FloatingTopBar({
                     aria-label={status.label}
                     title={status.label}
                     className={cn(
-                      "inline-flex items-center gap-1.5 rounded-full px-2 py-0.5 whitespace-nowrap text-zinc-600 transition-colors hover:bg-zinc-100/80 hover:text-zinc-900 dark:text-zinc-300 dark:hover:bg-zinc-800/80 dark:hover:text-white",
+                      "inline-flex h-7 items-center gap-1.5 rounded-full px-2.5 whitespace-nowrap text-[var(--topbar-icon)] transition-colors hover:bg-[var(--topbar-icon-hover-bg)] hover:text-[var(--topbar-icon-hover-text)]",
                       FOCUS_RING_CLASS,
                     )}
                   >
@@ -389,7 +389,7 @@ export function FloatingTopBar({
                     key={status.label}
                     aria-label={status.label}
                     title={status.label}
-                    className="inline-flex items-center gap-1.5 rounded-full px-2 py-0.5 whitespace-nowrap text-zinc-600 dark:text-zinc-300"
+                    className="inline-flex h-7 items-center gap-1.5 rounded-full px-2.5 whitespace-nowrap text-[var(--topbar-icon)]"
                   >
                     {dot}
                     <span className="hidden max-w-36 truncate xl:inline">
@@ -407,13 +407,13 @@ export function FloatingTopBar({
                   aria-label={workspaceStatus.workingLabel}
                   title={workspaceStatus.workingLabel}
                   className={cn(
-                    "inline-flex size-5 items-center justify-center rounded-full text-zinc-900 transition-colors hover:bg-zinc-100 dark:text-zinc-100 dark:hover:bg-zinc-800",
+                    "inline-flex size-7 items-center justify-center rounded-full text-[var(--topbar-text)] transition-colors hover:bg-[var(--topbar-icon-hover-bg)]",
                     FOCUS_RING_CLASS,
                   )}
                 >
                   <IconLoader2
                     aria-hidden="true"
-                    className="size-3 motion-safe:animate-spin motion-reduce:animate-none"
+                    className="size-3.5 motion-safe:animate-spin motion-reduce:animate-none"
                   />
                 </button>
               )}
@@ -421,13 +421,13 @@ export function FloatingTopBar({
           )}
         </div>
 
-        <div className="pointer-events-auto inline-flex h-[2.625rem] shrink-0 items-center gap-1.5 rounded-full border border-zinc-200/90 bg-white/95 p-1 text-xs shadow-xs backdrop-blur-md dark:border-zinc-800/90 dark:bg-zinc-900/95">
+        <div className="inline-flex h-10 shrink-0 items-center gap-1.5 rounded-full border border-[var(--topbar-border)] bg-[var(--topbar-bg)] p-1 text-xs text-[var(--topbar-text)] shadow-xs backdrop-blur-md">
           <div
             role="group"
             aria-label={t("header.appearance.label", {
               defaultValue: "Appearance",
             })}
-            className="floating-topbar__appearance inline-flex items-center rounded-full bg-zinc-100 p-0.5 dark:bg-zinc-800/90"
+            className="floating-topbar__appearance inline-flex items-center rounded-full bg-[var(--topbar-control-bg)] p-0.5"
           >
             {resolvedSegments.map((option) => {
               const OptionIcon = option.icon
@@ -441,11 +441,11 @@ export function FloatingTopBar({
                   title={option.label}
                   onClick={() => handleSegmentSelect(option.id)}
                   className={cn(
-                    "inline-flex shrink-0 items-center gap-1 rounded-full px-2 py-1 text-xs font-medium whitespace-nowrap transition-all duration-200 ease-out active:scale-95 sm:px-2.5",
+                    "inline-flex h-7 shrink-0 items-center gap-1 rounded-full px-2 text-xs font-medium whitespace-nowrap transition-all duration-200 ease-out active:scale-95 sm:px-2.5",
                     FOCUS_RING_CLASS,
                     isActive
-                      ? "bg-zinc-900 text-white shadow-xs dark:bg-zinc-100 dark:text-zinc-900"
-                      : "text-zinc-500 hover:text-zinc-900 dark:text-zinc-400 dark:hover:text-zinc-100",
+                      ? "bg-[var(--topbar-active-bg)] text-[var(--topbar-active-text)] shadow-xs"
+                      : "text-[var(--topbar-icon)] hover:text-[var(--topbar-icon-hover-text)]",
                   )}
                 >
                   {OptionIcon && (
@@ -466,7 +466,7 @@ export function FloatingTopBar({
             aria-label={resolvedSecondary.ariaLabel ?? resolvedSecondary.label}
             title={resolvedSecondary.ariaLabel ?? resolvedSecondary.label}
             className={cn(
-              "floating-topbar__search inline-flex shrink-0 items-center gap-1.5 rounded-full border border-zinc-200 bg-white px-2 py-1 text-xs font-medium whitespace-nowrap text-zinc-600 hover:bg-zinc-50 hover:text-zinc-900 sm:px-2.5 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-300 dark:hover:bg-zinc-800 dark:hover:text-white",
+              "floating-topbar__search inline-flex h-7 shrink-0 items-center gap-1.5 rounded-full border border-[var(--topbar-input-border)] bg-[var(--topbar-input-bg)] px-2 text-xs font-medium whitespace-nowrap text-[var(--topbar-icon)] hover:bg-[var(--topbar-icon-hover-bg)] hover:text-[var(--topbar-icon-hover-text)] sm:px-2.5",
               MICRO_INTERACTION_CLASS,
               FOCUS_RING_CLASS,
             )}
@@ -474,7 +474,7 @@ export function FloatingTopBar({
             <IconSearch className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
             <span className="hidden sm:inline">{resolvedSecondary.label}</span>
             {resolvedSecondary.shortcut && (
-              <kbd className="hidden font-mono text-[10px] text-zinc-400 md:inline dark:text-zinc-500">
+              <kbd className="text-muted-foreground hidden font-mono text-[10px] md:inline">
                 {resolvedSecondary.shortcut}
               </kbd>
             )}
@@ -492,7 +492,7 @@ export function FloatingTopBar({
                     defaultValue: "Account and gateway menu",
                   })}
                   className={cn(
-                    "inline-flex items-center gap-1.5 rounded-full py-0.5 pr-1.5 pl-0.5 text-xs font-medium text-zinc-700 hover:bg-zinc-100/80 hover:text-zinc-900 sm:pr-2 dark:text-zinc-200 dark:hover:bg-zinc-800/80 dark:hover:text-white",
+                    "inline-flex h-7 items-center gap-1.5 rounded-full py-0.5 pr-1.5 pl-0.5 text-xs font-medium text-[var(--topbar-text)] hover:bg-[var(--topbar-icon-hover-bg)] sm:pr-2",
                     MICRO_INTERACTION_CLASS,
                     FOCUS_RING_CLASS,
                   )}
@@ -502,14 +502,14 @@ export function FloatingTopBar({
                       src={user.avatarUrl}
                       alt={user.name}
                       referrerPolicy="no-referrer"
-                      className="h-6 w-6 shrink-0 rounded-full border border-zinc-200 object-cover dark:border-zinc-700"
+                      className="h-6 w-6 shrink-0 rounded-full border border-[var(--topbar-border)] object-cover"
                     />
                   ) : (
-                    <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-zinc-900 text-white dark:bg-zinc-100 dark:text-zinc-900">
+                    <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-[var(--topbar-active-bg)] text-[var(--topbar-active-text)]">
                       <IconUser className="h-3.5 w-3.5" aria-hidden="true" />
                     </span>
                   )}
-                  <span className="hidden max-w-[76px] truncate text-zinc-800 md:inline dark:text-zinc-200">
+                  <span className="hidden max-w-[76px] truncate text-[var(--topbar-text)] md:inline">
                     {user.name}
                   </span>
                 </button>
@@ -517,12 +517,12 @@ export function FloatingTopBar({
               <DropdownMenuContent
                 align="end"
                 sideOffset={10}
-                className="w-56 rounded-xl border border-zinc-200/90 bg-white/95 p-1.5 shadow-xl backdrop-blur-md dark:border-zinc-800/90 dark:bg-zinc-900/95"
+                className="w-56 rounded-xl border border-[var(--topbar-border)] bg-[var(--topbar-bg)] p-1.5 text-[var(--topbar-text)] shadow-xl backdrop-blur-md"
               >
-                <div className="px-2 py-1 font-mono text-[10px] tracking-wider text-zinc-400 uppercase">
+                <div className="text-muted-foreground px-2 py-1 font-mono text-[10px] tracking-wider uppercase">
                   {t("chat.workspace.gateway", { defaultValue: "Gateway" })}
                 </div>
-                <div className="flex h-7 items-center gap-2 px-2 text-xs text-zinc-600 dark:text-zinc-300">
+                <div className="flex h-7 items-center gap-2 px-2 text-xs text-[var(--topbar-icon)]">
                   {gatewayBusy ? (
                     <IconLoader2 className="size-3.5 shrink-0 animate-spin" />
                   ) : restartRequired ? (
@@ -598,8 +598,8 @@ export function FloatingTopBar({
 
                 {sessionLabel && (
                   <>
-                    <div className="my-1 h-px bg-zinc-200/80 dark:bg-zinc-800" />
-                    <div className="flex h-7 items-center gap-2 px-2 text-xs text-zinc-500">
+                    <div className="my-1 h-px bg-[var(--topbar-border)]" />
+                    <div className="text-muted-foreground flex h-7 items-center gap-2 px-2 text-xs">
                       <IconClock className="size-3.5 shrink-0" />
                       <span className="min-w-0 flex-1 truncate">
                         {sessionLabel}
@@ -608,7 +608,7 @@ export function FloatingTopBar({
                   </>
                 )}
 
-                <div className="my-1 h-px bg-zinc-200/80 dark:bg-zinc-800" />
+                <div className="my-1 h-px bg-[var(--topbar-border)]" />
                 <DropdownMenuItem
                   variant="destructive"
                   onSelect={() => setShowLogoutDialog(true)}
@@ -628,7 +628,7 @@ export function FloatingTopBar({
               })}
               title={t("header.logout.confirm", { defaultValue: "Sign out" })}
               className={cn(
-                "inline-flex h-6 w-6 items-center justify-center rounded-full text-zinc-500 hover:bg-zinc-100 hover:text-zinc-900 dark:text-zinc-400 dark:hover:bg-zinc-800 dark:hover:text-zinc-100",
+                "inline-flex h-7 w-7 items-center justify-center rounded-full text-[var(--topbar-icon)] hover:bg-[var(--topbar-icon-hover-bg)] hover:text-[var(--topbar-icon-hover-text)]",
                 MICRO_INTERACTION_CLASS,
                 FOCUS_RING_CLASS,
               )}

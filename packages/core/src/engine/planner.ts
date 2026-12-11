@@ -9,6 +9,20 @@ import { errorMessage, withBoundedSignal } from "./util.js";
 /** Hard ceiling prevents accidental or adversarial mega-plans from consuming unbounded context. */
 export const DEFAULT_MAX_PLAN_STEPS = 12;
 
+const READ_ONLY_PARALLEL_TOOLS = new Set([
+  "workspace_list",
+  "file_info",
+  "file_read",
+  "workspace_search",
+  "skill_list",
+  "skill_search",
+  "skill_read",
+  "memory_search",
+  "goal_status",
+  "cron_list",
+  "web_search",
+]);
+
 function newPlanId(): string {
   return `plan_${randomUUID().slice(0, 8)}`;
 }
@@ -134,6 +148,10 @@ export interface CreatePlanInput {
   toolDescriptions?: Array<{ name: string; description: string; parameters?: string[] }>;
   signal?: AbortSignal;
   maxSteps?: number;
+  /** Retry once with a strict JSON schema repair prompt when the first reply is invalid. */
+  repairInvalidReply?: boolean;
+  /** Allow read-only steps with omitted depends_on to run in parallel instead of serializing them. */
+  parallelizeUnspecifiedReads?: boolean;
   /** Called when the LLM planner fails and the fallback plan is used instead. */
   onFallback?: (reason: string) => void;
 }
@@ -152,37 +170,54 @@ export async function createPlan(input: CreatePlanInput): Promise<AgentPlan> {
     : DEFAULT_MAX_PLAN_STEPS;
   const stepRange = Number.isFinite(maxSteps) ? `up to ${Math.max(1, Math.floor(maxSteps))}` : `as many as the goal requires`;
   const bounded = withBoundedSignal(input.signal, 45_000);
+  const knownTools = new Set(input.toolNames);
   try {
+    const systemPrompt =
+      `You are the planning module of an autonomous agent. Understand what the goal requires, then break it into ${stepRange} concrete steps and identify dependencies so independent work can run in parallel. Never omit necessary work merely to keep the plan short. Use a single step when the request needs only one action or a direct conversational answer. ` +
+      `Reply with ONLY a JSON object: {"steps":[{"title":"short imperative step","tool":"tool name or null","depends_on":[1,2]}]}. ` +
+      `depends_on uses 1-based step numbers and may be [] for an independent step. Do not invent dependencies; add one when the step needs another step's result. ` +
+      `Available tool names: ${input.toolNames.join(", ") || "none"}. Use null when no tool is needed. ` +
+      `Capability catalogue: ${JSON.stringify((input.toolDescriptions ?? []).map((tool) => ({ name: tool.name, description: tool.description.slice(0, 260), parameters: tool.parameters ?? [] })))}. ` +
+      `Use the descriptions and required inputs to identify a genuinely suitable tool; do not infer suitability from tool names alone. If no tool is suitable, use null.`;
+
     const response = await input.llm.complete(
       [
-        {
-          role: "system",
-          content:
-            `You are the planning module of an autonomous agent. Understand what the goal requires, then break it into ${stepRange} concrete steps and identify dependencies so independent work can run in parallel. Never omit necessary work merely to keep the plan short. Use a single step when the request needs only one action or a direct conversational answer. ` +
-            `Reply with ONLY a JSON object: {"steps":[{"title":"short imperative step","tool":"tool name or null","depends_on":[1,2]}]}. ` +
-            `depends_on uses 1-based step numbers and may be [] for an independent step. Do not invent dependencies; add one when the step needs another step's result. ` +
-            `Available tool names: ${input.toolNames.join(", ") || "none"}. Use null when no tool is needed. ` +
-            `Capability catalogue: ${JSON.stringify((input.toolDescriptions ?? []).map((tool) => ({ name: tool.name, description: tool.description.slice(0, 260), parameters: tool.parameters ?? [] })))}. ` +
-            `Use the descriptions and required inputs to identify a genuinely suitable tool; do not infer suitability from tool names alone. If no tool is suitable, use null.`,
-        },
+        { role: "system", content: systemPrompt },
         { role: "user", content: input.goal },
       ],
       { json: true, toolChoice: "none", signal: bounded.signal },
     );
-    const text = response.choices?.[0]?.message?.content;
-    const steps = parsePlanJson(
-      typeof text === "string" ? text : "",
-      new Set(input.toolNames),
-      maxSteps,
-    );
+    let text = response.choices?.[0]?.message?.content;
+    let steps = parsePlanJson(typeof text === "string" ? text : "", knownTools, maxSteps);
+    if (!steps && input.repairInvalidReply && !bounded.signal.aborted) {
+      const repairResponse = await input.llm.complete(
+        [
+          { role: "system", content: systemPrompt },
+          { role: "user", content: input.goal },
+          { role: "assistant", content: typeof text === "string" ? text : "" },
+          {
+            role: "user",
+            content: `Your previous reply was not valid plan JSON or referenced an unknown tool. Reply with ONLY valid JSON matching {"steps":[{"title":"...","tool":null,"depends_on":[]}]} using ONLY tools from: ${input.toolNames.join(", ") || "none"}.`,
+          },
+        ],
+        { json: true, toolChoice: "none", signal: bounded.signal },
+      );
+      text = repairResponse.choices?.[0]?.message?.content;
+      steps = parsePlanJson(typeof text === "string" ? text : "", knownTools, maxSteps);
+    }
     if (steps && steps.length >= 1) {
       // Missing dependency metadata is not the same as an explicit empty list.
       // Default each unspecified step to the prior step so partial model metadata
-      // cannot accidentally make dependent work run in parallel. Explicit [] remains independent.
+      // cannot accidentally make dependent work run in parallel, unless parallelizeUnspecifiedReads
+      // is enabled for read-only steps. Explicit [] remains independent.
       const normalizedSteps = steps.length > 1
-        ? steps.map((step, index) => step.dependsOn !== undefined || index === 0
-          ? step
-          : { ...step, dependsOn: Array.from({ length: index }, (_, priorIndex) => priorIndex + 1) })
+        ? steps.map((step, index) => {
+            if (step.dependsOn !== undefined || index === 0) return step;
+            if (input.parallelizeUnspecifiedReads && step.tool && READ_ONLY_PARALLEL_TOOLS.has(step.tool)) {
+              return { ...step, dependsOn: [] };
+            }
+            return { ...step, dependsOn: Array.from({ length: index }, (_, priorIndex) => priorIndex + 1) };
+          })
         : steps;
       const complexity =
         parseComplexity(typeof text === "string" ? text : "") ??

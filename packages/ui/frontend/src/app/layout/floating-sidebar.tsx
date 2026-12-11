@@ -50,21 +50,21 @@ export interface FloatingSidebarProps {
   ariaLabel?: string
 }
 
-// Same surface as the top-right bar: a frosted pill with circular controls.
+// Same surface as the top bar: a unified themed pill with circular controls.
 const PILL_SURFACE_CLASS =
-  "rounded-full border border-zinc-200/90 bg-white/95 shadow-xs backdrop-blur-md dark:border-zinc-800/90 dark:bg-zinc-900/95"
+  "rounded-full border border-[var(--leftbar-border)] bg-[var(--leftbar-bg)] text-[var(--leftbar-text)] shadow-xs backdrop-blur-md"
 
 const MICRO_INTERACTION_CLASS =
   "transition-all duration-200 ease-out active:scale-95"
 
 const FOCUS_RING_CLASS =
-  "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-zinc-900 focus-visible:ring-offset-2 dark:focus-visible:ring-zinc-100 dark:focus-visible:ring-offset-zinc-950"
+  "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background"
 
 const INACTIVE_CARD_CLASS =
-  "text-zinc-500 hover:text-zinc-900 hover:bg-zinc-100 dark:text-zinc-400 dark:hover:text-zinc-100 dark:hover:bg-zinc-800/80"
+  "text-[var(--leftbar-item-text)] hover:text-[var(--leftbar-item-hover-text)] hover:bg-[var(--leftbar-item-hover-bg)]"
 
 const ACTIVE_CARD_CLASS =
-  "!bg-zinc-900 !text-white shadow-xs hover:!bg-zinc-800 dark:!bg-zinc-100 dark:!text-zinc-900 dark:hover:!bg-white"
+  "!bg-[var(--leftbar-item-active-bg)] !text-[var(--leftbar-item-active-text)] shadow-xs hover:opacity-90"
 
 const STATUS_DOT_TONE_CLASS: Record<
   NonNullable<FloatingSidebarBrandStatus["tone"]>,
@@ -333,9 +333,9 @@ export function FloatingSidebar({
                   <div
                     role="menu"
                     aria-label={item.subMenu.sectionLabel}
-                    className="absolute top-0 left-12 z-50 w-48 space-y-1 rounded-3xl border border-zinc-200/90 bg-white/95 p-1.5 shadow-xs backdrop-blur-md dark:border-zinc-800/90 dark:bg-zinc-900/95"
+                    className="absolute top-0 left-12 z-50 w-48 space-y-1 rounded-3xl border border-[var(--leftbar-border)] bg-[var(--leftbar-bg)] text-[var(--leftbar-text)] p-1.5 shadow-md backdrop-blur-md"
                   >
-                    <div className="px-2 py-1 font-mono text-[10px] tracking-wider text-zinc-400 uppercase dark:text-zinc-500">
+                    <div className="text-muted-foreground px-2 py-1 font-mono text-[10px] tracking-wider uppercase">
                       {item.subMenu.sectionLabel}
                     </div>
                     <div className="space-y-0.5">
@@ -356,8 +356,8 @@ export function FloatingSidebar({
                               "flex w-full items-center gap-2 rounded-full px-3 py-1.5 text-xs font-medium transition-all duration-150 ease-out",
                               FOCUS_RING_CLASS,
                               subItem.isActive
-                                ? "bg-zinc-900 text-white shadow-xs dark:bg-zinc-100 dark:text-zinc-900"
-                                : "text-zinc-600 hover:bg-zinc-100/80 hover:text-zinc-900 dark:text-zinc-400 dark:hover:bg-zinc-800/80 dark:hover:text-zinc-100",
+                                ? "bg-[var(--leftbar-item-active-bg)] text-[var(--leftbar-item-active-text)] shadow-xs"
+                                : "text-[var(--leftbar-item-text)] hover:bg-[var(--leftbar-item-hover-bg)] hover:text-[var(--leftbar-item-hover-text)]",
                             )}
                           >
                             {SubIcon && (

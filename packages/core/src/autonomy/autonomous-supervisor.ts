@@ -6,7 +6,7 @@ import os from "node:os";
 import path from "node:path";
 import { GoalStore } from "../api/goals-router.js";
 import { AutonomyPolicy } from "./autonomy-policy.js";
-import { AutonomyReplanner, type ReplanContext } from "./autonomy-replanner.js";
+import { AutonomyReplanner, computePlanDigest, isSamePlanDigest, type ReplanContext } from "./autonomy-replanner.js";
 import { isGoalAcceptanceContract, verifyGoalAcceptance, type GoalAcceptanceContract, type GoalAcceptanceToolEvidence } from "./goal-acceptance.js";
 import type { AgentPlan, EngineEvent, EngineTool } from "../engine/types.js";
 import type { AgentEngine } from "../engine/agent-engine.js";
@@ -150,6 +150,12 @@ const REPEAT_FAILURE_NOTIFY = 3;
 const NOTICE_AUTH_FAILED = "provider_auth_failed";
 /** Durable control flag: the operator's pause survives a crash and a restart. */
 const CONTROL_PAUSED = "paused";
+const RUNTIME_STATE_KEY = "runtime_state";
+/** Finite safety ceilings enforced even when unlimited_budgets is true, preventing runaway loops. */
+const HARD_SAFETY_MAX_TOOL_CALLS_PER_CYCLE = 500;
+const HARD_SAFETY_MAX_TOKENS_PER_CYCLE = 2_000_000;
+const HARD_SAFETY_MAX_RUN_DURATION_SECONDS = 3_600;
+const HARD_SAFETY_MAX_RETRIES = 25;
 
 /** Lower-cases a failure text and strips volatile parts (numbers, ids) so repeated failures compare equal. */
 function failureWords(text: string): Set<string> {
@@ -462,6 +468,13 @@ export class AutonomousSupervisor {
   private readonly taskCoordinator: UnifiedTaskCoordinator;
   private readonly durableTaskIds = new Map<number, string>();
   private readonly gateNoticeGoals = new Set<number>();
+  private chatMessagesHasContextId: boolean | null = null;
+  private ambientMemoryCache: {
+    fetchedAt: number;
+    totalCount: number;
+    maxUpdatedAt: string;
+    rows: Array<{ id: string; region: string; summary: string; content: string; importance: number; updated_at: string }>;
+  } | null = null;
   private readonly instanceId = crypto.randomUUID();
   // True once the user has been told about a rejected API key; cleared when the provider works again.
   private authNoticeSent = false;
@@ -665,6 +678,8 @@ export class AutonomousSupervisor {
         updated_at TEXT NOT NULL
       );
     `);
+    this.hydrateRuntimeState();
+    this.detectChatMessagesSchema();
     const heartbeatColumns = new Set((this.options.db.prepare("PRAGMA table_info(autonomy_heartbeat_cycles)").all() as Array<{ name: string }>).map((row) => row.name));
     if (!heartbeatColumns.has("verifier_flags")) this.options.db.exec("ALTER TABLE autonomy_heartbeat_cycles ADD COLUMN verifier_flags INTEGER NOT NULL DEFAULT 0");
     if (!heartbeatColumns.has("recovered_tasks")) this.options.db.exec("ALTER TABLE autonomy_heartbeat_cycles ADD COLUMN recovered_tasks INTEGER NOT NULL DEFAULT 0");
@@ -2299,6 +2314,7 @@ export class AutonomousSupervisor {
         kind: "warning",
       });
     }
+    this.persistRuntimeState();
   }
 
   private recordProviderSuccess(): void {
@@ -2315,6 +2331,7 @@ export class AutonomousSupervisor {
     this.circuitOpen = false;
     this.lastFailure = null;
     this.lastRecoveredAt = this.lastSuccessAt;
+    this.persistRuntimeState();
     this.options.log("Autonomy provider recovered.");
     if (wasOpen) void this.notifySafe({ event: { type: "background_autonomy_recovered" }, kind: "progress", sendChannels: false });
   }
@@ -2778,6 +2795,7 @@ export class AutonomousSupervisor {
     const now = Date.now();
     if (now - this.ambientTokenWindow.startedAt >= 3_600_000) this.ambientTokenWindow = { startedAt: now, tokens: 0 };
     this.ambientTokenWindow.tokens += tokens;
+    this.persistRuntimeState();
   }
 
   private ambientDueInMs(config: ReturnType<AutonomousSupervisor["config"]>): number {
@@ -2810,6 +2828,7 @@ export class AutonomousSupervisor {
     this.ambientLastAt = Date.now();
     this.ambientWakeRequested = true;
     this.idleDecisionStreak = 0;
+    this.persistRuntimeState();
   }
 
   /**
@@ -3321,7 +3340,11 @@ export class AutonomousSupervisor {
     const planner = this.options.agent.plan;
     if (!planner) return undefined;
     try {
-      return await planner.call(this.options.agent, goal, { model, signal, toolNames: tools.names() });
+      return await (planner as (g: string, opts?: Record<string, unknown>) => Promise<AgentPlan>).call(
+        this.options.agent,
+        goal,
+        { model, signal, toolNames: tools.names(), repairInvalidReply: true, parallelizeUnspecifiedReads: true },
+      );
     } catch (error) {
       if (signal.aborted) throw error;
       this.options.log(`Autonomous planner failed; continuing with the main model loop: ${errorText(error)}`);
@@ -3429,12 +3452,13 @@ export class AutonomousSupervisor {
   private async runAmbientDecision(trigger: "startup" | "idle"): Promise<boolean> {
     const config = this.config();
     if (!config.proactiveEnabled || !config.llmWhenIdle || this.paused) return false;
+    const myAmbientAttempt = this.ambientAttempt;
     const nowMs = Date.now();
     const workStateKey = this.ambientWorkStateFingerprint(config);
     const db = this.options.db;
-    const ambientChatColumns = new Set((db.prepare("PRAGMA table_info(chat_messages)").all() as Array<{ name: string }>).map((column) => column.name));
+    if (this.chatMessagesHasContextId === null) this.detectChatMessagesSchema();
     const latestUser = db.prepare(
-      "SELECT rowid AS rowid,id,session_id,content,created_at" + (ambientChatColumns.has("context_id") ? ",context_id" : "") + " FROM chat_messages WHERE role='user' ORDER BY created_at DESC, rowid DESC LIMIT 1",
+      "SELECT rowid AS rowid,id,session_id,content,created_at" + (this.chatMessagesHasContextId ? ",context_id" : "") + " FROM chat_messages WHERE role='user' ORDER BY created_at DESC, rowid DESC LIMIT 1",
     ).get() as { rowid?: number; id?: string; session_id?: string; content?: string; created_at?: string; context_id?: string | null } | undefined;
     const interactionKey = latestUser
       ? crypto.createHash("sha256").update(JSON.stringify([latestUser.id, latestUser.session_id, latestUser.created_at, latestUser.content])).digest("hex")
@@ -3476,10 +3500,11 @@ export class AutonomousSupervisor {
     }
 
     const liveObservation = await this.observeAmbientEnvironment(config);
+    if (myAmbientAttempt !== this.ambientAttempt || this.loopAbort?.signal.aborted) return false;
     const pending = this.listScheduledTasks(10);
     const active = this.goals.active();
     const checklist = this.heartbeatChecklist(config.checklistPath);
-    const memoryCandidates = this.options.db.prepare(`SELECT id,region,substr(summary,1,1000) AS summary,substr(content,1,4000) AS content,importance,updated_at FROM memory_chunks ORDER BY importance DESC,updated_at DESC LIMIT 200`).all() as Array<{ id: string; region: string; summary: string; content: string; importance: number; updated_at: string }>;
+    const memoryCandidates = this.loadAmbientMemoryCandidates();
     const memoryQuery = redactSecrets([
       latestUser?.content ?? "",
       ...(active ? [`${active.title ?? ""} ${active.description ?? ""}`] : []),
@@ -3596,11 +3621,15 @@ ${recentChat.map((row) => `${row.role}: ${truncate(row.content, 800)}`).join("\n
         retryTransient: this.modelRetryOptions(config),
         allowTools: true,
         ...(config.ambientThinkingLevel ? { thinkingLevel: config.ambientThinkingLevel } : {}),
-        ...(!config.unlimitedBudgetsRequested ? {
-          maxToolCalls: Math.min(config.maxActions, config.maxToolCallsPerGoalCycle),
-          maxTotalTokens: config.maxTokensPerCycle,
-          maxWallTimeMs: config.maxRunDurationSeconds * 1000,
-        } : {}),
+        maxToolCalls: config.unlimitedBudgetsRequested
+          ? HARD_SAFETY_MAX_TOOL_CALLS_PER_CYCLE
+          : Math.min(config.maxActions, config.maxToolCallsPerGoalCycle),
+        maxTotalTokens: config.unlimitedBudgetsRequested
+          ? HARD_SAFETY_MAX_TOKENS_PER_CYCLE
+          : config.maxTokensPerCycle,
+        maxWallTimeMs: (config.unlimitedBudgetsRequested
+          ? HARD_SAFETY_MAX_RUN_DURATION_SECONDS
+          : config.maxRunDurationSeconds) * 1000,
         tools,
         onEvent: (event) => {
           const engineEvent = event as EngineEvent;
@@ -3629,6 +3658,7 @@ ${recentChat.map((row) => `${row.role}: ${truncate(row.content, 800)}`).join("\n
     };
     try {
       let result = await runOnce(prompt, runId);
+      if (myAmbientAttempt !== this.ambientAttempt || this.loopAbort?.signal.aborted) return false;
       this.recordAmbientTokens(Number(result.usage?.totalTokens ?? 0));
       if (result.status === "cancelled" || this.loopAbort?.signal.aborted) {
         // Preempted by chat or cancelled by the stall watchdog: that is not a reason to go quiet; decide again soon.
@@ -3652,6 +3682,7 @@ ${recentChat.map((row) => `${row.role}: ${truncate(row.content, 800)}`).join("\n
         this.options.log("Ambient decision returned nothing; asking once more with a strict prompt.");
         const strict = `${prompt}\n\nYour previous reply was empty. Re-evaluate the current context: either call autonomy_propose_goal for useful work that needs execution, record a genuinely useful discovery with autonomy_share_discovery, send one meaningful owner update with autonomy_send_message, or briefly state that no useful action is currently available. Do not invent work.`;
         result = await runOnce(strict, `${runId}-retry`);
+        if (myAmbientAttempt !== this.ambientAttempt || this.loopAbort?.signal.aborted) return false;
         this.recordAmbientTokens(Number(result.usage?.totalTokens ?? 0));
         if (result.status === "cancelled" || this.loopAbort?.signal.aborted) {
           if (!this.loopAbort?.signal.aborted) this.ambientWakeRequested = true;
@@ -3673,6 +3704,7 @@ ${recentChat.map((row) => `${row.role}: ${truncate(row.content, 800)}`).join("\n
         this.ambientLastAt = Date.now();
         this.idleDecisionStreak = Math.min(this.idleDecisionStreak + 1, 12);
         this.idleDecisionSignature = this.idleWorldSignature(config);
+        this.persistRuntimeState();
         this.options.db.prepare(`
           INSERT INTO autonomy_ambient_suppression(singleton, interaction_key, state_key, updated_at) VALUES(1,?,?,?)
           ON CONFLICT(singleton) DO UPDATE SET interaction_key=excluded.interaction_key, state_key=excluded.state_key, updated_at=excluded.updated_at
@@ -3753,6 +3785,97 @@ ${recentChat.map((row) => `${row.role}: ${truncate(row.content, 800)}`).join("\n
     this.writeControlFlag(CONTROL_PAUSED, "0");
     this.wake();
     this.options.log("Autonomy resumed by operator.");
+  }
+
+  private detectChatMessagesSchema(): void {
+    try {
+      const cols = this.options.db.prepare("PRAGMA table_info(chat_messages)").all() as Array<{ name: string }>;
+      this.chatMessagesHasContextId = cols.some((col) => col.name === "context_id");
+    } catch {
+      this.chatMessagesHasContextId = false;
+    }
+  }
+
+  private hydrateRuntimeState(): void {
+    try {
+      const row = this.options.db.prepare("SELECT value FROM autonomy_control_state WHERE key=?").get(RUNTIME_STATE_KEY) as { value?: string } | undefined;
+      if (!row?.value) return;
+      const saved = JSON.parse(row.value) as Record<string, unknown>;
+      if (saved.ambientTokenWindow && typeof saved.ambientTokenWindow === "object") {
+        const win = saved.ambientTokenWindow as { startedAt?: unknown; tokens?: unknown };
+        if (Number.isFinite(Number(win.startedAt)) && Number.isFinite(Number(win.tokens))) {
+          this.ambientTokenWindow = { startedAt: Number(win.startedAt), tokens: Math.max(0, Number(win.tokens)) };
+        }
+      }
+      if (Number.isFinite(Number(saved.failureStreak))) {
+        this.failureStreak = Math.max(0, Math.floor(Number(saved.failureStreak)));
+      }
+      if (typeof saved.circuitOpen === "boolean") {
+        this.circuitOpen = saved.circuitOpen;
+      }
+      if (saved.lastFailure && typeof saved.lastFailure === "object") {
+        const lf = saved.lastFailure as { kind?: unknown; message?: unknown; at?: unknown };
+        if (typeof lf.kind === "string" && typeof lf.message === "string" && typeof lf.at === "string") {
+          this.lastFailure = { kind: lf.kind as FailureKind, message: lf.message, at: lf.at };
+        }
+      }
+      if (Number.isFinite(Number(saved.idleDecisionStreak))) {
+        this.idleDecisionStreak = Math.max(0, Math.floor(Number(saved.idleDecisionStreak)));
+      }
+      if (typeof saved.idleDecisionSignature === "string") {
+        this.idleDecisionSignature = saved.idleDecisionSignature;
+      }
+      if (Array.isArray(saved.gateNoticeGoals)) {
+        for (const id of saved.gateNoticeGoals) {
+          if (typeof id === "number" && Number.isInteger(id)) this.gateNoticeGoals.add(id);
+        }
+      }
+    } catch (error) {
+      this.options.log(`Could not hydrate autonomy runtime state (ignored): ${errorText(error)}`);
+    }
+  }
+
+  private persistRuntimeState(): void {
+    try {
+      const payload = {
+        ambientTokenWindow: this.ambientTokenWindow,
+        failureStreak: this.failureStreak,
+        circuitOpen: this.circuitOpen,
+        lastFailure: this.lastFailure,
+        idleDecisionStreak: this.idleDecisionStreak,
+        idleDecisionSignature: this.idleDecisionSignature,
+        gateNoticeGoals: [...this.gateNoticeGoals].slice(-1000),
+      };
+      this.options.db.prepare(
+        "INSERT INTO autonomy_control_state(key,value,updated_at) VALUES(?,?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value, updated_at=excluded.updated_at",
+      ).run(RUNTIME_STATE_KEY, JSON.stringify(payload), this.now());
+    } catch (error) {
+      this.options.log(`Could not persist autonomy runtime state (ignored): ${errorText(error)}`);
+    }
+  }
+
+  private loadAmbientMemoryCandidates(): Array<{ id: string; region: string; summary: string; content: string; importance: number; updated_at: string }> {
+    const nowMs = Date.now();
+    try {
+      const stats = this.options.db.prepare("SELECT COUNT(*) AS c, COALESCE(MAX(updated_at),'') AS m FROM memory_chunks").get() as { c?: number; m?: string } | undefined;
+      const totalCount = Number(stats?.c ?? 0);
+      const maxUpdatedAt = String(stats?.m ?? "");
+      if (
+        this.ambientMemoryCache
+        && nowMs - this.ambientMemoryCache.fetchedAt < 30_000
+        && this.ambientMemoryCache.totalCount === totalCount
+        && this.ambientMemoryCache.maxUpdatedAt === maxUpdatedAt
+      ) {
+        return this.ambientMemoryCache.rows;
+      }
+      const rows = this.options.db.prepare(
+        "SELECT id,region,substr(summary,1,1000) AS summary,substr(content,1,4000) AS content,importance,updated_at FROM memory_chunks ORDER BY importance DESC,updated_at DESC LIMIT 200",
+      ).all() as Array<{ id: string; region: string; summary: string; content: string; importance: number; updated_at: string }>;
+      this.ambientMemoryCache = { fetchedAt: nowMs, totalCount, maxUpdatedAt, rows };
+      return rows;
+    } catch {
+      return [];
+    }
   }
 
   /** Reads a durable control flag. A missing flag is not an error: the default behaviour applies. */
@@ -3849,7 +3972,10 @@ ${recentChat.map((row) => `${row.role}: ${truncate(row.content, 800)}`).join("\n
    */
   wake(options: { forceAmbient?: boolean } = {}): void {
     // An event arrived: the quiet-period gap starts over.
-    this.idleDecisionStreak = 0;
+    if (this.idleDecisionStreak !== 0) {
+      this.idleDecisionStreak = 0;
+      this.persistRuntimeState();
+    }
     if (options.forceAmbient) this.ambientLastAt = 0;
     this.ambientWakeRequested = true;
     this.wakeRequested = true;
@@ -4139,7 +4265,7 @@ ${recentChat.map((row) => `${row.role}: ${truncate(row.content, 800)}`).join("\n
       ? Math.max(0, Math.min(config.maxScheduledTaskAttempts - 1,
         Number(taskForGoal.max_retries) >= 0 ? Math.floor(Number(taskForGoal.max_retries) || 0) : config.maxRetries))
       : config.maxRetries;
-    const retryLimit = config.unlimitedBudgetsRequested ? Number.POSITIVE_INFINITY : scheduledRetryLimit;
+    const retryLimit = config.unlimitedBudgetsRequested ? HARD_SAFETY_MAX_RETRIES : scheduledRetryLimit;
     const attempt = previous ? Number(previous.attempt || 1) + 1 : 1;
     if (previous && (previous.status === "failed" || previous.status === "blocked" || previous.status === "retry_wait") && attempt > retryLimit + 1) {
       this.goals.update(goal.id, { status: "blocked", statusReason: `Autonomous retry limit reached after ${retryLimit} retries.` });
@@ -4223,6 +4349,7 @@ ${recentChat.map((row) => `${row.role}: ${truncate(row.content, 800)}`).join("\n
         .join("\n\n");
 
       const toolEvidence: Array<{ id: string; name: string; status?: string; confirmed?: boolean }> = [];
+      let approvalGateHit: { tool: string; reason: string } | null = null;
       const runController = new AbortController();
       const yieldEntry = { controller: runController, requested: false };
       this.goalYield.set(runId, yieldEntry);
@@ -4263,11 +4390,15 @@ ${recentChat.map((row) => `${row.role}: ${truncate(row.content, 800)}`).join("\n
         ...(plan ? { plan } : {}),
         allowTools: true,
         ...(config.thinkingLevel ? { thinkingLevel: config.thinkingLevel } : {}),
-        ...(!config.unlimitedBudgetsRequested ? {
-          maxToolCalls: Math.min(config.maxActions, config.maxToolCallsPerGoalCycle),
-          maxTotalTokens: config.maxTokensPerCycle,
-          maxWallTimeMs: config.maxRunDurationSeconds * 1000,
-        } : {}),
+        maxToolCalls: config.unlimitedBudgetsRequested
+          ? HARD_SAFETY_MAX_TOOL_CALLS_PER_CYCLE
+          : Math.min(config.maxActions, config.maxToolCallsPerGoalCycle),
+        maxTotalTokens: config.unlimitedBudgetsRequested
+          ? HARD_SAFETY_MAX_TOKENS_PER_CYCLE
+          : config.maxTokensPerCycle,
+        maxWallTimeMs: (config.unlimitedBudgetsRequested
+          ? HARD_SAFETY_MAX_RUN_DURATION_SECONDS
+          : config.maxRunDurationSeconds) * 1000,
         tools: autonomousTools,
         // The engine continues through as many planning and tool cycles as the goal needs.
         // Durable goal/checkpoint state lets the supervisor recover after process interruption;
@@ -4302,15 +4433,22 @@ ${recentChat.map((row) => `${row.role}: ${truncate(row.content, 800)}`).join("\n
             else toolEvidence.push({ id: engineEvent.call.id, name: engineEvent.call.name, status: engineEvent.call.status, confirmed });
             this.recordToolCall(goal.id, runId, engineEvent.call);
             // One notice per run when an approval gate stops a call. The gate stays in force and the run is not held.
-            if (engineEvent.call.gate && engineEvent.call.status === "blocked" && !this.gateNoticeGoals.has(goal.id)) {
-              this.gateNoticeGoals.add(goal.id);
-              // Keep the deduplication set bounded for long-running supervisors.
-              if (this.gateNoticeGoals.size > 1000) this.gateNoticeGoals.delete(this.gateNoticeGoals.values().next().value as number);
-              void this.notifySafe({
-                event: { type: "approval_gate_blocked", goal_id: goal.id, tool: engineEvent.call.name, reason: truncate(engineEvent.call.error ?? "blocked", 300), action_stays_blocked: true, cycle_continues_without_it: true },
-                detail: truncate(engineEvent.call.error ?? "", 300) || undefined,
-                runId, goalId: goal.id, kind: "warning",
-              });
+            if (engineEvent.call.gate && engineEvent.call.status === "blocked") {
+              approvalGateHit = {
+                tool: engineEvent.call.name,
+                reason: truncate(engineEvent.call.error ?? "Owner approval required", 300),
+              };
+              if (!this.gateNoticeGoals.has(goal.id)) {
+                this.gateNoticeGoals.add(goal.id);
+                // Keep the deduplication set bounded for long-running supervisors.
+                if (this.gateNoticeGoals.size > 1000) this.gateNoticeGoals.delete(this.gateNoticeGoals.values().next().value as number);
+                this.persistRuntimeState();
+                void this.notifySafe({
+                  event: { type: "approval_gate_blocked", goal_id: goal.id, tool: engineEvent.call.name, reason: approvalGateHit.reason, action_stays_blocked: true, awaiting_owner_approval: true },
+                  detail: approvalGateHit.reason || undefined,
+                  runId, goalId: goal.id, kind: "warning",
+                });
+              }
             }
           }
 
@@ -4367,6 +4505,10 @@ ${recentChat.map((row) => `${row.role}: ${truncate(row.content, 800)}`).join("\n
           acceptance.checks.push({ type: "llm_second_check", passed: true, detail: "Second check could not run; deterministic evidence stands." });
         } else if (secondCheck.satisfied) {
           acceptance.checks.push({ type: "llm_second_check", passed: true, detail: "Independent re-check confirmed the request is satisfied." });
+        } else if (parsedAcceptance && acceptance.passed) {
+          // Deterministic acceptance contracts are authoritative proof; a tool-less LLM audit
+          // must not reject verified file/HTTP/tool evidence, so record it as advisory only.
+          acceptance.checks.push({ type: "llm_second_check", passed: true, detail: `Advisory second-check note (deterministic contract passed): ${secondCheck.missing}` });
         } else {
           auditRejected = true;
           acceptance.passed = false;
@@ -4379,9 +4521,19 @@ ${recentChat.map((row) => `${row.role}: ${truncate(row.content, 800)}`).join("\n
       // independent, deterministic acceptance contract passes: trust that evidence, not the stop reason.
       const acceptedAtLimit = result.status === "limit_reached" && Boolean(parsedAcceptance) && acceptance.passed;
       const succeeded = (result.status === "completed" && (acceptance.passed || legacyAccepted)) || acceptedAtLimit;
-      const planDigest = result.plan ? result.plan.steps.map((step) => `${step.id}:${step.title}`).join("\n") : undefined;
+      const planDigest = result.plan ? computePlanDigest(result.plan.steps) : undefined;
       const previousPlanDigest = previous?.plan_digest ?? "";
-      const samePlanAsPrevious = Boolean(!succeeded && previous && previous.status !== "running" && planDigest && previousPlanDigest && planDigest === previousPlanDigest);
+      const samePlanAsPrevious = Boolean(!succeeded && previous && previous.status !== "running" && isSamePlanDigest(planDigest, previousPlanDigest));
+      let consecutiveSamePlanCount = 0;
+      if (samePlanAsPrevious && planDigest) {
+        const recentDigests = this.options.db
+          .prepare("SELECT plan_digest FROM autonomy_goal_runs WHERE goal_id=? AND status IN ('failed','blocked','retry_wait') ORDER BY started_at DESC LIMIT 5")
+          .all(goal.id) as Array<{ plan_digest: string | null }>;
+        for (const row of recentDigests) {
+          if (isSamePlanDigest(row.plan_digest, planDigest)) consecutiveSamePlanCount += 1;
+          else break;
+        }
+      }
       if (samePlanAsPrevious) {
         acceptance.reason = `${acceptance.reason} Re-plan produced materially the same plan as the previous attempt.`;
       }
@@ -4404,20 +4556,27 @@ ${recentChat.map((row) => `${row.role}: ${truncate(row.content, 800)}`).join("\n
       // Only structured provider/owner-action failures pause the durable goal. A rejected credential or a missing
       // model blocks it (once, with a notice) unless retry_permanent_provider_errors is on; transient provider
       // trouble (network, rate limit, overload) keeps retrying with backoff.
-      const exhausted = failureKind !== null && isTerminalGoalFailure(failureKind, config.retryPermanentProviderErrors);
-      const finalStatus = succeeded ? "completed" : exhausted ? "blocked" : "retry_wait";
-      const nextRetryAt = !succeeded && !exhausted
+      const awaitingApproval = !succeeded && approvalGateHit !== null && !infraFailure;
+      const repeatedSamePlanLoop = !succeeded && !awaitingApproval && consecutiveSamePlanCount >= 2;
+      const exhausted = !awaitingApproval && (
+        repeatedSamePlanLoop
+        || (failureKind !== null && isTerminalGoalFailure(failureKind, config.retryPermanentProviderErrors))
+      );
+      const finalStatus = succeeded ? "completed" : awaitingApproval ? "awaiting_approval" : exhausted ? "blocked" : "retry_wait";
+      const nextRetryAt = !succeeded && !exhausted && !awaitingApproval
         ? new Date(Date.parse(this.now()) + (infraFailure ? this.infraRetrySeconds(config, isRetryExhaustedRun(result)) : this.logicRetrySeconds(config, attempt)) * 1000).toISOString()
         : null;
       let replanContext: ReplanContext | undefined;
       let repeated: { streak: number; directive: string | null } | undefined;
-      if (!succeeded && !exhausted) {
+      if (!succeeded && !exhausted && !awaitingApproval) {
         replanContext = this.replanner.build({
           goalId: goal.id,
           goalTitle: goal.title,
           attempt,
           result,
           now: this.now(),
+          previousPlanDigest: previousPlanDigest || null,
+          samePlanCount: consecutiveSamePlanCount,
         });
         if (samePlanAsPrevious) {
           replanContext.instruction = `${replanContext.instruction}\n
@@ -4435,23 +4594,39 @@ MANDATORY: The prior retry produced the same plan digest. Change the decompositi
         );
       }
 
+      const nextGoalStatus = succeeded
+        ? "completed"
+        : awaitingApproval
+          ? "awaiting_approval"
+          : exhausted
+            ? "blocked"
+            : "pending";
+      const nextGoalReason = succeeded
+        ? reason
+        : awaitingApproval
+          ? `Paused awaiting owner approval for tool "${approvalGateHit!.tool}": ${approvalGateHit!.reason}`
+          : repeatedSamePlanLoop
+            ? `${reason} Re-plan repeated the same failing plan ${consecutiveSamePlanCount + 1} times; escalated to blocked.`
+            : exhausted
+              ? `${reason} Goal is paused until its missing capability or policy is changed.`
+              : `${reason} Re-planning before retry #${attempt}.`;
       this.goals.update(goal.id, {
-        status: succeeded || exhausted ? (succeeded ? "completed" : "blocked") : "pending",
-        statusReason: succeeded
-          ? reason
-          : exhausted ? `${reason} Goal is paused until its missing capability or policy is changed.` : `${reason} Re-planning before retry #${attempt}.`,
+        status: nextGoalStatus,
+        statusReason: nextGoalReason,
         ...(succeeded ? { completedSteps: goal.total_steps, progress: 1 } : {}),
       });
       this.options.db
         .prepare("UPDATE autonomy_goal_runs SET status=?,finished_at=?,result=?,error=?,next_retry_at=?,plan_digest=?,acceptance_result=? WHERE run_id=?")
         .run(finalStatus, this.now(), truncate(result.finalText || "", 12_000), result.error || null, nextRetryAt, planDigest ?? null, JSON.stringify(acceptance), runId);
-      if (infraFailure && attempt > 1) {
+      if ((infraFailure || awaitingApproval) && attempt > 1) {
         this.options.db.prepare("UPDATE autonomy_goal_runs SET attempt=? WHERE run_id=?").run(attempt - 1, runId);
       }
       if (succeeded) {
         this.markTaskForGoal(goal.id, "completed", { result: truncate(result.finalText || reason, 12_000) });
+      } else if (awaitingApproval) {
+        this.markTaskForGoal(goal.id, "queued", { error: nextGoalReason, result: truncate(result.finalText || "", 12_000), retryAt: null });
       } else if (exhausted) {
-        this.markTaskForGoal(goal.id, "failed", { error: reason, result: truncate(result.finalText || "", 12_000) });
+        this.markTaskForGoal(goal.id, "failed", { error: nextGoalReason, result: truncate(result.finalText || "", 12_000) });
       } else {
         this.markTaskForGoal(goal.id, "queued", { error: reason, result: truncate(result.finalText || "", 12_000), retryAt: nextRetryAt });
       }
@@ -4491,7 +4666,7 @@ MANDATORY: The prior retry produced the same plan digest. Change the decompositi
         status: succeeded ? "completed" : exhausted ? "blocked" : "idle",
         goalId: goal.id,
         runId,
-        ...(succeeded ? {} : { reason: exhausted ? reason : `Retry scheduled for ${nextRetryAt}.` }),
+        ...(succeeded ? {} : { reason: awaitingApproval ? nextGoalReason : exhausted ? nextGoalReason : `Retry scheduled for ${nextRetryAt}.` }),
       });
     } catch (error) {
       const reason = truncate(errorText(error), 900);

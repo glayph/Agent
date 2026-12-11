@@ -92,6 +92,7 @@ import {
   uploadFile,
   writeFile,
 } from "@/api/files"
+import { MobileNavTrigger } from "@/app/layout/mobile-navigation-context"
 import { notify } from "@/lib/notify"
 import { launcherFetch } from "@/api/http"
 import { useIncrementalList } from "@/hooks/use-incremental-list"
@@ -2386,9 +2387,10 @@ export function DrivePage() {
     <div className="flex min-h-0 flex-1 flex-col overflow-hidden bg-transparent" data-miki-page="drive">
       <div
         data-drive-header="true"
-        className="mb-3 flex h-12 shrink-0 items-center gap-2 bg-transparent px-3"
+        className="sticky top-0 z-20 mb-3 flex min-h-10 shrink-0 items-center gap-2 rounded-full border border-[var(--topbar-border)] bg-[var(--topbar-bg)] px-3.5 py-1 text-[var(--topbar-text)] shadow-xs backdrop-blur-md"
       >
-        <h1 className="max-w-[20vw] min-w-0 shrink truncate text-sm font-semibold text-zinc-900 dark:text-zinc-100 sm:max-w-[min(42vw,24rem)] sm:text-base">
+        <MobileNavTrigger />
+        <h1 className="max-w-[20vw] min-w-0 shrink truncate text-sm font-semibold tracking-tight text-[var(--topbar-text)] sm:max-w-[min(42vw,24rem)] sm:text-base">
           {page.kind === "system" ? t("drive.system") : basename(title)}
         </h1>
         <form onSubmit={submitPath} className="min-w-[5.5rem] flex-1">
@@ -2396,7 +2398,7 @@ export function DrivePage() {
             name="path"
             value={pathInput}
             onChange={(event) => setPathInput(event.target.value)}
-            className="h-9 font-mono text-sm"
+            className="h-8 rounded-full border-[var(--topbar-input-border)] bg-[var(--topbar-input-bg)] font-mono text-xs text-[var(--topbar-text)] sm:text-sm"
             aria-label={t("drive.path")}
             autoComplete="off"
           />

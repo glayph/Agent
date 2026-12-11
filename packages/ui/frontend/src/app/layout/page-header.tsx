@@ -1,5 +1,6 @@
 import { type ReactNode } from "react"
 
+import { MobileNavTrigger } from "@/app/layout/mobile-navigation-context"
 import { cn } from "@/lib/utils"
 
 interface PageHeaderProps {
@@ -29,7 +30,7 @@ export function PageHeader({
     <div
       data-page-header="true"
       className={cn(
-        "flex flex-wrap items-center justify-between gap-3 rounded-[1.75rem] border border-zinc-200/90 bg-white/95 px-4 py-2 mb-4 shrink-0 shadow-xs backdrop-blur-md dark:border-zinc-800/90 dark:bg-zinc-900/95",
+        "sticky top-0 z-20 mb-3 flex min-h-10 shrink-0 flex-wrap items-center justify-between gap-2.5 rounded-full border border-[var(--topbar-border)] bg-[var(--topbar-bg)] px-3.5 py-1 text-[var(--topbar-text)] shadow-xs backdrop-blur-md",
         className,
       )}
     >
@@ -39,10 +40,11 @@ export function PageHeader({
           leftClassName,
         )}
       >
+        <MobileNavTrigger />
         <TitleTag
           data-page-title="true"
           className={cn(
-            "min-w-0 truncate text-xl font-semibold tracking-tight text-zinc-900 dark:text-zinc-100",
+            "min-w-0 truncate text-base font-semibold tracking-tight text-[var(--topbar-text)]",
             titleClassName,
           )}
         >
@@ -50,15 +52,17 @@ export function PageHeader({
         </TitleTag>
         {titleExtra}
       </div>
-      <div
-        data-page-actions="true"
-        className={cn(
-          "flex min-w-0 flex-wrap items-center justify-end gap-2 whitespace-nowrap",
-          rightClassName,
-        )}
-      >
-        {children}
-      </div>
+      {children ? (
+        <div
+          data-page-actions="true"
+          className={cn(
+            "flex min-w-0 flex-wrap items-center justify-end gap-1.5 whitespace-nowrap",
+            rightClassName,
+          )}
+        >
+          {children}
+        </div>
+      ) : null}
     </div>
   )
 }

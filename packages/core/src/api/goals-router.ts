@@ -5,10 +5,11 @@ import { getErrorMessage } from "../errors.js";
 import { isGoalAcceptanceContract, type GoalAcceptanceContract } from "../autonomy/goal-acceptance.js";
 import type { EngineTool } from "../engine/types.js";
 
-type GoalStatus = "pending" | "active" | "completed" | "blocked" | "cancelled";
+type GoalStatus = "pending" | "active" | "awaiting_approval" | "completed" | "blocked" | "cancelled";
 const STATUSES: readonly GoalStatus[] = [
   "pending",
   "active",
+  "awaiting_approval",
   "completed",
   "blocked",
   "cancelled",

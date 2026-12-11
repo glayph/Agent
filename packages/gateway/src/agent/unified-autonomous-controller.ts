@@ -26,6 +26,12 @@ export interface UnifiedAutonomousControllerDeps {
   now?: () => number
 }
 
+export interface UnifiedControllerErrorEntry {
+  subsystem: string
+  message: string
+  at: string
+}
+
 export interface UnifiedAutonomousControllerStatus {
   running: boolean
   startedAt: string | null
@@ -38,6 +44,7 @@ export interface UnifiedAutonomousControllerStatus {
   lastHealth: UnifiedControllerHealth
   lastAutonomyContext: string
   lastError: string | null
+  recentErrors: UnifiedControllerErrorEntry[]
 }
 
 function record(value: unknown): Record<string, unknown> {
@@ -101,6 +108,7 @@ export class UnifiedAutonomousController {
     lastHealth: null,
     lastAutonomyContext: "Runtime status has not been sampled yet.",
     lastError: null,
+    recentErrors: [],
   }
 
   constructor(private readonly deps: UnifiedAutonomousControllerDeps) {
@@ -126,6 +134,11 @@ export class UnifiedAutonomousController {
       const row = this.deps.db.prepare("SELECT state_json FROM unified_autonomous_controller WHERE singleton=1").get() as { state_json?: string } | undefined
       if (!row?.state_json) return
       const saved = record(JSON.parse(row.state_json))
+      const recentErrors = Array.isArray(saved.recentErrors)
+        ? saved.recentErrors
+          .filter((entry): entry is UnifiedControllerErrorEntry => Boolean(entry && typeof entry === "object" && typeof (entry as UnifiedControllerErrorEntry).subsystem === "string" && typeof (entry as UnifiedControllerErrorEntry).message === "string" && typeof (entry as UnifiedControllerErrorEntry).at === "string"))
+          .slice(-10)
+        : []
       this.state = {
         ...this.state,
         lastTickAt: typeof saved.lastTickAt === "string" ? saved.lastTickAt : null,
@@ -137,10 +150,22 @@ export class UnifiedAutonomousController {
         lastHealth: normalizeHealth(saved.lastHealth as UnifiedControllerHealth),
         lastAutonomyContext: typeof saved.lastAutonomyContext === "string" ? saved.lastAutonomyContext : this.state.lastAutonomyContext,
         lastError: typeof saved.lastError === "string" ? saved.lastError : null,
+        recentErrors,
       }
     } catch (error) {
       this.deps.log(`Unified controller state restore skipped: ${safeError(error)}`)
     }
+  }
+
+  private recordSubsystemError(subsystem: string, error: unknown): void {
+    const message = safeError(error)
+    const entry: UnifiedControllerErrorEntry = {
+      subsystem,
+      message,
+      at: new Date(this.now()).toISOString(),
+    }
+    this.state.lastError = `${subsystem}: ${message}`
+    this.state.recentErrors = [...this.state.recentErrors, entry].slice(-10)
   }
 
   private persist(): void {
@@ -211,13 +236,14 @@ export class UnifiedAutonomousController {
       try {
         this.state.lastHealth = normalizeHealth(this.deps.healthReport())
       } catch (error) {
-        this.state.lastError = `health: ${safeError(error)}`
+        this.recordSubsystemError("health", error)
       }
 
       try {
         this.state.lastAutonomyContext = String(this.deps.autonomyContext() || "Runtime status unavailable.").slice(0, 8_000)
       } catch (error) {
         this.state.lastAutonomyContext = `Runtime status unavailable: ${safeError(error)}`
+        this.recordSubsystemError("autonomy_context", error)
       }
 
       const config = record(this.deps.getConfig())
@@ -226,7 +252,7 @@ export class UnifiedAutonomousController {
       if (autonomyEnabled) {
         try { this.deps.wakeWork() }
         catch (error) {
-          this.state.lastError = `work: ${safeError(error)}`
+          this.recordSubsystemError("work", error)
           this.deps.log(`Unified controller could not wake the work supervisor: ${safeError(error)}`)
         }
       }
@@ -243,12 +269,12 @@ export class UnifiedAutonomousController {
           this.state.lastLearningReason = reason
           this.state.lastLearningResult = result
         } catch (error) {
-          this.state.lastError = `learning: ${safeError(error)}`
+          this.recordSubsystemError("learning", error)
           this.deps.log(`Unified controller learning cycle failed: ${safeError(error)}`)
         }
       }
     } catch (error) {
-      this.state.lastError = safeError(error)
+      this.recordSubsystemError("controller", error)
       this.deps.log(`Unified controller tick failed: ${safeError(error)}`)
     } finally {
       this.persist()
@@ -261,7 +287,12 @@ export class UnifiedAutonomousController {
   }
 
   status(): UnifiedAutonomousControllerStatus {
-    return { ...this.state, lastHealth: this.state.lastHealth ? { ...this.state.lastHealth } : null, lastLearningResult: this.state.lastLearningResult ? { ...this.state.lastLearningResult } : null }
+    return {
+      ...this.state,
+      lastHealth: this.state.lastHealth ? { ...this.state.lastHealth } : null,
+      lastLearningResult: this.state.lastLearningResult ? { ...this.state.lastLearningResult } : null,
+      recentErrors: this.state.recentErrors.map((entry) => ({ ...entry })),
+    }
   }
 
   async stop(): Promise<void> {

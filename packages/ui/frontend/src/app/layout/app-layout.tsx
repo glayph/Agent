@@ -5,6 +5,7 @@ import { Toaster } from "sonner"
 import { AppBackground } from "@/app/layout/app-background"
 import { AppSidebar } from "@/app/layout/app-sidebar"
 import { FloatingTopBar } from "@/app/layout/floating-top-bar"
+import { MobileNavigationProvider } from "@/app/layout/mobile-navigation-context"
 import { cn } from "@/lib/utils"
 import { OfflineBanner } from "@/shared/feedback/offline-banner"
 import { RouteErrorBoundary } from "@/shared/feedback/route-error-boundary"
@@ -66,6 +67,7 @@ export function AppLayout({ children }: { children: ReactNode }) {
     select: (state) => state.location.pathname,
   })
 
+  const isChatPage = pathname === "/"
   const isPluginSurface = [
     "/plugins",
     "/models",
@@ -81,44 +83,51 @@ export function AppLayout({ children }: { children: ReactNode }) {
 
   return (
     <TooltipProvider delayDuration={150} skipDelayDuration={100}>
-      <OfflineBanner />
-      <div className="relative flex h-full min-h-0 w-full flex-col overflow-hidden bg-zinc-50/70 dark:bg-zinc-950">
-        <a
-          href="#app-main"
-          className="fixed top-2 left-2 z-[100] -translate-y-16 rounded-xl border border-zinc-200 bg-white px-3 py-2 text-xs font-medium text-zinc-900 shadow-md transition-transform focus-visible:translate-y-0 focus-visible:ring-2 focus-visible:ring-zinc-900 focus-visible:outline-none dark:border-zinc-800 dark:bg-zinc-900 dark:text-zinc-100"
-        >
-          Skip to main content
-        </a>
-
-        <AppSidebar
-          mobileNavigationOpen={mobileNavigationOpen}
-          onMobileNavigationOpenChange={setMobileNavigationOpen}
-        />
-        <FloatingTopBar
-          user={{ name: "Miki" }}
-          mobileNavigationOpen={mobileNavigationOpen}
-          onMobileNavigationOpenChange={setMobileNavigationOpen}
-        />
-
-        <div
-          data-app-shell="content"
-          data-plugin-surface={isPluginSurface ? "true" : undefined}
-          data-layout="app-content"
-          className="relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-transparent"
-        >
-          <AppBackground />
-          <main
-            id="app-main"
-            key={pathname}
-            data-motion-surface="route"
-            data-layout="route-content"
-            className={cn(
-              "relative z-10 mx-auto flex min-h-0 w-full max-w-[1400px] flex-1 flex-col overflow-y-auto bg-transparent pt-16 pr-4 pb-6 pl-4 sm:pr-8 md:pl-20",
-            )}
+      <MobileNavigationProvider
+        open={mobileNavigationOpen}
+        onOpenChange={setMobileNavigationOpen}
+      >
+        <OfflineBanner />
+        <div className="bg-background text-foreground relative flex h-full min-h-0 w-full flex-col overflow-hidden">
+          <a
+            href="#app-main"
+            className="border-border bg-card text-foreground focus-visible:ring-ring fixed top-2 left-2 z-[100] -translate-y-16 rounded-xl border px-3 py-2 text-xs font-medium shadow-md transition-transform focus-visible:translate-y-0 focus-visible:ring-2 focus-visible:outline-none"
           >
-            <RouteErrorBoundary>{children}</RouteErrorBoundary>
-          </main>
-        </div>
+            Skip to main content
+          </a>
+
+          <AppSidebar
+            mobileNavigationOpen={mobileNavigationOpen}
+            onMobileNavigationOpenChange={setMobileNavigationOpen}
+          />
+
+          <div
+            data-app-shell="content"
+            data-plugin-surface={isPluginSurface ? "true" : undefined}
+            data-layout="app-content"
+            className="relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-transparent"
+          >
+            <AppBackground />
+            {isChatPage && (
+              <FloatingTopBar
+                user={{ name: "Miki" }}
+                mobileNavigationOpen={mobileNavigationOpen}
+                onMobileNavigationOpenChange={setMobileNavigationOpen}
+              />
+            )}
+            <main
+              id="app-main"
+              key={pathname}
+              data-motion-surface="route"
+              data-layout="route-content"
+              className={cn(
+                "relative z-10 flex min-h-0 w-full flex-1 flex-col overflow-y-auto bg-transparent pr-3 pb-4 pl-3 sm:pr-6 md:pl-[4.75rem]",
+                isChatPage ? "pt-1" : "pt-3",
+              )}
+            >
+              <RouteErrorBoundary>{children}</RouteErrorBoundary>
+            </main>
+          </div>
 
         <DeferredCommandPalette />
         <Toaster
@@ -131,7 +140,8 @@ export function AppLayout({ children }: { children: ReactNode }) {
             style: { fontFamily: "inherit" },
           }}
         />
-      </div>
+        </div>
+      </MobileNavigationProvider>
     </TooltipProvider>
   )
 }

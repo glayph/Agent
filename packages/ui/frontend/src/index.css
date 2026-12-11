@@ -3505,8 +3505,7 @@ main[data-motion-surface="route"] > * {
 /* Page chrome stays transparent; its controls provide the visible affordance. */
 .page-header-surface,
 [data-miki-topbar="true"],
-[data-chat-header="true"],
-[data-drive-header="true"] {
+[data-chat-header="true"] {
   min-height: var(--app-topbar-height);
   height: var(--app-topbar-height);
   border-color: transparent !important;
@@ -3516,40 +3515,28 @@ main[data-motion-surface="route"] > * {
   -webkit-backdrop-filter: none !important;
 }
 
-[data-page-header="true"] {
-  background: transparent !important;
-  border-color: transparent !important;
-  box-shadow: none !important;
-  backdrop-filter: none !important;
-  -webkit-backdrop-filter: none !important;
-}
-
-[data-floating-topbar="true"] button,
 [data-page-actions="true"] button,
 [data-drive-header="true"] button {
-  height: 2.25rem !important;
-  min-height: 2.25rem !important;
+  height: 2rem !important;
+  min-height: 2rem !important;
 }
 
-[data-floating-topbar="true"] button[data-size^="icon"],
 [data-page-actions="true"] button[data-size^="icon"],
-[data-floating-topbar="true"] button:has(> svg:only-child),
 [data-page-actions="true"] button:has(> svg:only-child),
 [data-drive-header="true"] button:has(> svg:only-child) {
-  width: 2.25rem !important;
+  width: 2rem !important;
   padding-inline: 0 !important;
 }
 
-[data-floating-topbar="true"] button > svg,
 [data-page-actions="true"] button > svg,
 [data-drive-header="true"] button > svg {
-  width: 1rem !important;
-  height: 1rem !important;
+  width: 0.9375rem !important;
+  height: 0.9375rem !important;
 }
 
 [data-drive-header="true"] input {
-  height: 2.25rem !important;
-  min-height: 2.25rem !important;
+  height: 2rem !important;
+  min-height: 2rem !important;
 }
 
 .page-header-title {
@@ -4204,7 +4191,7 @@ main[data-motion-surface="route"] > * {
   display: inline-flex;
   padding: 2px;
   border-radius: 999px;
-  background: var(--background);
+  background: var(--leftbar-bg);
 }
 
 .floating-sidebar__brand-copy,
@@ -4265,23 +4252,18 @@ main[data-motion-surface="route"] > * {
 }
 
 /* =============================================================================
-   PILL BAR — page headers share the top-right bar surface
-   (frosted, rounded-full, hairline border), in light and dark.
+   PILL BAR — page headers & drive header share the unified topbar surface
+   (compact, rounded pill, hairline border), in light and dark.
    ============================================================================= */
-[data-page-header="true"][data-page-header="true"] {
-  border: 1px solid rgb(228 228 231 / 0.9) !important;
-  border-radius: 1.75rem !important;
-  background: rgb(255 255 255 / 0.95) !important;
-  box-shadow: 0 1px 2px 0 rgb(0 0 0 / 0.05) !important;
-  backdrop-filter: blur(12px) !important;
-  -webkit-backdrop-filter: blur(12px) !important;
+[data-page-header="true"][data-page-header="true"],
+[data-drive-header="true"][data-drive-header="true"] {
+  border: 1px solid var(--topbar-border) !important;
+  border-radius: 9999px !important;
+  background: var(--topbar-bg) !important;
+  color: var(--topbar-text) !important;
+  box-shadow: var(--shadow-xs) !important;
   height: auto !important;
-  min-height: 0 !important;
-}
-
-.dark [data-page-header="true"][data-page-header="true"] {
-  border-color: rgb(39 39 42 / 0.9) !important;
-  background: rgb(24 24 27 / 0.95) !important;
+  min-height: 2.5rem !important;
 }
 
 /* =============================================================================
@@ -4297,7 +4279,7 @@ main[data-motion-surface="route"] > * {
 
 [data-chat-composer-toolbar="true"] [data-slot="select-trigger"] {
   background: transparent;
-  height: 2rem;
+  height: 1.75rem;
 }
 
 [data-chat-composer-toolbar="true"] [data-slot="select-trigger"]:hover,

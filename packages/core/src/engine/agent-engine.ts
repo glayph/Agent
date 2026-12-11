@@ -870,7 +870,7 @@ export class AgentEngine {
   }
 
   /** Build a plan for a goal without running anything. */
-  async plan(goal: string, options: { model?: string; modelIndex?: number; signal?: AbortSignal; toolNames?: string[] } = {}): Promise<AgentPlan> {
+  async plan(goal: string, options: { model?: string; modelIndex?: number; signal?: AbortSignal; toolNames?: string[]; repairInvalidReply?: boolean; parallelizeUnspecifiedReads?: boolean } = {}): Promise<AgentPlan> {
     return createPlan({
       goal,
       llm: this.resolveLLM(options.model, options.modelIndex),
@@ -881,6 +881,8 @@ export class AgentEngine {
         parameters: Object.keys((schema.function.parameters.properties as Record<string, unknown> | undefined) ?? {}),
       })),
       signal: options.signal,
+      repairInvalidReply: options.repairInvalidReply,
+      parallelizeUnspecifiedReads: options.parallelizeUnspecifiedReads,
       onFallback: (reason) =>
         this.options.logger?.("planner.fallback", { reason }),
     });
