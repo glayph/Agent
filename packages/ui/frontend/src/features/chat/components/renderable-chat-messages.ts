@@ -1,34 +1,23 @@
-import {
-  type AssistantDetailVisibility,
-  shouldShowAssistantMessage,
-} from "@/features/chat/detail-visibility"
 import type { ChatMessage } from "@/store/chat"
 
 /**
- * Keep only user-facing conversation messages while preserving the canonical
- * transcript order supplied by the store/history API.
- *
- * Do not regroup assistant replies by replyToMessageId: a running assistant
- * turn can receive additional user messages after it has started. Its final
- * reply may still reference the original prompt, but moving that reply next to
- * the original prompt would place it above the newer user messages in the UI.
- * The chronological transcript already carries the correct display order.
+ * Keep the transcript focused on user prompts and assistant answers while
+ * preserving the chronological order supplied by the store/history API.
+ * Internal reasoning, tool-call details, and runtime progress are not rendered
+ * in the conversation.
  */
-export function getRenderableChatMessages(
-  messages: ChatMessage[],
-  assistantDetailVisibility: AssistantDetailVisibility = "none",
-): ChatMessage[] {
-  return messages.filter(
-    (message) =>
-      message.role === "user" ||
-      (message.role === "assistant" &&
-        shouldShowAssistantMessage(
-          assistantDetailVisibility,
-          message.kind,
-          message.inspectorOnly,
-        ) &&
-        (!message.notificationKind ||
-          message.notificationKind === "result" ||
-          message.notificationKind === "discovery")),
-  )
+export function getRenderableChatMessages(messages: ChatMessage[]): ChatMessage[] {
+  return messages.filter((message) => {
+    if (message.role === "user") return true
+    if (message.role !== "assistant") return false
+    if (message.kind && message.kind !== "normal" && message.kind !== "error") {
+      return false
+    }
+
+    return (
+      !message.notificationKind ||
+      message.notificationKind === "result" ||
+      message.notificationKind === "discovery"
+    )
+  })
 }

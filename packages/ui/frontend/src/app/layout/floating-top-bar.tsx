@@ -3,6 +3,7 @@ import {
   IconClock,
   IconLoader2,
   IconLogout,
+  IconMenu2,
   IconMoon,
   IconPlayerPlay,
   IconPower,
@@ -10,8 +11,8 @@ import {
   IconSearch,
   IconSun,
   IconUser,
+  IconX,
 } from "@tabler/icons-react"
-import { Link } from "@tanstack/react-router"
 import { useAtomValue } from "jotai"
 import * as React from "react"
 import { useTranslation } from "react-i18next"
@@ -52,9 +53,6 @@ export interface FloatingTopBarSegmentedOption {
 }
 
 export interface FloatingTopBarProps {
-  contextLabel?: string
-  contextHref?: string
-  activeLabel: string
   segmentedOptions?: FloatingTopBarSegmentedOption[]
   activeSegmentId?: string
   onSegmentChange?: (id: string) => void
@@ -68,6 +66,8 @@ export interface FloatingTopBarProps {
     name: string
     avatarUrl?: string
   }
+  mobileNavigationOpen?: boolean
+  onMobileNavigationOpenChange?: (open: boolean) => void
   className?: string
 }
 
@@ -85,14 +85,13 @@ const STATUS_DOT_CLASS: Record<WorkspaceStatusTone, string> = {
 }
 
 export function FloatingTopBar({
-  contextLabel = "Gateway",
-  contextHref = "/",
-  activeLabel,
   segmentedOptions,
   activeSegmentId,
   onSegmentChange,
   secondaryAction,
   user = { name: "Miki" },
+  mobileNavigationOpen = false,
+  onMobileNavigationOpenChange,
   className,
 }: FloatingTopBarProps) {
   const { t } = useTranslation()
@@ -157,6 +156,17 @@ export function FloatingTopBar({
         : isStarting
           ? t("header.gateway.status.starting")
           : t("header.gateway.action.start")
+  const mobileGatewayLabel = isRunning
+    ? t("chat.topbar.gatewayOnline", { defaultValue: "Gateway connected" })
+    : gatewaySummary
+  const mobileNavigationLabel = `${t(
+    mobileNavigationOpen ? "navigation.close" : "navigation.open",
+    {
+      defaultValue: mobileNavigationOpen
+        ? "Close navigation"
+        : "Open navigation",
+    },
+  )} · Agent Miki · ${mobileGatewayLabel}`
 
   const handleLogout = async () => {
     try {
@@ -219,20 +229,23 @@ export function FloatingTopBar({
     window.dispatchEvent(new Event("Miki:command"))
   }, [])
 
-  const resolvedSegments: FloatingTopBarSegmentedOption[] = segmentedOptions ?? [
-    {
-      id: "light",
-      label: t("header.appearance.light", { defaultValue: "Light" }),
-      icon: IconSun,
-      ariaLabel: t("header.appearance.light", { defaultValue: "Light theme" }),
-    },
-    {
-      id: "dark",
-      label: t("header.appearance.dark", { defaultValue: "Dark" }),
-      icon: IconMoon,
-      ariaLabel: t("header.appearance.dark", { defaultValue: "Dark theme" }),
-    },
-  ]
+  const resolvedSegments: FloatingTopBarSegmentedOption[] =
+    segmentedOptions ?? [
+      {
+        id: "light",
+        label: t("header.appearance.light", { defaultValue: "Light" }),
+        icon: IconSun,
+        ariaLabel: t("header.appearance.light", {
+          defaultValue: "Light theme",
+        }),
+      },
+      {
+        id: "dark",
+        label: t("header.appearance.dark", { defaultValue: "Dark" }),
+        icon: IconMoon,
+        ariaLabel: t("header.appearance.dark", { defaultValue: "Dark theme" }),
+      },
+    ]
 
   const currentSegmentId = activeSegmentId ?? theme
   const handleSegmentSelect = (id: string) => {
@@ -296,44 +309,53 @@ export function FloatingTopBar({
       <header
         data-floating-topbar="true"
         className={cn(
-          "fixed top-3 inset-x-0 z-30 px-3 sm:px-6 flex items-center justify-between gap-2 pointer-events-none select-none",
+          "pointer-events-none fixed inset-x-0 top-3 z-30 flex items-center justify-between gap-2 px-3 select-none sm:px-6",
           className,
         )}
       >
-        <div className="pointer-events-auto pl-14 sm:pl-16 min-w-0 flex items-center gap-2">
-          <nav
-            aria-label="Breadcrumb"
-            className={cn(
-              "inline-flex items-center gap-1.5 px-3 py-1 bg-white/95 backdrop-blur-md border border-zinc-200/90 rounded-full shadow-xs text-xs font-mono text-zinc-500 max-w-full dark:bg-zinc-900/95 dark:border-zinc-800/90 dark:text-zinc-400",
-              MICRO_INTERACTION_CLASS,
-            )}
-          >
-            <Link
-              to={contextHref}
+        <div className="pointer-events-auto flex min-w-0 items-center gap-2 pl-0 md:pl-16">
+          {onMobileNavigationOpenChange && (
+            <button
+              type="button"
+              onClick={() =>
+                onMobileNavigationOpenChange(!mobileNavigationOpen)
+              }
+              aria-label={mobileNavigationLabel}
+              title={mobileNavigationLabel}
+              aria-expanded={mobileNavigationOpen}
               className={cn(
-                "hidden sm:inline-flex items-center whitespace-nowrap shrink-0 rounded-full text-zinc-500 hover:text-zinc-900 dark:text-zinc-400 dark:hover:text-zinc-100 transition-colors",
+                "relative inline-flex size-[2.625rem] shrink-0 items-center justify-center rounded-full border border-zinc-200/90 bg-white/95 text-zinc-700 shadow-xs backdrop-blur-md transition-colors hover:bg-zinc-100/80 md:hidden dark:border-zinc-800/90 dark:bg-zinc-900/95 dark:text-zinc-200 dark:hover:bg-zinc-800/80",
                 FOCUS_RING_CLASS,
               )}
             >
-              {contextLabel}
-            </Link>
-            <span
-              className="hidden sm:inline text-zinc-300 dark:text-zinc-600 shrink-0"
-              aria-hidden="true"
-            >
-              /
-            </span>
-            <span className="font-medium text-zinc-900 dark:text-zinc-100 truncate max-w-[120px] sm:max-w-[220px]">
-              {activeLabel}
-            </span>
-          </nav>
-
+              {mobileNavigationOpen ? (
+                <IconX className="size-4" aria-hidden="true" />
+              ) : (
+                <IconMenu2 className="size-4" aria-hidden="true" />
+              )}
+              <span
+                aria-hidden="true"
+                className={cn(
+                  "absolute right-1 bottom-1 size-2 rounded-full ring-2 ring-white dark:ring-zinc-900",
+                  isRunning
+                    ? "bg-emerald-500"
+                    : isStarting || isRestarting
+                      ? "bg-amber-500"
+                      : gwState === "error"
+                        ? "bg-rose-500"
+                        : "bg-zinc-400",
+                )}
+              />
+            </button>
+          )}
           {workspaceStatus && workspaceStatus.statuses.length > 0 && (
             <div
               role="group"
-              aria-label={workspaceStatus.statuses.map((s) => s.label).join(", ")}
+              aria-label={workspaceStatus.statuses
+                .map((s) => s.label)
+                .join(", ")}
               aria-live="polite"
-              className="hidden md:inline-flex items-center gap-1 p-1 bg-white/95 backdrop-blur-md border border-zinc-200/90 rounded-full shadow-xs text-[11px] dark:bg-zinc-900/95 dark:border-zinc-800/90"
+              className="hidden h-[2.625rem] items-center gap-1 rounded-full border border-zinc-200/90 bg-white/95 p-1 text-[11px] shadow-xs backdrop-blur-md md:inline-flex dark:border-zinc-800/90 dark:bg-zinc-900/95"
             >
               {workspaceStatus.statuses.map((status) => {
                 const dot = (
@@ -353,22 +375,26 @@ export function FloatingTopBar({
                     aria-label={status.label}
                     title={status.label}
                     className={cn(
-                      "inline-flex items-center gap-1.5 rounded-full px-2 py-0.5 text-zinc-600 hover:text-zinc-900 hover:bg-zinc-100/80 dark:text-zinc-300 dark:hover:text-white dark:hover:bg-zinc-800/80 whitespace-nowrap transition-colors",
+                      "inline-flex items-center gap-1.5 rounded-full px-2 py-0.5 whitespace-nowrap text-zinc-600 transition-colors hover:bg-zinc-100/80 hover:text-zinc-900 dark:text-zinc-300 dark:hover:bg-zinc-800/80 dark:hover:text-white",
                       FOCUS_RING_CLASS,
                     )}
                   >
                     {dot}
-                    <span className="hidden xl:inline max-w-36 truncate">{status.label}</span>
+                    <span className="hidden max-w-36 truncate xl:inline">
+                      {status.label}
+                    </span>
                   </button>
                 ) : (
                   <span
                     key={status.label}
                     aria-label={status.label}
                     title={status.label}
-                    className="inline-flex items-center gap-1.5 rounded-full px-2 py-0.5 text-zinc-600 dark:text-zinc-300 whitespace-nowrap"
+                    className="inline-flex items-center gap-1.5 rounded-full px-2 py-0.5 whitespace-nowrap text-zinc-600 dark:text-zinc-300"
                   >
                     {dot}
-                    <span className="hidden xl:inline max-w-36 truncate">{status.label}</span>
+                    <span className="hidden max-w-36 truncate xl:inline">
+                      {status.label}
+                    </span>
                   </span>
                 )
               })}
@@ -381,7 +407,7 @@ export function FloatingTopBar({
                   aria-label={workspaceStatus.workingLabel}
                   title={workspaceStatus.workingLabel}
                   className={cn(
-                    "inline-flex size-5 items-center justify-center rounded-full text-zinc-900 hover:bg-zinc-100 dark:text-zinc-100 dark:hover:bg-zinc-800 transition-colors",
+                    "inline-flex size-5 items-center justify-center rounded-full text-zinc-900 transition-colors hover:bg-zinc-100 dark:text-zinc-100 dark:hover:bg-zinc-800",
                     FOCUS_RING_CLASS,
                   )}
                 >
@@ -395,11 +421,13 @@ export function FloatingTopBar({
           )}
         </div>
 
-        <div className="pointer-events-auto inline-flex items-center gap-1.5 p-1 bg-white/95 backdrop-blur-md border border-zinc-200/90 rounded-full shadow-xs text-xs shrink-0 dark:bg-zinc-900/95 dark:border-zinc-800/90">
+        <div className="pointer-events-auto inline-flex h-[2.625rem] shrink-0 items-center gap-1.5 rounded-full border border-zinc-200/90 bg-white/95 p-1 text-xs shadow-xs backdrop-blur-md dark:border-zinc-800/90 dark:bg-zinc-900/95">
           <div
             role="group"
-            aria-label={t("header.appearance.label", { defaultValue: "Appearance" })}
-            className="inline-flex items-center p-0.5 bg-zinc-100 rounded-full dark:bg-zinc-800/90"
+            aria-label={t("header.appearance.label", {
+              defaultValue: "Appearance",
+            })}
+            className="floating-topbar__appearance inline-flex items-center rounded-full bg-zinc-100 p-0.5 dark:bg-zinc-800/90"
           >
             {resolvedSegments.map((option) => {
               const OptionIcon = option.icon
@@ -413,7 +441,7 @@ export function FloatingTopBar({
                   title={option.label}
                   onClick={() => handleSegmentSelect(option.id)}
                   className={cn(
-                    "inline-flex items-center gap-1 px-2 sm:px-2.5 py-1 rounded-full text-xs font-medium whitespace-nowrap shrink-0 transition-all duration-200 ease-out active:scale-95",
+                    "inline-flex shrink-0 items-center gap-1 rounded-full px-2 py-1 text-xs font-medium whitespace-nowrap transition-all duration-200 ease-out active:scale-95 sm:px-2.5",
                     FOCUS_RING_CLASS,
                     isActive
                       ? "bg-zinc-900 text-white shadow-xs dark:bg-zinc-100 dark:text-zinc-900"
@@ -421,7 +449,10 @@ export function FloatingTopBar({
                   )}
                 >
                   {OptionIcon && (
-                    <OptionIcon className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                    <OptionIcon
+                      className="h-3.5 w-3.5 shrink-0"
+                      aria-hidden="true"
+                    />
                   )}
                   <span className="hidden sm:inline">{option.label}</span>
                 </button>
@@ -435,29 +466,33 @@ export function FloatingTopBar({
             aria-label={resolvedSecondary.ariaLabel ?? resolvedSecondary.label}
             title={resolvedSecondary.ariaLabel ?? resolvedSecondary.label}
             className={cn(
-              "inline-flex items-center gap-1.5 px-2 sm:px-2.5 py-1 text-xs font-medium text-zinc-600 hover:text-zinc-900 border border-zinc-200 bg-white hover:bg-zinc-50 rounded-full whitespace-nowrap shrink-0 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-300 dark:hover:text-white dark:hover:bg-zinc-800",
+              "floating-topbar__search inline-flex shrink-0 items-center gap-1.5 rounded-full border border-zinc-200 bg-white px-2 py-1 text-xs font-medium whitespace-nowrap text-zinc-600 hover:bg-zinc-50 hover:text-zinc-900 sm:px-2.5 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-300 dark:hover:bg-zinc-800 dark:hover:text-white",
               MICRO_INTERACTION_CLASS,
               FOCUS_RING_CLASS,
             )}
           >
-            <IconSearch className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+            <IconSearch className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
             <span className="hidden sm:inline">{resolvedSecondary.label}</span>
             {resolvedSecondary.shortcut && (
-              <kbd className="hidden md:inline font-mono text-[10px] text-zinc-400 dark:text-zinc-500">
+              <kbd className="hidden font-mono text-[10px] text-zinc-400 md:inline dark:text-zinc-500">
                 {resolvedSecondary.shortcut}
               </kbd>
             )}
           </button>
 
-          <div className="inline-flex items-center gap-1 pl-0.5 pr-0.5">
+          <div className="inline-flex items-center gap-1 pr-0.5 pl-0.5">
             <DropdownMenu>
               <DropdownMenuTrigger asChild>
                 <button
                   type="button"
-                  aria-label={t("header.menu.open", { defaultValue: "Account and gateway menu" })}
-                  title={t("header.menu.open", { defaultValue: "Account and gateway menu" })}
+                  aria-label={t("header.menu.open", {
+                    defaultValue: "Account and gateway menu",
+                  })}
+                  title={t("header.menu.open", {
+                    defaultValue: "Account and gateway menu",
+                  })}
                   className={cn(
-                    "inline-flex items-center gap-1.5 pl-0.5 pr-1.5 sm:pr-2 py-0.5 rounded-full text-xs font-medium text-zinc-700 hover:text-zinc-900 hover:bg-zinc-100/80 dark:text-zinc-200 dark:hover:text-white dark:hover:bg-zinc-800/80",
+                    "inline-flex items-center gap-1.5 rounded-full py-0.5 pr-1.5 pl-0.5 text-xs font-medium text-zinc-700 hover:bg-zinc-100/80 hover:text-zinc-900 sm:pr-2 dark:text-zinc-200 dark:hover:bg-zinc-800/80 dark:hover:text-white",
                     MICRO_INTERACTION_CLASS,
                     FOCUS_RING_CLASS,
                   )}
@@ -467,14 +502,14 @@ export function FloatingTopBar({
                       src={user.avatarUrl}
                       alt={user.name}
                       referrerPolicy="no-referrer"
-                      className="w-6 h-6 rounded-full object-cover border border-zinc-200 dark:border-zinc-700 shrink-0"
+                      className="h-6 w-6 shrink-0 rounded-full border border-zinc-200 object-cover dark:border-zinc-700"
                     />
                   ) : (
-                    <span className="w-6 h-6 rounded-full bg-zinc-900 text-white dark:bg-zinc-100 dark:text-zinc-900 flex items-center justify-center shrink-0">
-                      <IconUser className="w-3.5 h-3.5" aria-hidden="true" />
+                    <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-zinc-900 text-white dark:bg-zinc-100 dark:text-zinc-900">
+                      <IconUser className="h-3.5 w-3.5" aria-hidden="true" />
                     </span>
                   )}
-                  <span className="hidden md:inline max-w-[76px] truncate text-zinc-800 dark:text-zinc-200">
+                  <span className="hidden max-w-[76px] truncate text-zinc-800 md:inline dark:text-zinc-200">
                     {user.name}
                   </span>
                 </button>
@@ -482,22 +517,24 @@ export function FloatingTopBar({
               <DropdownMenuContent
                 align="end"
                 sideOffset={10}
-                className="w-56 rounded-xl border border-zinc-200/90 bg-white/95 backdrop-blur-md p-1.5 shadow-xl dark:border-zinc-800/90 dark:bg-zinc-900/95"
+                className="w-56 rounded-xl border border-zinc-200/90 bg-white/95 p-1.5 shadow-xl backdrop-blur-md dark:border-zinc-800/90 dark:bg-zinc-900/95"
               >
-                <div className="px-2 py-1 text-[10px] font-mono uppercase tracking-wider text-zinc-400">
+                <div className="px-2 py-1 font-mono text-[10px] tracking-wider text-zinc-400 uppercase">
                   {t("chat.workspace.gateway", { defaultValue: "Gateway" })}
                 </div>
-                <div className="text-zinc-600 dark:text-zinc-300 flex h-7 items-center gap-2 px-2 text-xs">
+                <div className="flex h-7 items-center gap-2 px-2 text-xs text-zinc-600 dark:text-zinc-300">
                   {gatewayBusy ? (
-                    <IconLoader2 className="size-3.5 animate-spin shrink-0" />
+                    <IconLoader2 className="size-3.5 shrink-0 animate-spin" />
                   ) : restartRequired ? (
-                    <IconAlertTriangle className="text-amber-500 size-3.5 shrink-0" />
+                    <IconAlertTriangle className="size-3.5 shrink-0 text-amber-500" />
                   ) : isRunning ? (
-                    <IconPower className="text-emerald-500 size-3.5 shrink-0" />
+                    <IconPower className="size-3.5 shrink-0 text-emerald-500" />
                   ) : (
                     <IconPlayerPlay className="size-3.5 shrink-0" />
                   )}
-                  <span className="min-w-0 flex-1 truncate">{gatewaySummary}</span>
+                  <span className="min-w-0 flex-1 truncate">
+                    {gatewaySummary}
+                  </span>
                 </div>
 
                 {restartRequired && !requiresProcessRestart && (
@@ -554,7 +591,7 @@ export function FloatingTopBar({
                 )}
 
                 {gatewayNotice && (
-                  <div className="text-amber-600 dark:text-amber-400 truncate px-2 py-1 text-[11px] leading-none">
+                  <div className="truncate px-2 py-1 text-[11px] leading-none text-amber-600 dark:text-amber-400">
                     {gatewayNotice}
                   </div>
                 )}
@@ -562,7 +599,7 @@ export function FloatingTopBar({
                 {sessionLabel && (
                   <>
                     <div className="my-1 h-px bg-zinc-200/80 dark:bg-zinc-800" />
-                    <div className="text-zinc-500 flex h-7 items-center gap-2 px-2 text-xs">
+                    <div className="flex h-7 items-center gap-2 px-2 text-xs text-zinc-500">
                       <IconClock className="size-3.5 shrink-0" />
                       <span className="min-w-0 flex-1 truncate">
                         {sessionLabel}
@@ -586,15 +623,17 @@ export function FloatingTopBar({
             <button
               type="button"
               onClick={() => setShowLogoutDialog(true)}
-              aria-label={t("header.logout.confirm", { defaultValue: "Sign out" })}
+              aria-label={t("header.logout.confirm", {
+                defaultValue: "Sign out",
+              })}
               title={t("header.logout.confirm", { defaultValue: "Sign out" })}
               className={cn(
-                "inline-flex items-center justify-center w-6 h-6 rounded-full text-zinc-500 hover:text-zinc-900 hover:bg-zinc-100 dark:text-zinc-400 dark:hover:text-zinc-100 dark:hover:bg-zinc-800",
+                "inline-flex h-6 w-6 items-center justify-center rounded-full text-zinc-500 hover:bg-zinc-100 hover:text-zinc-900 dark:text-zinc-400 dark:hover:bg-zinc-800 dark:hover:text-zinc-100",
                 MICRO_INTERACTION_CLASS,
                 FOCUS_RING_CLASS,
               )}
             >
-              <IconLogout className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+              <IconLogout className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
             </button>
           </div>
         </div>

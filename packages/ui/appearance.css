@@ -77,7 +77,8 @@
   /* --- Shared minimal message bubble surface --- */
   --chat-bubble: color-mix(in srgb, var(--card) 96%, var(--background));
   --chat-bubble-border: color-mix(in srgb, var(--border) 70%, transparent);
-  --chat-bubble-shadow: 0 1px 2px color-mix(in srgb, var(--foreground) 4%, transparent);
+  --chat-bubble-shadow: 0 1px 2px
+    color-mix(in srgb, var(--foreground) 4%, transparent);
   /* Role aliases keep the appearance panel backwards-compatible. */
   --chat-user-bubble: var(--chat-bubble);
   --chat-user-text: var(--foreground);
@@ -147,7 +148,11 @@ html.dark {
   --chat-alert-text: var(--md-sys-color-on-error-container);
   --chat-alert-icon: var(--md-sys-color-error);
   --chat-error-bubble: var(--md-sys-color-error-container);
-  --chat-error-border: color-mix(in srgb, var(--md-sys-color-error) 45%, transparent);
+  --chat-error-border: color-mix(
+    in srgb,
+    var(--md-sys-color-error) 45%,
+    transparent
+  );
   --chat-error-text: var(--md-sys-color-on-error-container);
   --page-grid-opacity: 0.07;
 }
@@ -343,7 +348,6 @@ kbd {
   color: var(--text-kbd);
 }
 
-
 /* =============================================================================
    ULTRA-MINIMAL PRODUCT POLISH
    One accent, quiet surfaces, hairline separation, 8px rhythm.
@@ -356,38 +360,63 @@ kbd {
   --leftbar-brand-bg: var(--background);
   --leftbar-brand-border: color-mix(in srgb, var(--border) 90%, transparent);
   --leftbar-item-text: var(--muted-foreground);
-  --leftbar-item-hover-bg: color-mix(in srgb, var(--foreground) 5%, transparent);
+  --leftbar-item-hover-bg: color-mix(
+    in srgb,
+    var(--foreground) 5%,
+    transparent
+  );
   --leftbar-item-hover-text: var(--foreground);
   --leftbar-item-active-bg: transparent;
   --leftbar-item-active-text: var(--foreground);
 
-  --chat-user-bubble: color-mix(in srgb, var(--card) 88%, var(--background));
-  --chat-user-border: color-mix(in srgb, var(--border) 86%, transparent);
-  --chat-user-shadow: none;
-  --chat-assistant-bubble: transparent;
-  --chat-assistant-border: transparent;
-  --chat-assistant-shadow: none;
+  --chat-surface:
+    radial-gradient(
+      ellipse at 50% -12%,
+      color-mix(in srgb, var(--card) 72%, transparent),
+      transparent 70%
+    ),
+    var(--background);
+  --chat-user-bubble: color-mix(in srgb, var(--card) 88%, transparent);
+  --chat-user-border: color-mix(in srgb, var(--border) 82%, transparent);
+  --chat-user-shadow: 0 1px 3px
+    color-mix(in srgb, var(--foreground) 7%, transparent);
+  --chat-assistant-bubble: color-mix(in srgb, var(--card) 90%, transparent);
+  --chat-assistant-border: color-mix(in srgb, var(--border) 76%, transparent);
+  --chat-assistant-shadow: 0 1px 3px
+    color-mix(in srgb, var(--foreground) 5%, transparent);
 
   --page-grid-opacity: 0;
 }
 
 html.dark {
-  --chat-user-bubble: color-mix(in srgb, var(--card) 88%, var(--background));
-  --chat-user-border: color-mix(in srgb, var(--border) 92%, transparent);
-  --chat-user-shadow: none;
+  --chat-surface:
+    radial-gradient(
+      ellipse at 50% -12%,
+      color-mix(in srgb, var(--card) 72%, transparent),
+      transparent 70%
+    ),
+    var(--background);
+  --chat-user-bubble: color-mix(in srgb, var(--card) 88%, transparent);
+  --chat-user-border: color-mix(in srgb, var(--border) 90%, transparent);
+  --chat-user-shadow:
+    0 1px 4px rgba(0, 0, 0, 0.28), inset 0 1px 0 rgba(255, 255, 255, 0.035);
+  --chat-assistant-bubble: color-mix(in srgb, var(--card) 76%, transparent);
+  --chat-assistant-border: color-mix(in srgb, var(--border) 76%, transparent);
+  --chat-assistant-shadow: 0 2px 8px rgba(0, 0, 0, 0.18);
 }
 
 [data-chat-bubble="user"] {
-  border-radius: 0.75rem;
-  padding: 0.625rem 0.75rem;
-  box-shadow: none;
+  border-radius: 1rem;
+  padding: 0.625rem 0.875rem;
+  box-shadow: var(--chat-user-shadow);
 }
 
 [data-chat-bubble="assistant"] {
-  border: 0;
-  border-left: 0;
-  border-radius: 0;
-  padding: 0;
+  border: 1px solid var(--chat-assistant-border);
+  border-left: 1px solid var(--chat-assistant-border);
+  border-radius: 1rem;
+  padding: 0.75rem 1rem;
+  box-shadow: var(--chat-assistant-shadow);
 }
 
 .miki-agent-output__header {
@@ -399,7 +428,7 @@ html.dark {
 }
 
 .miki-agent-output__identity {
-  color: var(--primary);
+  color: var(--foreground);
 }
 
 .miki-agent-output__state::before {

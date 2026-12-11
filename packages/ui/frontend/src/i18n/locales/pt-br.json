@@ -103,18 +103,6 @@
       "step3": "Preparando resposta…",
       "step4": "Quase lá…"
     },
-    "reasoningLabel": "Raciocínio",
-    "toolCallsLabel": "Chamadas de ferramentas",
-    "toolCallExplanationLabel": "Nota da chamada",
-    "toolCallFunctionLabel": "Resumo da chamada",
-    "toolCallArgumentsLabel": "Argumentos",
-    "showAssistantDetails": "Raciocínio e chamadas de ferramentas",
-    "assistantDetailVisibility": {
-      "none": "Não mostrar nenhum",
-      "thought": "Mostrar apenas raciocínio",
-      "toolCalls": "Mostrar apenas chamadas de ferramentas",
-      "all": "Mostrar ambos"
-    },
     "toolLabel": "Ferramenta",
     "codeLabel": "Código",
     "copyMessage": "Copiar mensagem",
@@ -253,7 +241,6 @@
       "oauth": "OAuth",
       "local": "Local"
     },
-    "assistantDetailMenuTitle": "Detalhes da resposta",
     "delivery": {
       "processing": "Miki está processando esta solicitação.",
       "processingActivity": "Miki está trabalhando; esta mensagem será lida após a etapa atual ({{activity}}).",

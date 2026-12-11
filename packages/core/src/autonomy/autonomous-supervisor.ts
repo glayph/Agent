@@ -442,6 +442,12 @@ export class AutonomousSupervisor {
   private ambientObservationTimeoutMs = 0;
   // Provider health: consecutive failed decisions/runs and the circuit state.
   private failureStreak = 0;
+  /** Consecutive idle decisions that queued no work; drives the growing quiet-period gap. */
+  private idleDecisionStreak = 0;
+  /** World signature at the last empty idle decision; a different signature means something happened, so the gap resets. */
+  private idleDecisionSignature = "";
+  /** Rolling one-hour token usage of idle decisions (see ambient_token_budget_per_hour). */
+  private ambientTokenWindow: { startedAt: number; tokens: number } = { startedAt: 0, tokens: 0 };
   private circuitOpen = false;
   private lastFailure: { kind: FailureKind; message: string; at: string } | null = null;
   private lastSuccessAt: string | null = null;
@@ -803,6 +809,9 @@ export class AutonomousSupervisor {
     // Reasoning level for background runs (ambient decisions and goals). Empty leaves the provider default.
     const thinkingLevelRaw = String(proactive.thinking_level ?? "adaptive").trim().toLowerCase();
     const thinkingLevel = ["adaptive", "auto", "off", "low", "medium", "high"].includes(thinkingLevelRaw) ? thinkingLevelRaw : "adaptive";
+    // Idle "is there anything worth doing?" decisions are routine: they default to low reasoning. Goals keep thinking_level.
+    const ambientThinkingRaw = String(proactive.ambient_thinking_level ?? "low").trim().toLowerCase();
+    const ambientThinkingLevel = ["adaptive", "auto", "off", "low", "medium", "high"].includes(ambientThinkingRaw) ? ambientThinkingRaw : "low";
     // One ambient decision may take at most this long; a hung one (slot wait, planner, notification) is aborted and replaced.
     const decisionMaxSeconds = Math.max(30, Math.min(3_600, Number(proactive.decision_max_seconds ?? 300) || 300));
     // A chat message whose turn is no longer alive stops holding background work after this grace (seconds).
@@ -813,6 +822,14 @@ export class AutonomousSupervisor {
     const retryMaxMs = Math.max(retryBaseMs, Math.min(86_400_000, Number(concurrency.retryMaxDelayMs ?? 180_000) || 180_000));
     const failureBackoffBaseSeconds = Math.max(1, Math.min(3600, Number(proactive.failure_backoff_base_seconds ?? retryBaseMs / 1000) || retryBaseMs / 1000));
     const failureBackoffMaxSeconds = Math.max(failureBackoffBaseSeconds, Math.min(86_400, Number(proactive.failure_backoff_max_seconds ?? retryMaxMs / 1000) || retryMaxMs / 1000));
+    // A rate-limit / quota failure does not clear in a minute. Retrying it every 30-60 s keeps the quota window
+    // busy and delays recovery, so these failures back off much further (default 30 min, up to a day).
+    const quotaBackoffMaxSeconds = Math.max(failureBackoffMaxSeconds, Math.min(86_400, Number(proactive.quota_backoff_max_seconds ?? 1800) || 1800));
+    // Quiet autonomy: while nothing changes, the gap between idle decisions grows (decision_interval x idle_backoff_multiplier^n)
+    // up to this ceiling. Any event (message, goal, schedule, config change) wakes the agent at once and resets the gap.
+    const idleDecisionMaxSeconds = Math.max(decisionIntervalSeconds, Math.min(86_400, Number(proactive.idle_decision_max_seconds ?? 1800) || 1800));
+    // Rolling one-hour token budget for IDLE decisions only (0 = unlimited). Goals, chat and event-driven decisions are never throttled by it.
+    const ambientTokenBudgetPerHour = Math.max(0, Math.min(1_000_000_000, Math.floor(Number(proactive.ambient_token_budget_per_hour ?? 600_000)) || 0));
     // Unlimited work is an explicit owner setting, not a hard-coded runtime choice.
     // The default config currently opts in; installations that set it false receive
     // finite per-cycle and durable-goal budgets below.
@@ -909,6 +926,9 @@ export class AutonomousSupervisor {
       minPollSeconds,
       maxPollSeconds,
       idleBackoffMultiplier,
+      idleDecisionMaxSeconds,
+      ambientTokenBudgetPerHour,
+      quotaBackoffMaxSeconds,
       decisionIntervalSeconds,
       failureThreshold,
       modelRetryMs,
@@ -924,6 +944,7 @@ export class AutonomousSupervisor {
       foregroundYieldSeconds,
       timezone,
       thinkingLevel,
+      ambientThinkingLevel,
       decisionMaxSeconds,
       foregroundOrphanGraceSeconds,
       failureBackoffBaseSeconds,
@@ -2271,7 +2292,7 @@ export class AutonomousSupervisor {
     }
     if (!this.circuitOpen && this.failureStreak >= config.failureThreshold) {
       this.circuitOpen = true;
-      const waitSeconds = Math.min(config.failureBackoffMaxSeconds, config.failureBackoffBaseSeconds * Math.pow(2, this.failureStreak - 1));
+      const waitSeconds = this.providerBackoffSeconds(config, kind, this.failureStreak);
       void this.notifySafe({
         event: { type: "background_autonomy_degraded", consecutive_failures: this.failureStreak, failure_kind: kind, error: truncate(message, 300), next_attempt_in_seconds: Math.round(waitSeconds), interactive_chat_affected: false },
         detail: truncate(message, 300),
@@ -2439,7 +2460,8 @@ export class AutonomousSupervisor {
 
   /** Exponential delay before retrying a goal whose run failed for environmental reasons. */
   private infraRetrySeconds(config: ReturnType<AutonomousSupervisor["config"]>, retryExhausted = false): number {
-    const exponential = Math.min(config.failureBackoffMaxSeconds, Math.max(config.retryBackoffSeconds, config.failureBackoffBaseSeconds * Math.pow(2, Math.max(0, this.failureStreak - 1))));
+    const cap = this.lastFailure?.kind === "rate_limit" ? config.quotaBackoffMaxSeconds : config.failureBackoffMaxSeconds;
+    const exponential = Math.min(cap, Math.max(config.retryBackoffSeconds, this.providerBackoffSeconds(config, this.lastFailure?.kind, this.failureStreak)));
     // The in-run retry ceiling was already spent: do not hammer an unavailable model, wait a short while, then try again.
     return retryExhausted ? Math.max(exponential, MODEL_RETRY_EXHAUSTED_BACKOFF_SECONDS) : exponential;
   }
@@ -2713,18 +2735,66 @@ export class AutonomousSupervisor {
   }
 
   /** Milliseconds until the next ambient decision is allowed (0 = due now). */
+  /**
+   * Seconds to wait after `streak` consecutive provider failures. Rate-limit/quota failures start at one minute and
+   * double up to quota_backoff_max_seconds; every other failure keeps the short failure_backoff_max_seconds cap.
+   */
+  private providerBackoffSeconds(config: ReturnType<AutonomousSupervisor["config"]>, kind: FailureKind | undefined, streak: number): number {
+    const exponent = Math.max(0, Math.min(streak, 20) - 1);
+    if (kind === "rate_limit") {
+      return Math.min(config.quotaBackoffMaxSeconds, Math.max(60, config.failureBackoffBaseSeconds) * Math.pow(2, exponent));
+    }
+    return Math.min(config.failureBackoffMaxSeconds, config.failureBackoffBaseSeconds * Math.pow(2, exponent));
+  }
+
+  /** Gap between idle decisions: grows while the agent keeps finding nothing to do, resets on any event. */
+  private idleDecisionGapSeconds(config: ReturnType<AutonomousSupervisor["config"]>): number {
+    const grown = config.decisionIntervalSeconds * Math.pow(config.idleBackoffMultiplier, Math.min(this.idleDecisionStreak, 12));
+    return Math.min(config.idleDecisionMaxSeconds, grown);
+  }
+
+  private idleWorldSignature(config: ReturnType<AutonomousSupervisor["config"]>): string {
+    try {
+      const chat = this.options.db.prepare("SELECT COUNT(*) AS n, MAX(created_at) AS at FROM chat_messages").get() as { n?: number; at?: string | null } | undefined;
+      return `${this.ambientWorkStateFingerprint(config)}|${chat?.n ?? 0}|${chat?.at ?? ""}`;
+    } catch {
+      return "";
+    }
+  }
+
+  /** Milliseconds until the idle-decision token budget window frees up; 0 when under budget or unlimited. */
+  private ambientBudgetWaitMs(config: ReturnType<AutonomousSupervisor["config"]>): number {
+    if (config.ambientTokenBudgetPerHour <= 0) return 0;
+    const windowMs = 3_600_000;
+    const now = Date.now();
+    if (now - this.ambientTokenWindow.startedAt >= windowMs) return 0;
+    return this.ambientTokenWindow.tokens >= config.ambientTokenBudgetPerHour
+      ? Math.max(0, this.ambientTokenWindow.startedAt + windowMs - now)
+      : 0;
+  }
+
+  private recordAmbientTokens(tokens: number): void {
+    if (!Number.isFinite(tokens) || tokens <= 0) return;
+    const now = Date.now();
+    if (now - this.ambientTokenWindow.startedAt >= 3_600_000) this.ambientTokenWindow = { startedAt: now, tokens: 0 };
+    this.ambientTokenWindow.tokens += tokens;
+  }
+
   private ambientDueInMs(config: ReturnType<AutonomousSupervisor["config"]>): number {
     // Provider backoff always wins over event/configuration wakes. Base this on
     // the actual failure timestamp, not ambientLastAt: forceAmbient may clear
     // the quiet-period timestamp but must never turn an outage into a retry storm.
     const lastFailureMs = this.lastFailure?.at ? Date.parse(this.lastFailure.at) : Number.NaN;
     if (this.failureStreak > 0 && Number.isFinite(lastFailureMs)) {
-      const waitSeconds = Math.min(config.failureBackoffMaxSeconds, config.failureBackoffBaseSeconds * Math.pow(2, this.failureStreak - 1));
+      const waitSeconds = this.providerBackoffSeconds(config, this.lastFailure?.kind, this.failureStreak);
       const remaining = Math.max(0, lastFailureMs + waitSeconds * 1000 - Date.now());
       if (remaining > 0) return remaining;
     }
     if (this.ambientWakeRequested || this.ambientLastAt === 0) return 0;
-    return Math.max(0, this.ambientLastAt + config.decisionIntervalSeconds * 1000 - Date.now());
+    if (this.idleDecisionStreak > 0 && this.idleWorldSignature(config) !== this.idleDecisionSignature) this.idleDecisionStreak = 0;
+    const budgetWaitMs = this.ambientBudgetWaitMs(config);
+    const gapMs = this.idleDecisionGapSeconds(config) * 1000;
+    return Math.max(budgetWaitMs, this.ambientLastAt + gapMs - Date.now(), 0);
   }
 
   /**
@@ -2739,6 +2809,7 @@ export class AutonomousSupervisor {
     // ambientDueInMs() still gives provider recovery/backoff priority.
     this.ambientLastAt = Date.now();
     this.ambientWakeRequested = true;
+    this.idleDecisionStreak = 0;
   }
 
   /**
@@ -3428,7 +3499,7 @@ export class AutonomousSupervisor {
       const suppressed = db.prepare("SELECT interaction_key, state_key, updated_at FROM autonomy_ambient_suppression WHERE singleton = 1")
         .get() as { interaction_key?: string; state_key?: string; updated_at?: string } | undefined;
       const suppressedAtMs = suppressed?.updated_at ? Date.parse(suppressed.updated_at) : Number.NaN;
-      const suppressionWindowMs = Math.max(config.decisionIntervalSeconds * 1000, 300_000);
+      const suppressionWindowMs = Math.max(this.idleDecisionGapSeconds(config) * 1000, 300_000);
       if (
         suppressed?.interaction_key === interactionKey
         && suppressed?.state_key === suppressionStateKey
@@ -3514,16 +3585,17 @@ ${recentChat.map((row) => `${row.role}: ${truncate(row.content, 800)}`).join("\n
       const signal = AbortSignal.any(signals);
       const releaseSlot = await this.options.acquireExecutionSlot?.(id, signal, (error) => admissionController.abort(error));
       try {
-        const plan = await this.planAutonomousRun(promptText, tools, bgModel, signal);
+        // An idle decision ("is there anything worth doing?") is not a multi-step task: a separate planner LLM
+        // call before every decision only adds cost and latency. Goals that the decision queues are planned when they run.
         return await this.options.agent.run({
         runId: id,
         history: [{ role: "user", content: promptText }],
         goal: promptText,
         ...(bgModel ? { model: bgModel } : {}),
-        ...(plan ? { plan } : {}),
+        plan: false as const,
         retryTransient: this.modelRetryOptions(config),
         allowTools: true,
-        ...(config.thinkingLevel ? { thinkingLevel: config.thinkingLevel } : {}),
+        ...(config.ambientThinkingLevel ? { thinkingLevel: config.ambientThinkingLevel } : {}),
         ...(!config.unlimitedBudgetsRequested ? {
           maxToolCalls: Math.min(config.maxActions, config.maxToolCallsPerGoalCycle),
           maxTotalTokens: config.maxTokensPerCycle,
@@ -3557,6 +3629,7 @@ ${recentChat.map((row) => `${row.role}: ${truncate(row.content, 800)}`).join("\n
     };
     try {
       let result = await runOnce(prompt, runId);
+      this.recordAmbientTokens(Number(result.usage?.totalTokens ?? 0));
       if (result.status === "cancelled" || this.loopAbort?.signal.aborted) {
         // Preempted by chat or cancelled by the stall watchdog: that is not a reason to go quiet; decide again soon.
         if (!this.loopAbort?.signal.aborted) this.ambientWakeRequested = true;
@@ -3579,6 +3652,7 @@ ${recentChat.map((row) => `${row.role}: ${truncate(row.content, 800)}`).join("\n
         this.options.log("Ambient decision returned nothing; asking once more with a strict prompt.");
         const strict = `${prompt}\n\nYour previous reply was empty. Re-evaluate the current context: either call autonomy_propose_goal for useful work that needs execution, record a genuinely useful discovery with autonomy_share_discovery, send one meaningful owner update with autonomy_send_message, or briefly state that no useful action is currently available. Do not invent work.`;
         result = await runOnce(strict, `${runId}-retry`);
+        this.recordAmbientTokens(Number(result.usage?.totalTokens ?? 0));
         if (result.status === "cancelled" || this.loopAbort?.signal.aborted) {
           if (!this.loopAbort?.signal.aborted) this.ambientWakeRequested = true;
           return false;
@@ -3594,9 +3668,11 @@ ${recentChat.map((row) => `${row.role}: ${truncate(row.content, 800)}`).join("\n
         this.scheduleAmbientFollowUp();
         this.options.db.prepare("DELETE FROM autonomy_ambient_suppression WHERE singleton = 1").run();
       } else {
-        // No new work was queued: wait for the configured decision_interval_seconds (and suppress identical idle loops)
-        // instead of tight-looping LLM calls every min_poll_seconds.
+        // No new work was queued: wait for the idle gap (decision_interval_seconds, growing while nothing happens)
+        // and suppress identical idle loops instead of tight-looping LLM calls every min_poll_seconds.
         this.ambientLastAt = Date.now();
+        this.idleDecisionStreak = Math.min(this.idleDecisionStreak + 1, 12);
+        this.idleDecisionSignature = this.idleWorldSignature(config);
         this.options.db.prepare(`
           INSERT INTO autonomy_ambient_suppression(singleton, interaction_key, state_key, updated_at) VALUES(1,?,?,?)
           ON CONFLICT(singleton) DO UPDATE SET interaction_key=excluded.interaction_key, state_key=excluded.state_key, updated_at=excluded.updated_at
@@ -3772,6 +3848,8 @@ ${recentChat.map((row) => `${row.role}: ${truncate(row.content, 800)}`).join("\n
    * previously-unconfigured agent can retry without waiting for backoff.
    */
   wake(options: { forceAmbient?: boolean } = {}): void {
+    // An event arrived: the quiet-period gap starts over.
+    this.idleDecisionStreak = 0;
     if (options.forceAmbient) this.ambientLastAt = 0;
     this.ambientWakeRequested = true;
     this.wakeRequested = true;

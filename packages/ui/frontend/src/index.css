@@ -157,12 +157,15 @@
   /* Bubble and alert-text/icon colors live in packages/ui/appearance.css now. */
   --chat-agent-bubble: transparent;
   --chat-agent-border: transparent;
-  --chat-composer-bg: var(--card);
-  --chat-composer-border: var(--border);
-  --chat-composer-focus-border: var(--primary);
-  --chat-composer-shadow: 0 6px 24px rgba(0, 0, 0, 0.06);
-  --chat-composer-focus-shadow: 0 0 0 3px
-    color-mix(in srgb, var(--primary) 16%, transparent);
+  --chat-composer-bg: color-mix(in srgb, var(--card) 95%, transparent);
+  --chat-composer-border: color-mix(in srgb, var(--border) 82%, transparent);
+  --chat-composer-focus-border: var(--foreground);
+  --chat-composer-shadow:
+    0 1px 3px rgba(20, 30, 48, 0.07), 0 8px 24px rgba(20, 30, 48, 0.045),
+    inset 0 1px 0 rgba(255, 255, 255, 0.72);
+  --chat-composer-focus-shadow:
+    0 0 0 3px color-mix(in srgb, var(--foreground) 10%, transparent),
+    var(--chat-composer-shadow);
   --chat-bubble-label: #686864;
   --chat-bubble-meta: #777771;
   --chat-alert-bg: #fff8df;
@@ -224,12 +227,15 @@
   /* Bubble and alert-text/icon colors live in packages/ui/appearance.css now. */
   --chat-agent-bubble: transparent;
   --chat-agent-border: transparent;
-  --chat-composer-bg: var(--card);
-  --chat-composer-border: var(--border);
-  --chat-composer-focus-border: var(--primary);
-  --chat-composer-shadow: 0 8px 28px rgba(0, 0, 0, 0.36);
-  --chat-composer-focus-shadow: 0 0 0 3px
-    color-mix(in srgb, var(--primary) 22%, transparent);
+  --chat-composer-bg: color-mix(in srgb, var(--card) 92%, transparent);
+  --chat-composer-border: color-mix(in srgb, var(--border) 88%, transparent);
+  --chat-composer-focus-border: var(--foreground);
+  --chat-composer-shadow:
+    0 1px 3px rgba(0, 0, 0, 0.3), 0 8px 24px rgba(0, 0, 0, 0.2),
+    inset 0 1px 0 rgba(255, 255, 255, 0.04);
+  --chat-composer-focus-shadow:
+    0 0 0 3px color-mix(in srgb, var(--foreground) 12%, transparent),
+    var(--chat-composer-shadow);
   --chat-bubble-label: #27272a;
   --chat-bubble-meta: #71717a;
   --chat-alert-bg: #1c1402;
@@ -458,35 +464,60 @@
 /* =============================================================================
    SHADOW RESET — Use strategic shadows, not generic utility shadows
    ============================================================================= */
-:where(.shadow-xs, .shadow-sm):not([data-floating-sidebar="true"] *):not([data-floating-topbar="true"] *) {
+:where(.shadow-xs, .shadow-sm):not([data-floating-sidebar="true"] *):not(
+    [data-floating-topbar="true"] *
+  ) {
   box-shadow: 0 1px 2px rgba(0, 0, 0, 0.06) !important;
 }
-:where(.shadow-md):not([data-floating-sidebar="true"] *):not([data-floating-topbar="true"] *) {
+:where(.shadow-md):not([data-floating-sidebar="true"] *):not(
+    [data-floating-topbar="true"] *
+  ) {
   box-shadow: 0 2px 8px rgba(0, 0, 0, 0.08) !important;
 }
-:where(.shadow-lg):not([data-floating-sidebar="true"] *):not([data-floating-topbar="true"] *) {
+:where(.shadow-lg):not([data-floating-sidebar="true"] *):not(
+    [data-floating-topbar="true"] *
+  ) {
   box-shadow: 0 4px 16px rgba(0, 0, 0, 0.1) !important;
 }
-:where(.shadow-xl):not([data-floating-sidebar="true"] *):not([data-floating-topbar="true"] *) {
+:where(.shadow-xl):not([data-floating-sidebar="true"] *):not(
+    [data-floating-topbar="true"] *
+  ) {
   box-shadow: 0 8px 32px rgba(0, 0, 0, 0.12) !important;
 }
-:where(.shadow-2xl):not([data-floating-sidebar="true"] *):not([data-floating-topbar="true"] *) {
+:where(.shadow-2xl):not([data-floating-sidebar="true"] *):not(
+    [data-floating-topbar="true"] *
+  ) {
   box-shadow: 0 16px 48px rgba(0, 0, 0, 0.14) !important;
 }
 
-.dark :where(.shadow-xs, .shadow-sm):not([data-floating-sidebar="true"] *):not([data-floating-topbar="true"] *) {
+.dark
+  :where(.shadow-xs, .shadow-sm):not([data-floating-sidebar="true"] *):not(
+    [data-floating-topbar="true"] *
+  ) {
   box-shadow: 0 1px 3px rgba(0, 0, 0, 0.24) !important;
 }
-.dark :where(.shadow-md):not([data-floating-sidebar="true"] *):not([data-floating-topbar="true"] *) {
+.dark
+  :where(.shadow-md):not([data-floating-sidebar="true"] *):not(
+    [data-floating-topbar="true"] *
+  ) {
   box-shadow: 0 2px 10px rgba(0, 0, 0, 0.32) !important;
 }
-.dark :where(.shadow-lg):not([data-floating-sidebar="true"] *):not([data-floating-topbar="true"] *) {
+.dark
+  :where(.shadow-lg):not([data-floating-sidebar="true"] *):not(
+    [data-floating-topbar="true"] *
+  ) {
   box-shadow: 0 4px 20px rgba(0, 0, 0, 0.4) !important;
 }
-.dark :where(.shadow-xl):not([data-floating-sidebar="true"] *):not([data-floating-topbar="true"] *) {
+.dark
+  :where(.shadow-xl):not([data-floating-sidebar="true"] *):not(
+    [data-floating-topbar="true"] *
+  ) {
   box-shadow: 0 8px 36px rgba(0, 0, 0, 0.48) !important;
 }
-.dark :where(.shadow-2xl):not([data-floating-sidebar="true"] *):not([data-floating-topbar="true"] *) {
+.dark
+  :where(.shadow-2xl):not([data-floating-sidebar="true"] *):not(
+    [data-floating-topbar="true"] *
+  ) {
   box-shadow: 0 16px 60px rgba(0, 0, 0, 0.56) !important;
 }
 
@@ -728,8 +759,16 @@ select:focus-visible {
   min-height: 100svh;
   overflow: hidden;
   background:
-    radial-gradient(ellipse at 76% 50%, rgb(177 101 39 / 0.12), transparent 34rem),
-    radial-gradient(ellipse at 8% 100%, rgb(137 75 34 / 0.09), transparent 35rem),
+    radial-gradient(
+      ellipse at 76% 50%,
+      rgb(177 101 39 / 0.12),
+      transparent 34rem
+    ),
+    radial-gradient(
+      ellipse at 8% 100%,
+      rgb(137 75 34 / 0.09),
+      transparent 35rem
+    ),
     #0c0c0e;
   color: #f4f1eb;
 }
@@ -759,8 +798,18 @@ select:focus-visible {
   inset: 0;
   pointer-events: none;
   background:
-    linear-gradient(115deg, rgb(10 10 12 / 0.48), rgb(10 10 12 / 0.16) 55%, rgb(10 10 12 / 0.45)),
-    linear-gradient(180deg, rgb(10 10 12 / 0.2), transparent 38%, rgb(10 10 12 / 0.28));
+    linear-gradient(
+      115deg,
+      rgb(10 10 12 / 0.48),
+      rgb(10 10 12 / 0.16) 55%,
+      rgb(10 10 12 / 0.45)
+    ),
+    linear-gradient(
+      180deg,
+      rgb(10 10 12 / 0.2),
+      transparent 38%,
+      rgb(10 10 12 / 0.28)
+    );
 }
 
 .launcher-auth-frame {
@@ -804,7 +853,9 @@ select:focus-visible {
   border-radius: 13px;
   background: linear-gradient(145deg, #f0bd7e, #d7853d);
   color: #241407;
-  box-shadow: 0 5px 24px rgb(204 125 56 / 0.16), inset 0 1px 0 rgb(255 255 255 / 0.32);
+  box-shadow:
+    0 5px 24px rgb(204 125 56 / 0.16),
+    inset 0 1px 0 rgb(255 255 255 / 0.32);
 }
 
 .launcher-auth-wordmark {
@@ -866,7 +917,9 @@ select:focus-visible {
     inset 0 1px 0 rgb(255 255 255 / 0.055) !important;
   backdrop-filter: blur(28px) saturate(1.08);
   -webkit-backdrop-filter: blur(28px) saturate(1.08);
-  transition: border-color 180ms ease, box-shadow 180ms ease;
+  transition:
+    border-color 180ms ease,
+    box-shadow 180ms ease;
 }
 
 [data-launcher-auth-card="true"]:hover {
@@ -928,7 +981,10 @@ select:focus-visible {
   color: #f9f6f0 !important;
   font-size: 14px !important;
   box-shadow: inset 0 1px 1px rgb(0 0 0 / 0.12) !important;
-  transition: border-color 160ms ease, background 160ms ease, box-shadow 160ms ease;
+  transition:
+    border-color 160ms ease,
+    background 160ms ease,
+    box-shadow 160ms ease;
 }
 
 .launcher-auth-password-wrap .launcher-auth-input {
@@ -969,7 +1025,9 @@ select:focus-visible {
   background: transparent;
   color: rgb(244 241 235 / 0.52);
   cursor: pointer;
-  transition: background 150ms ease, color 150ms ease;
+  transition:
+    background 150ms ease,
+    color 150ms ease;
 }
 
 .launcher-auth-reveal svg {
@@ -998,13 +1056,20 @@ select:focus-visible {
   color: #211307 !important;
   font-size: 14px !important;
   font-weight: 650 !important;
-  box-shadow: 0 8px 22px rgb(196 112 43 / 0.12), inset 0 1px 0 rgb(255 255 255 / 0.38);
-  transition: transform 150ms ease, filter 150ms ease, box-shadow 150ms ease;
+  box-shadow:
+    0 8px 22px rgb(196 112 43 / 0.12),
+    inset 0 1px 0 rgb(255 255 255 / 0.38);
+  transition:
+    transform 150ms ease,
+    filter 150ms ease,
+    box-shadow 150ms ease;
 }
 
 .launcher-auth-submit:hover:not(:disabled) {
   filter: brightness(1.06);
-  box-shadow: 0 10px 28px rgb(196 112 43 / 0.2), inset 0 1px 0 rgb(255 255 255 / 0.42);
+  box-shadow:
+    0 10px 28px rgb(196 112 43 / 0.2),
+    inset 0 1px 0 rgb(255 255 255 / 0.42);
   transform: translateY(-1px);
 }
 
@@ -1373,7 +1438,6 @@ select:focus-visible {
   .app-background::after {
     animation: none !important;
   }
-
 }
 
 /* =============================================================================
@@ -1851,13 +1915,30 @@ body,
   box-shadow: none;
 }
 
-[data-chat-bubble="assistant"] {
-  border-color: transparent !important;
-  border-left-color: color-mix(in srgb, var(--primary) 62%, transparent) !important;
-  background: transparent !important;
+[data-chat-bubble="assistant"]:not([data-chat-kind="error"]) {
+  border-color: var(--chat-assistant-border) !important;
+  border-left-color: var(--chat-assistant-border) !important;
+  background: var(--chat-assistant-bubble) !important;
   color: var(--chat-assistant-text);
-  box-shadow: none !important;
-  border-radius: 0.25rem !important;
+  box-shadow: var(--chat-assistant-shadow) !important;
+  border-radius: 1rem !important;
+  padding: 0.875rem 1rem !important;
+  -webkit-backdrop-filter: blur(12px) saturate(1.18);
+  backdrop-filter: blur(12px) saturate(1.18);
+}
+
+[data-chat-bubble="assistant"][data-chat-kind="error"] {
+  border-color: var(--chat-error-border) !important;
+  border-left-color: var(--chat-error-border) !important;
+  background: var(--chat-error-bubble) !important;
+  color: var(--chat-error-text) !important;
+  border-radius: 1rem !important;
+  padding: 0.875rem 1rem !important;
+}
+
+[data-chat-bubble="user"] {
+  -webkit-backdrop-filter: blur(12px) saturate(1.18);
+  backdrop-filter: blur(12px) saturate(1.18);
 }
 
 [data-chat-bubble="assistant"] [data-chat-message-actions] {
@@ -1880,9 +1961,12 @@ body,
 /* Keep bespoke route shells visually aligned with the primary rail. */
 [data-app-shell="content"] > main > header,
 [data-app-shell="content"] > main > div > header {
-  background: var(--card);
-  border-color: var(--border);
+  background: transparent !important;
+  border-color: transparent !important;
   color: var(--foreground);
+  box-shadow: none !important;
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
 }
 
 @media (max-width: 639px) {
@@ -2048,7 +2132,6 @@ body,
   border-color: color-mix(in srgb, var(--ring) 55%, var(--border));
 }
 
-
 /* =============================================================================
    PRINCIPAL UI / UX POLISH — shared authenticated shell
    ============================================================================= */
@@ -2188,7 +2271,7 @@ body {
 }
 
 [data-workspace-shell="true"] {
-  background: var(--background);
+  background: var(--chat-surface);
 }
 
 [data-chat-header="true"] {
@@ -2218,9 +2301,29 @@ body {
   padding-inline: 0.5rem;
 }
 
-/* Composer: compact panel, not a large pill. */
+/* iOS-inspired translucent composer surface with safe, restrained focus. */
+.chat-composer-surface {
+  background: var(--chat-composer-bg);
+  border-color: var(--chat-composer-border);
+  box-shadow: var(--chat-composer-shadow);
+  -webkit-backdrop-filter: blur(16px) saturate(1.2);
+  backdrop-filter: blur(16px) saturate(1.2);
+  transition:
+    border-color 180ms ease,
+    box-shadow 180ms ease;
+}
+
+.chat-composer-surface:focus-within {
+  border-color: color-mix(
+    in srgb,
+    var(--chat-composer-focus-border) 35%,
+    var(--chat-composer-border)
+  );
+  box-shadow: var(--chat-composer-focus-shadow);
+}
+
 [data-chat-composer-controls="true"] {
-  min-height: 2.5rem;
+  min-height: 0;
 }
 
 [data-chat-composer-controls="true"] textarea {
@@ -2235,6 +2338,12 @@ body {
 [data-chat-composer-controls="true"] > button,
 [data-chat-composer-controls="true"] [data-slot="button"] {
   box-shadow: none !important;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .chat-composer-surface {
+    transition: none;
+  }
 }
 
 [data-chat-message="user"] {
@@ -2273,7 +2382,6 @@ body {
     max-width: 92%;
   }
 }
-
 
 /* =============================================================================
    EXECUTIVE PRODUCT POLISH — FINAL CASCADE
@@ -2371,7 +2479,9 @@ body {
   -webkit-line-clamp: 1;
   overflow: hidden;
   text-overflow: ellipsis;
-  transition: color 140ms var(--motion-ease-standard), -webkit-line-clamp 140ms var(--motion-ease-standard);
+  transition:
+    color 140ms var(--motion-ease-standard),
+    -webkit-line-clamp 140ms var(--motion-ease-standard);
 }
 
 [data-slot="field"]:hover [data-slot="field-description"],
@@ -2385,7 +2495,8 @@ body {
 [data-slot="select-trigger"] {
   background: var(--product-control-bg);
   border-color: var(--product-border-strong);
-  box-shadow: inset 0 1px 0 color-mix(in srgb, var(--foreground) 2%, transparent);
+  box-shadow: inset 0 1px 0
+    color-mix(in srgb, var(--foreground) 2%, transparent);
 }
 
 [data-slot="input"]:focus,
@@ -2447,7 +2558,11 @@ body {
   max-width: 62ch;
   font-size: 0.75rem !important;
   line-height: 1.45 !important;
-  color: color-mix(in srgb, var(--muted-foreground) 88%, transparent) !important;
+  color: color-mix(
+    in srgb,
+    var(--muted-foreground) 88%,
+    transparent
+  ) !important;
 }
 
 .miki-section-info {
@@ -2494,7 +2609,6 @@ pre {
   }
 }
 
-
 /* Sidebar navigation — full discovery on mobile, iconic rail on desktop. */
 .miki-sidebar__nav-label {
   font-size: 0.8125rem;
@@ -2521,7 +2635,8 @@ pre {
     height: 100svh;
   }
 
-  [data-slot="sheet-content"][data-mobile="true"] [data-slot="sidebar-content"] {
+  [data-slot="sheet-content"][data-mobile="true"]
+    [data-slot="sidebar-content"] {
     min-width: 0;
     overflow-x: hidden;
     overscroll-behavior: contain;
@@ -3051,7 +3166,11 @@ pre {
 /* Auth screens use the same semantic theme tokens as the rest of Miki. */
 .launcher-auth-shell {
   background:
-    radial-gradient(ellipse at 76% 50%, color-mix(in srgb, var(--md-sys-color-primary) 10%, transparent), transparent 34rem),
+    radial-gradient(
+      ellipse at 76% 50%,
+      color-mix(in srgb, var(--md-sys-color-primary) 10%, transparent),
+      transparent 34rem
+    ),
     var(--md-sys-color-background, #121212);
   color: var(--md-sys-color-on-background, #ffffff);
 }
@@ -3065,34 +3184,67 @@ pre {
   outline-color: var(--md-sys-color-primary, #4a9eff);
 }
 .launcher-auth-mark {
-  border-color: color-mix(in srgb, var(--md-sys-color-primary) 35%, transparent);
-  background: linear-gradient(145deg, var(--md-sys-color-primary), var(--md-sys-color-primary-hover, var(--md-sys-color-primary)));
+  border-color: color-mix(
+    in srgb,
+    var(--md-sys-color-primary) 35%,
+    transparent
+  );
+  background: linear-gradient(
+    145deg,
+    var(--md-sys-color-primary),
+    var(--md-sys-color-primary-hover, var(--md-sys-color-primary))
+  );
   color: var(--md-sys-color-on-primary, #041e49);
-  box-shadow: 0 5px 24px color-mix(in srgb, var(--md-sys-color-primary) 18%, transparent);
+  box-shadow: 0 5px 24px
+    color-mix(in srgb, var(--md-sys-color-primary) 18%, transparent);
 }
 .launcher-auth-language {
   border-color: var(--md-sys-color-outline, rgb(255 255 255 / 0.12)) !important;
-  background: color-mix(in srgb, var(--md-sys-color-surface) 78%, transparent) !important;
+  background: color-mix(
+    in srgb,
+    var(--md-sys-color-surface) 78%,
+    transparent
+  ) !important;
   color: var(--md-sys-color-on-surface-variant, #9e9e9e) !important;
 }
 .launcher-auth-language:hover {
-  border-color: color-mix(in srgb, var(--md-sys-color-primary) 55%, transparent) !important;
+  border-color: color-mix(
+    in srgb,
+    var(--md-sys-color-primary) 55%,
+    transparent
+  ) !important;
   color: var(--md-sys-color-on-surface, #ffffff) !important;
 }
 .launcher-auth-card[data-launcher-auth-card="true"],
 [data-launcher-auth-card="true"] {
   border-color: var(--md-sys-color-outline, rgb(255 255 255 / 0.12)) !important;
-  background: color-mix(in srgb, var(--md-sys-color-surface) 92%, transparent) !important;
+  background: color-mix(
+    in srgb,
+    var(--md-sys-color-surface) 92%,
+    transparent
+  ) !important;
   color: var(--md-sys-color-on-surface, #ffffff) !important;
 }
 [data-launcher-auth-card="true"]:hover {
-  border-color: color-mix(in srgb, var(--md-sys-color-primary) 35%, var(--md-sys-color-outline)) !important;
-  background: color-mix(in srgb, var(--md-sys-color-surface) 96%, transparent) !important;
+  border-color: color-mix(
+    in srgb,
+    var(--md-sys-color-primary) 35%,
+    var(--md-sys-color-outline)
+  ) !important;
+  background: color-mix(
+    in srgb,
+    var(--md-sys-color-surface) 96%,
+    transparent
+  ) !important;
 }
 .launcher-auth-input,
 [data-launcher-auth-card="true"] [data-slot="input"] {
   border-color: var(--md-sys-color-outline, rgb(255 255 255 / 0.12)) !important;
-  background: color-mix(in srgb, var(--md-sys-color-background) 75%, transparent) !important;
+  background: color-mix(
+    in srgb,
+    var(--md-sys-color-background) 75%,
+    transparent
+  ) !important;
   color: var(--md-sys-color-on-surface, #ffffff) !important;
 }
 .launcher-auth-input::placeholder,
@@ -3102,17 +3254,24 @@ pre {
 .launcher-auth-input:focus-visible,
 [data-launcher-auth-card="true"] [data-slot="input"]:focus-visible {
   border-color: var(--md-sys-color-primary, #4a9eff) !important;
-  box-shadow: 0 0 0 3px color-mix(in srgb, var(--md-sys-color-primary) 18%, transparent) !important;
+  box-shadow: 0 0 0 3px
+    color-mix(in srgb, var(--md-sys-color-primary) 18%, transparent) !important;
 }
 .launcher-auth-submit {
-  border-color: color-mix(in srgb, var(--md-sys-color-primary) 55%, transparent) !important;
+  border-color: color-mix(
+    in srgb,
+    var(--md-sys-color-primary) 55%,
+    transparent
+  ) !important;
   background: var(--md-sys-color-primary, #4a9eff) !important;
   color: var(--md-sys-color-on-primary, #041e49) !important;
-  box-shadow: 0 8px 22px color-mix(in srgb, var(--md-sys-color-primary) 16%, transparent);
+  box-shadow: 0 8px 22px
+    color-mix(in srgb, var(--md-sys-color-primary) 16%, transparent);
 }
 .launcher-auth-submit:hover:not(:disabled) {
   filter: brightness(1.08);
-  box-shadow: 0 10px 28px color-mix(in srgb, var(--md-sys-color-primary) 22%, transparent);
+  box-shadow: 0 10px 28px
+    color-mix(in srgb, var(--md-sys-color-primary) 22%, transparent);
 }
 .launcher-auth-submit:focus-visible {
   outline-color: var(--md-sys-color-primary, #4a9eff);
@@ -3129,7 +3288,11 @@ pre {
   filter: saturate(0.35);
 }
 .launcher-auth-backdrop {
-  background: linear-gradient(135deg, color-mix(in srgb, var(--md-sys-color-background) 65%, transparent), transparent 65%);
+  background: linear-gradient(
+    135deg,
+    color-mix(in srgb, var(--md-sys-color-background) 65%, transparent),
+    transparent 65%
+  );
 }
 
 /* =============================================================================
@@ -3154,7 +3317,11 @@ body,
 
 body {
   background:
-    radial-gradient(ellipse at 92% 0%, color-mix(in srgb, var(--primary) 4%, transparent), transparent 34rem),
+    radial-gradient(
+      ellipse at 92% 0%,
+      color-mix(in srgb, var(--primary) 4%, transparent),
+      transparent 34rem
+    ),
     var(--background);
 }
 
@@ -3164,8 +3331,14 @@ main[data-motion-surface="route"] > * {
 }
 
 @keyframes miki-route-enter {
-  from { opacity: 0.84; transform: translate3d(0, 5px, 0); }
-  to { opacity: 1; transform: translate3d(0, 0, 0); }
+  from {
+    opacity: 0.84;
+    transform: translate3d(0, 5px, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
 }
 
 /* Adaptive navigation rail: compact by default, expandable for focused work. */
@@ -3307,7 +3480,8 @@ main[data-motion-surface="route"] > * {
 }
 
 .group[data-state="expanded"] .miki-sidebar__nav-item.active {
-  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--primary) 12%, transparent);
+  box-shadow: inset 0 0 0 1px
+    color-mix(in srgb, var(--primary) 12%, transparent);
 }
 
 .group[data-state="expanded"] .miki-sidebar__nav-item.active::before {
@@ -3328,16 +3502,54 @@ main[data-motion-surface="route"] > * {
   contain: layout paint style;
 }
 
-/* Header, panels, forms and data views share one consistent visual language. */
+/* Page chrome stays transparent; its controls provide the visible affordance. */
 .page-header-surface,
 [data-miki-topbar="true"],
-[data-chat-header="true"] {
+[data-chat-header="true"],
+[data-drive-header="true"] {
   min-height: var(--app-topbar-height);
   height: var(--app-topbar-height);
-  border-color: color-mix(in srgb, var(--border) 76%, transparent) !important;
-  background: color-mix(in srgb, var(--background) 90%, transparent) !important;
-  backdrop-filter: blur(12px) saturate(1.15);
-  -webkit-backdrop-filter: blur(12px) saturate(1.15);
+  border-color: transparent !important;
+  background: transparent !important;
+  box-shadow: none !important;
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+}
+
+[data-page-header="true"] {
+  background: transparent !important;
+  border-color: transparent !important;
+  box-shadow: none !important;
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+}
+
+[data-floating-topbar="true"] button,
+[data-page-actions="true"] button,
+[data-drive-header="true"] button {
+  height: 2.25rem !important;
+  min-height: 2.25rem !important;
+}
+
+[data-floating-topbar="true"] button[data-size^="icon"],
+[data-page-actions="true"] button[data-size^="icon"],
+[data-floating-topbar="true"] button:has(> svg:only-child),
+[data-page-actions="true"] button:has(> svg:only-child),
+[data-drive-header="true"] button:has(> svg:only-child) {
+  width: 2.25rem !important;
+  padding-inline: 0 !important;
+}
+
+[data-floating-topbar="true"] button > svg,
+[data-page-actions="true"] button > svg,
+[data-drive-header="true"] button > svg {
+  width: 1rem !important;
+  height: 1rem !important;
+}
+
+[data-drive-header="true"] input {
+  height: 2.25rem !important;
+  min-height: 2.25rem !important;
 }
 
 .page-header-title {
@@ -3360,7 +3572,11 @@ main[data-motion-surface="route"] > * {
 }
 
 [data-miki-page] [data-slot="card"]:hover {
-  border-color: color-mix(in srgb, var(--primary) 22%, var(--border)) !important;
+  border-color: color-mix(
+    in srgb,
+    var(--primary) 22%,
+    var(--border)
+  ) !important;
   box-shadow: 0 4px 16px color-mix(in srgb, #000 5%, transparent) !important;
 }
 
@@ -3375,7 +3591,8 @@ main[data-motion-surface="route"] > * {
 
 [data-miki-page-body="true"] {
   scrollbar-width: thin;
-  scrollbar-color: color-mix(in srgb, var(--muted-foreground) 32%, transparent) transparent;
+  scrollbar-color: color-mix(in srgb, var(--muted-foreground) 32%, transparent)
+    transparent;
   overscroll-behavior: contain;
 }
 
@@ -3523,7 +3740,6 @@ main[data-motion-surface="route"] > * {
   }
 }
 
-
 .miki-loading-ring {
   width: 1.4rem;
   height: 1.4rem;
@@ -3535,19 +3751,30 @@ main[data-motion-surface="route"] > * {
 }
 
 @keyframes miki-loading-spin {
-  to { transform: rotate(360deg); }
+  to {
+    transform: rotate(360deg);
+  }
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .miki-loading-ring { animation: none; }
+  .miki-loading-ring {
+    animation: none;
+  }
 }
-
 
 /* Sidebar refresh: a calm, labelled control rail with clear route hierarchy. */
 .miki-sidebar {
   background:
-    radial-gradient(ellipse at 0 0, color-mix(in srgb, var(--primary) 6%, transparent), transparent 62%),
-    linear-gradient(180deg, color-mix(in srgb, var(--card) 98%, var(--primary) 2%), var(--background));
+    radial-gradient(
+      ellipse at 0 0,
+      color-mix(in srgb, var(--primary) 6%, transparent),
+      transparent 62%
+    ),
+    linear-gradient(
+      180deg,
+      color-mix(in srgb, var(--card) 98%, var(--primary) 2%),
+      var(--background)
+    );
   border-color: color-mix(in srgb, var(--border) 82%, transparent) !important;
   box-shadow: 8px 0 28px color-mix(in srgb, #000 4%, transparent);
 }
@@ -3574,7 +3801,11 @@ main[data-motion-surface="route"] > * {
   overflow: hidden;
   border: 1px solid color-mix(in srgb, var(--primary) 24%, var(--border));
   border-radius: 0.72rem;
-  background: color-mix(in srgb, var(--card) 90%, var(--primary) 10%) !important;
+  background: color-mix(
+    in srgb,
+    var(--card) 90%,
+    var(--primary) 10%
+  ) !important;
   box-shadow: 0 3px 10px color-mix(in srgb, var(--primary) 15%, transparent);
 }
 
@@ -3660,7 +3891,11 @@ main[data-motion-surface="route"] > * {
 
 .miki-sidebar__nav-item[data-labels="true"].active {
   border-color: color-mix(in srgb, var(--primary) 24%, var(--border));
-  background: linear-gradient(100deg, color-mix(in srgb, var(--primary) 14%, var(--card)), color-mix(in srgb, var(--primary) 7%, var(--card)));
+  background: linear-gradient(
+    100deg,
+    color-mix(in srgb, var(--primary) 14%, var(--card)),
+    color-mix(in srgb, var(--primary) 7%, var(--card))
+  );
   color: var(--primary);
   font-weight: 660;
   box-shadow: inset 0 1px 0 color-mix(in srgb, white 16%, transparent);
@@ -3825,7 +4060,10 @@ main[data-motion-surface="route"] > * {
   font-size: 0.8125rem;
   font-weight: 520;
   letter-spacing: -0.005em;
-  transition: background-color 140ms ease, border-color 140ms ease, color 140ms ease;
+  transition:
+    background-color 140ms ease,
+    border-color 140ms ease,
+    color 140ms ease;
 }
 
 .miki-sidebar__nav-item[data-labels="true"] svg {
@@ -3884,7 +4122,11 @@ main[data-motion-surface="route"] > * {
 }
 
 .miki-sidebar__footer {
-  border-top-color: color-mix(in srgb, var(--border) 72%, transparent) !important;
+  border-top-color: color-mix(
+    in srgb,
+    var(--border) 72%,
+    transparent
+  ) !important;
   padding: 0.625rem !important;
 }
 
@@ -3941,4 +4183,185 @@ main[data-motion-surface="route"] > * {
   .miki-sidebar__nav-item svg {
     transition: none !important;
   }
+}
+
+.floating-sidebar__logo-mark {
+  display: inline-flex;
+  width: 1.5rem;
+  height: 1.5rem;
+  flex: 0 0 1.5rem;
+  align-items: center;
+  justify-content: center;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--primary) 12%, var(--background));
+  color: var(--primary);
+}
+
+.floating-sidebar__status-corner {
+  position: absolute;
+  right: 0.25rem;
+  bottom: 0.25rem;
+  display: inline-flex;
+  padding: 2px;
+  border-radius: 999px;
+  background: var(--background);
+}
+
+.floating-sidebar__brand-copy,
+.floating-sidebar__toggle-chevron,
+.floating-sidebar__item-label {
+  display: none;
+}
+
+@media (max-width: 767px) {
+  [data-floating-topbar="true"] .floating-topbar__appearance,
+  [data-floating-topbar="true"] .floating-topbar__search {
+    display: none !important;
+  }
+
+  /* The shared top bar owns the mobile menu/status toggle on every route. */
+  [data-floating-sidebar="true"] {
+    top: max(0.75rem, env(safe-area-inset-top));
+    left: max(0.75rem, env(safe-area-inset-left));
+  }
+
+  [data-floating-sidebar="true"][data-mobile-brand-hidden="true"] {
+    display: none;
+  }
+
+  [data-floating-sidebar="true"][data-mobile-brand-hidden="true"][data-mobile-collapsed="false"] {
+    display: flex;
+    top: calc(max(0.75rem, env(safe-area-inset-top)) + 3.125rem + 0.5rem);
+  }
+
+  [data-floating-sidebar-nav="true"] {
+    max-height: 100dvh;
+    opacity: 1;
+    transform: translateY(0) scale(1);
+    transform-origin: top left;
+    transition:
+      max-height 240ms cubic-bezier(0.2, 0.8, 0.2, 1),
+      opacity 160ms ease,
+      transform 220ms cubic-bezier(0.2, 0.8, 0.2, 1);
+  }
+
+  [data-floating-sidebar="true"][data-mobile-collapsed="true"]
+    [data-floating-sidebar-nav="true"] {
+    max-height: 0;
+    overflow: hidden;
+    opacity: 0;
+    pointer-events: none;
+    transform: translateY(-0.5rem) scale(0.98);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .floating-sidebar__nav,
+  .floating-sidebar__toggle-chevron,
+  .floating-status-dot {
+    animation: none !important;
+    transition: none !important;
+  }
+}
+
+/* =============================================================================
+   PILL BAR — page headers share the top-right bar surface
+   (frosted, rounded-full, hairline border), in light and dark.
+   ============================================================================= */
+[data-page-header="true"][data-page-header="true"] {
+  border: 1px solid rgb(228 228 231 / 0.9) !important;
+  border-radius: 1.75rem !important;
+  background: rgb(255 255 255 / 0.95) !important;
+  box-shadow: 0 1px 2px 0 rgb(0 0 0 / 0.05) !important;
+  backdrop-filter: blur(12px) !important;
+  -webkit-backdrop-filter: blur(12px) !important;
+  height: auto !important;
+  min-height: 0 !important;
+}
+
+.dark [data-page-header="true"][data-page-header="true"] {
+  border-color: rgb(39 39 42 / 0.9) !important;
+  background: rgb(24 24 27 / 0.95) !important;
+}
+
+/* =============================================================================
+   CHAT COMPOSER TOOLBAR — circular, borderless controls on the pill surface
+   ============================================================================= */
+[data-chat-composer-toolbar="true"] button,
+[data-chat-composer-toolbar="true"] [data-slot="button"],
+[data-chat-composer-toolbar="true"] [data-slot="select-trigger"] {
+  border-color: transparent !important;
+  border-radius: 999px !important;
+  box-shadow: none !important;
+}
+
+[data-chat-composer-toolbar="true"] [data-slot="select-trigger"] {
+  background: transparent;
+  height: 2rem;
+}
+
+[data-chat-composer-toolbar="true"] [data-slot="select-trigger"]:hover,
+[data-chat-composer-toolbar="true"]
+  [data-slot="select-trigger"][data-state="open"] {
+  background: var(--muted);
+  color: var(--foreground);
+}
+
+[data-chat-composer-toolbar="true"] button:disabled {
+  opacity: 1;
+}
+
+[data-miki-page="chat"]
+  [data-slot="button"][data-variant="default"]:not(:disabled) {
+  background: var(--foreground) !important;
+  border-color: var(--foreground) !important;
+  color: var(--background) !important;
+  box-shadow: var(--shadow-xs);
+}
+
+[data-miki-page="chat"]
+  [data-slot="button"][data-variant="default"]:not(:disabled):hover {
+  background: color-mix(
+    in srgb,
+    var(--foreground) 88%,
+    var(--background)
+  ) !important;
+  border-color: color-mix(
+    in srgb,
+    var(--foreground) 88%,
+    var(--background)
+  ) !important;
+  color: var(--background) !important;
+}
+
+[data-miki-page="chat"]
+  [data-slot="button"]:not([data-variant="default"]):not(
+    [data-variant="destructive"]
+  ):not(:disabled):hover {
+  background: color-mix(in srgb, var(--foreground) 6%, transparent) !important;
+  color: var(--foreground) !important;
+}
+
+[data-chat-composer-toolbar="true"] [data-composer-action="send"] {
+  background: var(--foreground) !important;
+  color: var(--background) !important;
+}
+
+[data-chat-composer-toolbar="true"] [data-composer-action="send"]:hover {
+  background: color-mix(
+    in srgb,
+    var(--foreground) 88%,
+    var(--background)
+  ) !important;
+}
+
+[data-chat-composer-toolbar="true"] [data-composer-action="send-disabled"],
+[data-chat-composer-toolbar="true"] [data-composer-action="voice"] {
+  background: var(--muted) !important;
+  color: var(--muted-foreground) !important;
+}
+
+[data-chat-composer-toolbar="true"] [data-composer-action="voice"]:hover {
+  background: color-mix(in srgb, var(--foreground) 6%, transparent) !important;
+  color: var(--foreground) !important;
 }

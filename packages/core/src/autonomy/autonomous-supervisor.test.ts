@@ -1896,7 +1896,7 @@ describe("AutonomousSupervisor", () => {
       it("stops at share_max_per_day and resumes after 24 hours", async () => {
         config = { ...config, heartbeat: { ...(config.heartbeat as object), proactive: { enabled: true, decision_interval_seconds: 900, share_max_per_day: 1, share_min_gap_minutes: 0 } } };
         await share({ ...base, title: "Finding one" });
-        const second = await share({ ...base, title: "Finding two" });
+        const second = await share({ ...base, title: "Finding two" }, 1_900_000);
         expect(second).toMatchObject({ notified: false, queued: true });
         nowMs += 25 * 3_600_000;
         await (supervisor as any).flushPendingDiscovery((supervisor as any).config());
@@ -2160,6 +2160,21 @@ describe("AutonomousSupervisor", () => {
         }
         goals.update(goal.id, { status: "completed", statusReason: "test cleanup" });
       }
+    });
+
+    it("backs off quota failures far longer than other failures, and grows the idle gap while nothing happens", () => {
+      const sup = supervisor as any;
+      const cfg = sup.config();
+      expect(sup.providerBackoffSeconds(cfg, "rate_limit", 1)).toBeGreaterThanOrEqual(60);
+      expect(sup.providerBackoffSeconds(cfg, "rate_limit", 6)).toBeGreaterThan(sup.providerBackoffSeconds(cfg, "rate_limit", 1));
+      expect(sup.providerBackoffSeconds(cfg, "rate_limit", 20)).toBeLessThanOrEqual(cfg.quotaBackoffMaxSeconds);
+      expect(sup.providerBackoffSeconds(cfg, "timeout", 20)).toBeLessThanOrEqual(cfg.failureBackoffMaxSeconds);
+      sup.idleDecisionStreak = 0;
+      const base = sup.idleDecisionGapSeconds(cfg);
+      sup.idleDecisionStreak = 3;
+      expect(sup.idleDecisionGapSeconds(cfg)).toBeGreaterThan(base);
+      sup.idleDecisionStreak = 12;
+      expect(sup.idleDecisionGapSeconds(cfg)).toBeLessThanOrEqual(cfg.idleDecisionMaxSeconds);
     });
 
     it("uses one short bounded in-run retry before exponential failed-run backoff", () => {

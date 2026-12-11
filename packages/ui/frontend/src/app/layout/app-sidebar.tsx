@@ -18,8 +18,8 @@ import * as React from "react"
 import { useTranslation } from "react-i18next"
 
 import {
-  FloatingSidebar,
   type FloatingNavItem,
+  FloatingSidebar,
   type FloatingSidebarBrandStatus,
 } from "@/app/layout/floating-sidebar"
 import { useGateway } from "@/hooks/use-gateway"
@@ -28,7 +28,13 @@ function isActivePath(pathname: string, url: string): boolean {
   return pathname === url || (url !== "/" && pathname.startsWith(`${url}/`))
 }
 
-export function AppSidebar() {
+export function AppSidebar({
+  mobileNavigationOpen,
+  onMobileNavigationOpenChange,
+}: {
+  mobileNavigationOpen: boolean
+  onMobileNavigationOpenChange: (open: boolean) => void
+}) {
   const { t } = useTranslation()
   const { state: gwState } = useGateway()
   const { pathname, searchStr } = useRouterState({
@@ -60,7 +66,9 @@ export function AppSidebar() {
       : gwState === "starting"
         ? t("chat.topbar.gatewayStarting", { defaultValue: "Gateway starting" })
         : gwState === "restarting"
-          ? t("chat.topbar.gatewayRestarting", { defaultValue: "Gateway restarting" })
+          ? t("chat.topbar.gatewayRestarting", {
+              defaultValue: "Gateway restarting",
+            })
           : gwState === "error"
             ? t("chat.topbar.gatewayError", { defaultValue: "Gateway error" })
             : t("navigation.control", { defaultValue: "Agent Control" })
@@ -151,7 +159,9 @@ export function AppSidebar() {
           items: [
             {
               id: "plugins-catalog",
-              label: t("pages.plugins.tabs.catalog", { defaultValue: "Catalog" }),
+              label: t("pages.plugins.tabs.catalog", {
+                defaultValue: "Catalog",
+              }),
               url: "/plugins",
               search: { section: "catalog" },
               icon: IconPuzzle,
@@ -167,7 +177,9 @@ export function AppSidebar() {
             },
             {
               id: "plugins-health",
-              label: t("pages.plugins.tabs.health", { defaultValue: "Diagnostics" }),
+              label: t("pages.plugins.tabs.health", {
+                defaultValue: "Diagnostics",
+              }),
               url: "/plugins",
               search: { section: "health" },
               icon: IconHeartRateMonitor,
@@ -181,7 +193,8 @@ export function AppSidebar() {
         label: t("navigation.settings", { defaultValue: "Settings" }),
         icon: IconSettings,
         isActive:
-          isActivePath(pathname, "/config") || isActivePath(pathname, "/health"),
+          isActivePath(pathname, "/config") ||
+          isActivePath(pathname, "/health"),
         subMenu: {
           sectionLabel: t("navigation.settings", { defaultValue: "Settings" }),
           items: [
@@ -194,7 +207,9 @@ export function AppSidebar() {
             },
             {
               id: "config-raw",
-              label: t("pages.config.raw_json_title", { defaultValue: "Raw Config" }),
+              label: t("pages.config.raw_json_title", {
+                defaultValue: "Raw Config",
+              }),
               url: "/config",
               search: { view: "raw" },
               icon: IconCode,
@@ -219,10 +234,17 @@ export function AppSidebar() {
       items={items}
       brandStatus={{
         label: `Agent Miki · ${brandLabel}`,
+        productName: "Agent Miki",
+        statusLabel: brandLabel,
         href: "/",
         tone: brandTone,
       }}
-      ariaLabel={t("navigation.control", { defaultValue: "Primary navigation" })}
+      mobileNavigationOpen={mobileNavigationOpen}
+      onMobileNavigationOpenChange={onMobileNavigationOpenChange}
+      hideMobileBrand
+      ariaLabel={t("navigation.control", {
+        defaultValue: "Primary navigation",
+      })}
     />
   )
 }

@@ -138,7 +138,7 @@ function ComposerActionsMenu({
           type="button"
           variant="ghost"
           size="icon"
-          className="text-muted-foreground hover:bg-muted hover:text-foreground size-8.5 shrink-0 rounded-full sm:rounded-xl transition-all duration-200 hover:scale-105 active:scale-95"
+          className="size-9 shrink-0 rounded-full text-muted-foreground transition-colors duration-150 hover:bg-muted hover:text-foreground active:scale-[0.96]"
           aria-label={menuLabel}
           title={menuLabel}
         >
@@ -289,13 +289,10 @@ export function ChatComposer({
   }
 
   return (
-    <div className="pointer-events-none relative z-10 shrink-0 bg-transparent px-[var(--chat-inline-padding)] pt-1 pb-[calc(0.625rem+env(safe-area-inset-bottom))]">
+    <div className="pointer-events-none relative z-10 shrink-0 bg-transparent px-[var(--chat-inline-padding)] pt-3 pb-[calc(1rem+env(safe-area-inset-bottom))]">
       <div
         className={cn(
-          "pointer-events-auto relative mx-auto flex max-w-[var(--chat-content-width)] flex-col overflow-hidden border [border-color:var(--chat-composer-border)] [box-shadow:var(--chat-composer-shadow)] [background:var(--chat-composer-bg)] backdrop-blur-xl transition-all duration-250 focus-within:border-primary/55 focus-within:ring-2 focus-within:ring-primary/20 focus-within:shadow-md",
-          attachments.length > 0 || (isEditing && onCancelEdit)
-            ? "rounded-2xl"
-            : "rounded-full sm:rounded-2xl",
+          "chat-composer-surface pointer-events-auto relative mx-auto flex max-w-[var(--chat-content-width)] flex-col overflow-hidden rounded-[1.75rem] border transition-[border-color,box-shadow] duration-200 focus-within:ring-2 focus-within:ring-primary/10",
         )}
       >
         {isEditing && onCancelEdit ? (
@@ -318,7 +315,7 @@ export function ChatComposer({
         ) : null}
 
         {attachments.length > 0 && (
-          <div className="flex max-w-full flex-col gap-1.5 border-b border-border/40 px-3 py-2 sm:flex-row sm:flex-wrap">
+          <div className="flex max-w-full flex-col gap-2 border-b border-border/40 px-4 py-3 sm:flex-row sm:flex-wrap">
             {attachments.map((attachment, index) => (
               <AttachmentCard
                 key={`${attachment.url}-${index}`}
@@ -330,28 +327,8 @@ export function ChatComposer({
           </div>
         )}
 
-        <div className="flex items-end gap-1 p-1 sm:p-1.5">
-          <ComposerActionsMenu
-            attachEnabled={canUseChatActions}
-            onAddImages={onAddImages}
-            onAddAudio={onAddAudio}
-            onModeClick={onModeClick}
-            modeLabel={resolvedModeLabel}
-            showCloudFallbackConsent={showCloudFallbackConsent}
-            allowCloudFallbackForRun={allowCloudFallbackForRun}
-            onAllowCloudFallbackForRunChange={onAllowCloudFallbackForRunChange}
-            cloudFallbackLabel={t("chat.cloudFallbackConsent", {
-              defaultValue: "Allow cloud fallback",
-            })}
-            isWorking={isWorking}
-            attachLabel={t("chat.attachImage")}
-            audioLabel={t("chat.attachAudio", {
-              defaultValue: "Upload audio",
-            })}
-            menuLabel={actionsMenuLabel}
-          />
-
-          <div className="flex min-w-0 flex-1 items-center self-center py-0.5">
+        <div data-chat-composer-controls="true" className="flex flex-col">
+          <div className="flex min-w-0 items-center px-2 pt-2 sm:px-3 sm:pt-2.5">
             {canEditInput ? (
               <TextareaAutosize
                 ref={textareaRef}
@@ -373,9 +350,9 @@ export function ChatComposer({
                 aria-describedby={textareaDescription}
                 autoComplete="off"
                 data-chat-composer-input="true"
-                className="text-foreground placeholder:text-muted-foreground/60 max-h-[var(--chat-composer-text-max-height)] min-h-[2.125rem] w-full min-w-0 resize-none border-0 bg-transparent px-2.5 py-1 text-[14.5px] leading-5 shadow-none focus-visible:ring-0 focus-visible:outline-none dark:bg-transparent"
+                className="text-foreground placeholder:text-muted-foreground/60 max-h-[var(--chat-composer-text-max-height)] min-h-[2.75rem] w-full min-w-0 resize-none border-0 bg-transparent px-2 py-1.5 text-base leading-6 sm:text-[15px] shadow-none focus-visible:ring-0 focus-visible:outline-none dark:bg-transparent"
                 minRows={1}
-                maxRows={6}
+                maxRows={8}
               />
             ) : (
               <div
@@ -383,7 +360,7 @@ export function ChatComposer({
                 aria-disabled="true"
                 aria-label={t("chat.messageInput", { defaultValue: "Message" })}
                 aria-describedby={disabledMessageId}
-                className="text-muted-foreground flex min-h-[2.125rem] min-w-0 items-center px-2.5 py-1 text-[14px] leading-5"
+                className="text-muted-foreground flex min-h-[2.75rem] min-w-0 items-center px-2 py-1.5 text-[15px] leading-6"
               >
                 <span className="truncate">
                   {disabledShortMessage || disabledMessage || placeholder}
@@ -395,9 +372,48 @@ export function ChatComposer({
             {t("chat.sendHint")}
           </span>
 
-          <div className="flex shrink-0 items-center gap-1 self-end pb-0.5">
-            {extraControls}
-            {showVoiceAction && isRecording && (
+
+          <div
+            data-chat-composer-toolbar="true"
+            className="flex items-center justify-between gap-2 px-2 pt-1 pb-2 sm:px-3 sm:pb-2.5"
+          >
+            <div className="flex min-w-0 items-center gap-1">
+              <ComposerActionsMenu
+            attachEnabled={canUseChatActions}
+            onAddImages={onAddImages}
+            onAddAudio={onAddAudio}
+            onModeClick={onModeClick}
+            modeLabel={resolvedModeLabel}
+            showCloudFallbackConsent={showCloudFallbackConsent}
+            allowCloudFallbackForRun={allowCloudFallbackForRun}
+            onAllowCloudFallbackForRunChange={onAllowCloudFallbackForRunChange}
+            cloudFallbackLabel={t("chat.cloudFallbackConsent", {
+              defaultValue: "Allow cloud fallback",
+            })}
+            isWorking={isWorking}
+            attachLabel={t("chat.attachImage")}
+            audioLabel={t("chat.attachAudio", {
+              defaultValue: "Upload audio",
+            })}
+            menuLabel={actionsMenuLabel}
+          />
+
+              {extraControls}
+            </div>
+
+            {canEditInput && (
+              <span
+                aria-hidden="true"
+                className="text-muted-foreground/55 hidden min-w-0 flex-1 truncate px-2 text-center text-[11px] leading-4 lg:block"
+              >
+                {t("chat.composerHint", {
+                  defaultValue: "Enter to send · Shift + Enter for a new line",
+                })}
+              </span>
+            )}
+
+          <div className="flex shrink-0 items-center gap-1.5">
+                        {showVoiceAction && isRecording && (
               <span
                 className="text-destructive flex items-center gap-1.5 pr-1 text-xs tabular-nums"
                 aria-live="polite"
@@ -428,17 +444,26 @@ export function ChatComposer({
                       showStopAction || (showVoiceAction && isRecording) ? "destructive" : "ghost"
                     }
                     className={cn(
-                      "size-8.5 shrink-0 rounded-full sm:rounded-xl transition-all duration-200 active:scale-90 hover:scale-105",
+                      "size-9 shrink-0 rounded-full transition-[background-color,color,transform,opacity] duration-150 active:scale-[0.94]",
                       actionDisabled && !isTranscribing
-                        ? "bg-muted text-muted-foreground/45"
+                        ? "bg-muted/65 text-muted-foreground/45"
                         : showStopAction
                           ? ""
                           : showVoiceAction && !isRecording
                             ? "bg-muted text-foreground hover:bg-primary/10 hover:text-primary"
                             : !showVoiceAction
-                              ? "bg-primary text-primary-foreground shadow-xs hover:bg-primary/90 hover:shadow-md"
+                              ? "bg-primary text-primary-foreground shadow-sm hover:bg-primary/90"
                               : "",
                     )}
+                    data-composer-action={
+                      showStopAction
+                        ? "stop"
+                        : showVoiceAction
+                          ? "voice"
+                          : actionDisabled
+                            ? "send-disabled"
+                            : "send"
+                    }
                     onClick={onAction}
                     disabled={actionDisabled}
                     aria-label={actionLabel}
@@ -467,6 +492,7 @@ export function ChatComposer({
                 {showStopAction ? stopLabel : showVoiceAction ? voiceLabel : t("chat.sendHint")}
               </TooltipContent>
             </Tooltip>
+          </div>
           </div>
         </div>
       </div>

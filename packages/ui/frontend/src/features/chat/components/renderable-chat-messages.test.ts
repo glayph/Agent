@@ -87,7 +87,7 @@ describe("getRenderableChatMessages", () => {
     ).toEqual(["user-1", "notice"])
   })
 
-  it("reveals thoughts and tool calls when assistantDetailVisibility allows it", () => {
+  it("keeps reasoning, tool-call, and runtime updates out of the transcript", () => {
     const thought = {
       ...message("thought-1", "assistant", "Reasoning step"),
       kind: "thought" as const,
@@ -96,11 +96,21 @@ describe("getRenderableChatMessages", () => {
       ...message("tools-1", "assistant", ""),
       kind: "tool_calls" as const,
     }
-    const msgs = [message("user-1", "user", "Hi"), thought, toolCall]
+    const actionUpdate = {
+      ...message("update-1", "assistant", "Working"),
+      kind: "action_update" as const,
+    }
+    const msgs = [
+      message("user-1", "user", "Hi"),
+      message("answer-1", "assistant", "Answer"),
+      thought,
+      toolCall,
+      actionUpdate,
+    ]
 
-    expect(getRenderableChatMessages(msgs, "none").map((m) => m.id)).toEqual(["user-1"])
-    expect(getRenderableChatMessages(msgs, "thought").map((m) => m.id)).toEqual(["user-1", "thought-1"])
-    expect(getRenderableChatMessages(msgs, "tool_calls").map((m) => m.id)).toEqual(["user-1", "tools-1"])
-    expect(getRenderableChatMessages(msgs, "all").map((m) => m.id)).toEqual(["user-1", "thought-1", "tools-1"])
+    expect(getRenderableChatMessages(msgs).map((m) => m.id)).toEqual([
+      "user-1",
+      "answer-1",
+    ])
   })
 })

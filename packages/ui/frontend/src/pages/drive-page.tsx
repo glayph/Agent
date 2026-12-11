@@ -92,7 +92,6 @@ import {
   uploadFile,
   writeFile,
 } from "@/api/files"
-import { GlobalHeaderActions } from "@/app/layout/global-header-actions"
 import { notify } from "@/lib/notify"
 import { launcherFetch } from "@/api/http"
 import { useIncrementalList } from "@/hooks/use-incremental-list"
@@ -2387,7 +2386,7 @@ export function DrivePage() {
     <div className="flex min-h-0 flex-1 flex-col overflow-hidden bg-transparent" data-miki-page="drive">
       <div
         data-drive-header="true"
-        className="mb-3 flex shrink-0 items-center gap-2 rounded-xl border border-zinc-200/90 bg-white/95 px-3 py-2 shadow-xs backdrop-blur-md dark:border-zinc-800/90 dark:bg-zinc-900/95"
+        className="mb-3 flex h-12 shrink-0 items-center gap-2 bg-transparent px-3"
       >
         <h1 className="max-w-[20vw] min-w-0 shrink truncate text-sm font-semibold text-zinc-900 dark:text-zinc-100 sm:max-w-[min(42vw,24rem)] sm:text-base">
           {page.kind === "system" ? t("drive.system") : basename(title)}
@@ -2600,7 +2599,6 @@ export function DrivePage() {
             )}
           </DropdownMenuContent>
         </DropdownMenu>
-        <GlobalHeaderActions />
         <input
           ref={fileInputRef}
           type="file"

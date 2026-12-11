@@ -1,10 +1,6 @@
-import { IconSearch } from "@tabler/icons-react"
-import { type ReactNode, useMemo } from "react"
-import { useTranslation } from "react-i18next"
+import { type ReactNode } from "react"
 
-import { GlobalHeaderActions } from "@/app/layout/global-header-actions"
 import { cn } from "@/lib/utils"
-import { Button } from "@/shared/ui/button"
 
 interface PageHeaderProps {
   title: string
@@ -27,21 +23,13 @@ export function PageHeader({
   rightClassName,
   titleClassName,
 }: PageHeaderProps) {
-  const { t } = useTranslation()
   const TitleTag = titleLevel === 1 ? "h1" : "h2"
-  const commandShortcut = useMemo(() => {
-    if (typeof navigator === "undefined") return "Ctrl K"
-    return /Mac|iPhone|iPad|iPod/i.test(navigator.platform) ? "Cmd K" : "Ctrl K"
-  }, [])
-  const openCommand = () => {
-    window.dispatchEvent(new Event("Miki:command"))
-  }
 
   return (
     <div
       data-page-header="true"
       className={cn(
-        "flex flex-wrap items-center justify-between gap-3 border-b border-zinc-200/80 pb-4 mb-4 shrink-0 dark:border-zinc-800/80",
+        "flex flex-wrap items-center justify-between gap-3 rounded-[1.75rem] border border-zinc-200/90 bg-white/95 px-4 py-2 mb-4 shrink-0 shadow-xs backdrop-blur-md dark:border-zinc-800/90 dark:bg-zinc-900/95",
         className,
       )}
     >
@@ -69,19 +57,7 @@ export function PageHeader({
           rightClassName,
         )}
       >
-        <Button
-          type="button"
-          variant="ghost"
-          size="icon"
-          onClick={openCommand}
-          className="text-muted-foreground hover:text-foreground hidden size-8 rounded-md lg:inline-flex"
-          aria-label={`${t("command.search")} (${commandShortcut})`}
-          title={`${t("command.search")} (${commandShortcut})`}
-        >
-          <IconSearch className="size-4" />
-        </Button>
         {children}
-        <GlobalHeaderActions />
       </div>
     </div>
   )

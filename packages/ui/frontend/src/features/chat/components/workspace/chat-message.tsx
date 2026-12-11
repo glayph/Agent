@@ -47,9 +47,8 @@ export const ChatMessage = memo(function ChatMessage({
             content={message.content}
             isStreaming={isStreaming}
             attachments={message.attachments}
-            kind={message.kind}
+            isError={message.kind === "error"}
             modelName={message.modelName}
-            toolCalls={message.toolCalls}
             messageStrategy={message.messageStrategy}
             messageSequence={message.messageSequence}
             messageTotal={message.messageTotal}

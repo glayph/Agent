@@ -107,18 +107,6 @@
       "step3": "উত্তর প্রস্তুত করছি…",
       "step4": "প্রায় হয়ে গেছে…"
     },
-    "reasoningLabel": "যুক্তি-বিশ্লেষণ",
-    "toolCallsLabel": "টুল কল",
-    "toolCallExplanationLabel": "কলের নোট",
-    "toolCallFunctionLabel": "কলের সারাংশ",
-    "toolCallArgumentsLabel": "আর্গুমেন্ট",
-    "showAssistantDetails": "যুক্তি-বিশ্লেষণ ও টুল কল",
-    "assistantDetailVisibility": {
-      "none": "কোনোটিই দেখাবেন না",
-      "thought": "শুধু যুক্তি-বিশ্লেষণ দেখান",
-      "toolCalls": "শুধু টুল কল দেখান",
-      "all": "দুটিই দেখান"
-    },
     "toolLabel": "টুল",
     "codeLabel": "কোড",
     "copyMessage": "বার্তা কপি করুন",
@@ -257,7 +245,6 @@
       "oauth": "OAuth",
       "local": "লোকাল"
     },
-    "assistantDetailMenuTitle": "উত্তরের বিবরণ",
     "delivery": {
       "processing": "Miki এই অনুরোধটি প্রক্রিয়া করছে।",
       "processingActivity": "Miki কাজ করছে; বর্তমান ধাপ ({{activity}}) শেষ হলে এই বার্তাটি পড়া হবে।",

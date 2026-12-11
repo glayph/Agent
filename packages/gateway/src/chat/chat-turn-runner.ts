@@ -1680,7 +1680,7 @@ export function createChatTurnRunner(deps: ChatTurnRunnerDeps): ChatTurnRunner {
             }
           }
           const messageStatus = streamStatus === "failed" ? "failed" : streamStatus === "cancelled" ? "cancelled" : "completed"
-          const failureDetail = streamStatus === "failed" ? (modelNotConfigured ? result.error || "The selected model is not configured. Refresh the model list and select an available model." : isSystemError ? resultText : result.error) : streamStatus === "cancelled" ? "The run was cancelled before this message was completed." : undefined
+          const failureDetail = streamStatus === "failed" ? (modelNotConfigured ? result.error || "The selected model is not configured. Refresh the model list and select an available model." : isSystemError ? resultText : result.error) : streamStatus === "cancelled" ? (result.error?.trim() || (userCancelledRuns.has(runId) ? "Stopped by you before this message was completed." : "The run was cancelled automatically (timeout, newer message taking over, or a restart) before this message was completed.")) : undefined
           setMessageStatus(persistedUserMessageId, messageStatus, failureDetail, result.failureKind)
           emitMessageStatus(messageStatus, failureDetail)
           settleSteerAnswers(runId, messageStatus === "completed" ? "completed" : messageStatus === "cancelled" ? "cancelled" : "failed", failureDetail)

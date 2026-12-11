@@ -40,7 +40,7 @@ export function FilterBar({
   const { t } = useTranslation()
 
   return (
-    <div className="border-border/40 bg-muted/20 flex flex-wrap items-center gap-3 rounded-xl border p-2 shadow-sm">
+    <div className="flex flex-wrap items-center gap-3 rounded-[1.75rem] border border-zinc-200/90 bg-white/95 px-3 py-1.5 shadow-xs backdrop-blur-md dark:border-zinc-800/90 dark:bg-zinc-900/95">
       <div className="relative min-w-[200px] flex-1">
         <IconSearch className="text-muted-foreground absolute top-1/2 left-3 size-4 -translate-y-1/2" />
         <Input
@@ -50,14 +50,14 @@ export function FilterBar({
           name="skills_filter_search"
           autoComplete="off"
           placeholder={t("pages.agent.skills.search_placeholder")}
-          className="hover:bg-background/50 focus-visible:bg-background h-9 border-transparent bg-transparent pl-9 shadow-none focus-visible:ring-1"
+          className="hover:bg-background/50 focus-visible:bg-background h-9 rounded-full border-transparent bg-transparent pl-9 shadow-none focus-visible:ring-1"
         />
       </div>
 
       <div className="bg-border/60 hidden h-6 w-px sm:block" />
 
       <Select value={sourceFilter} onValueChange={onSourceFilterChange}>
-        <SelectTrigger className="hover:bg-background/50 focus:bg-background h-9 w-[140px] border-transparent bg-transparent shadow-none hover:ring-1 focus:ring-1">
+        <SelectTrigger className="hover:bg-background/50 focus:bg-background h-9 w-[140px] rounded-full border-transparent bg-transparent shadow-none hover:ring-1 focus:ring-1">
           <SelectValue placeholder={t("pages.agent.skills.source_label")} />
         </SelectTrigger>
         <SelectContent align="end">
@@ -78,7 +78,7 @@ export function FilterBar({
         value={sortOrder}
         onValueChange={(value) => onSortOrderChange(value as SkillSortOption)}
       >
-        <SelectTrigger className="hover:bg-background/50 focus:bg-background h-9 w-[160px] border-transparent bg-transparent shadow-none hover:ring-1 focus:ring-1">
+        <SelectTrigger className="hover:bg-background/50 focus:bg-background h-9 w-[160px] rounded-full border-transparent bg-transparent shadow-none hover:ring-1 focus:ring-1">
           <div className="flex items-center gap-2">
             <span className="text-muted-foreground text-xs">
               {t("pages.agent.skills.sort_label", {
@@ -104,7 +104,7 @@ export function FilterBar({
 
       <div className="bg-border/60 hidden h-6 w-px sm:block" />
 
-      <div className="bg-background/50 ring-border/20 inline-flex items-center rounded-lg p-0.5 shadow-sm ring-1">
+      <div className="inline-flex items-center rounded-full bg-zinc-100 p-0.5 dark:bg-zinc-800/90">
         <button
           type="button"
           aria-label={t("pages.agent.skills.layout_grouped", {
@@ -115,10 +115,10 @@ export function FilterBar({
             defaultValue: "Grouped layout",
           })}
           className={cn(
-            "rounded-md px-2.5 py-1.5 text-xs font-medium transition-[background-color,color,box-shadow]",
+            "rounded-full px-2.5 py-1.5 text-xs font-medium transition-all duration-200",
             layoutMode === "grouped"
-              ? "bg-background text-foreground ring-border/30 shadow-sm ring-1"
-              : "text-muted-foreground hover:text-foreground",
+              ? "bg-zinc-900 text-white shadow-xs dark:bg-zinc-100 dark:text-zinc-900"
+              : "text-zinc-500 hover:text-zinc-900 dark:text-zinc-400 dark:hover:text-zinc-100",
           )}
           onClick={() => onLayoutModeChange("grouped")}
         >
@@ -134,10 +134,10 @@ export function FilterBar({
             defaultValue: "Grid layout",
           })}
           className={cn(
-            "rounded-md px-2.5 py-1.5 text-xs font-medium transition-[background-color,color,box-shadow]",
+            "rounded-full px-2.5 py-1.5 text-xs font-medium transition-all duration-200",
             layoutMode === "grid"
-              ? "bg-background text-foreground ring-border/30 shadow-sm ring-1"
-              : "text-muted-foreground hover:text-foreground",
+              ? "bg-zinc-900 text-white shadow-xs dark:bg-zinc-100 dark:text-zinc-900"
+              : "text-zinc-500 hover:text-zinc-900 dark:text-zinc-400 dark:hover:text-zinc-100",
           )}
           onClick={() => onLayoutModeChange("grid")}
         >

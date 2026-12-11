@@ -1,4 +1,3 @@
-import { IconCheck, IconEye } from "@tabler/icons-react"
 import { useAtomValue, useSetAtom } from "jotai"
 import {
   type ChangeEvent,
@@ -38,15 +37,8 @@ import { useMikiChat } from "@/hooks/use-miki-chat"
 import { useIsMobile } from "@/hooks/use-mobile"
 import { notify } from "@/lib/notify"
 import { Button } from "@/shared/ui/button"
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuTrigger,
-} from "@/shared/ui/dropdown-menu"
 import type { ConnectionState } from "@/store/chat"
 import type { ChatAttachment, ChatMessage } from "@/store/chat"
-import { assistantDetailVisibilityAtom } from "@/store/chat"
 import type { GatewayState } from "@/store/gateway"
 
 const MAX_FILE_ATTACHMENT_SIZE_BYTES = 25 * 1024 * 1024
@@ -344,8 +336,6 @@ export function ChatPage() {
 
   const monitorState = useAtomValue(monitorAtom)
   const setChatInspector = useSetAtom(chatInspectorAtom)
-  const assistantDetailVisibility = useAtomValue(assistantDetailVisibilityAtom)
-  const setAssistantDetailVisibility = useSetAtom(assistantDetailVisibilityAtom)
   const liveActivityNodes = useMemo(() => {
     const messageRunIds = new Set(
       messages
@@ -1152,87 +1142,20 @@ export function ChatPage() {
     window.dispatchEvent(new Event("Miki:command"))
   }, [])
 
-  const assistantDetailLabel = t(
-    `chat.assistantDetailVisibility.${assistantDetailVisibility === "tool_calls" ? "toolCalls" : assistantDetailVisibility}`,
-    {
-      defaultValue:
-        assistantDetailVisibility === "none"
-          ? "Hide details"
-          : assistantDetailVisibility === "thought"
-            ? "Reasoning"
-            : assistantDetailVisibility === "tool_calls"
-              ? "Tool calls"
-              : "All details",
-    },
-  )
-
-  const headerControls = (
-    <div className="flex items-center gap-1 sm:gap-1.5">
-      <DropdownMenu>
-        <DropdownMenuTrigger asChild>
-          <Button
-            size="sm"
-            variant="ghost"
-            data-active={assistantDetailVisibility !== "none"}
-            data-testid="assistant-display-trigger"
-            className={`text-muted-foreground hover:text-foreground data-[state=open]:bg-accent data-[state=open]:text-foreground size-8 px-0 ${assistantDetailVisibility !== "none" ? "bg-accent/70 text-foreground" : ""}`}
-            aria-label={`${t("chat.assistantDetailMenuTitle", { defaultValue: "Display" })}: ${assistantDetailLabel}`}
-            title={`${t("chat.assistantDetailMenuTitle", { defaultValue: "Display" })}: ${assistantDetailLabel}`}
-          >
-            <IconEye className="size-4" />
-          </Button>
-        </DropdownMenuTrigger>
-        <DropdownMenuContent align="end" className="w-48">
-          <div className="text-muted-foreground px-2 py-1.5 text-[11px] font-medium">
-            {t("chat.assistantDetailMenuTitle", { defaultValue: "Display" })}
-          </div>
-          {(["none", "thought", "tool_calls", "all"] as const).map((option) => (
-            <DropdownMenuItem
-              key={option}
-              onSelect={() => setAssistantDetailVisibility(option)}
-              className="gap-2"
-              aria-current={assistantDetailVisibility === option ? "true" : undefined}
-            >
-              <span className="flex size-4 items-center justify-center">
-                {assistantDetailVisibility === option && (
-                  <IconCheck className="size-3.5" aria-hidden="true" />
-                )}
-              </span>
-              <span>
-                {t(
-                  `chat.assistantDetailVisibility.${option === "tool_calls" ? "toolCalls" : option}`,
-                  {
-                    defaultValue:
-                      option === "none"
-                        ? "Hide details"
-                        : option === "thought"
-                          ? "Reasoning"
-                          : option === "tool_calls"
-                            ? "Tool calls"
-                            : "All details",
-                  },
-                )}
-              </span>
-            </DropdownMenuItem>
-          ))}
-        </DropdownMenuContent>
-      </DropdownMenu>
-
-      {(hasAvailableModels || hasAnyModels) && (
-        <ModelSelector
-          defaultModelName={defaultModelName}
-          defaultModelIndex={defaultModelIndex}
-          apiKeyModels={apiKeyModels}
-          oauthModels={oauthModels}
-          localModels={localModels}
-          unavailableModels={unavailableModels}
-          onValueChange={handleSetDefault}
-          compact={isMobile}
-          disabled={!hasAnyModels}
-        />
-      )}
-    </div>
-  )
+  const headerControls =
+    hasAvailableModels || hasAnyModels ? (
+      <ModelSelector
+        defaultModelName={defaultModelName}
+        defaultModelIndex={defaultModelIndex}
+        apiKeyModels={apiKeyModels}
+        oauthModels={oauthModels}
+        localModels={localModels}
+        unavailableModels={unavailableModels}
+        onValueChange={handleSetDefault}
+        compact={isMobile}
+        disabled={!hasAnyModels}
+      />
+    ) : null
 
   return (
     <div className="bg-background h-full min-h-0" data-miki-page="chat">
@@ -1257,7 +1180,6 @@ export function ChatPage() {
                 onDeleteMessage={deleteMessage}
                 onRetryMessage={handleRetryMessage}
                 onInspectMessage={handleInspectMessage}
-                assistantDetailVisibility={assistantDetailVisibility}
               />
             </div>
           </div>

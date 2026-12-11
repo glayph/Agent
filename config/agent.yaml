@@ -2,57 +2,44 @@ schema_version: 1
 agent:
   name: Miki
   project: Miki
-  # Who the agent is lives in identity/*.txt (SOUL, TOOLS, AGENTS, USER). Leave this empty so nothing is sent twice.
-  persona: ""
-  # Default reasoning level for chat when the UI thinking mode is "auto": off | low | medium | high.
+  persona: ''
   thinking_level: medium
   language: bn
   timezone: Asia/Dhaka
-  # State-changing tool actions receive independent semantic verification; read-only actions rely on their returned evidence.
   verify_actions: true
-  # One current-intent verification runs before state-changing tool steps by default.
-  # Set true to add a second independent check; false keeps the default single check.
-  # Permission, approval, and security checks remain active in either mode.
   pre_action_double_check: false
-  # Each check is a full model call. "risky" skips them for read-only tools (reading, searching, listing); "all" checks every tool.
   verification_scope: risky
-  # The short "I am about to ..." note before a tool step is one more model call; off keeps a local model fast.
   pre_action_updates: false
   browser:
-    clear_state_every_n_navigations: 1000000   # schema minimum is 1; a huge value keeps logins/sessions
+    clear_state_every_n_navigations: 1000000
     chrome_path: null
   resource:
     mode: balanced
-    message_history_limit: 12           # keep the prompt small for a local model
-    web_search_max_calls_per_turn: 5    # schema maximum
-    max_context_chars: 20000            # compact context window budget
+    message_history_limit: 12
+    web_search_max_calls_per_turn: 5
+    max_context_chars: 20000
     system_index_limit: 6
     system_index_cache_ttl_ms: 15000
     tool_warmup_enabled: true
     quality_retry_limit: 1
   memory:
-    short_term_limit: 200               # schema maximum
+    short_term_limit: 200
     long_term_enabled: true
     auto_summarize: true
-    message_retention_days: null        # keep forever
+    message_retention_days: null
     vector_search_threshold: 0.5
     consolidation_batch_size: 5
     consolidation_debounce_ms: 60000
     max_context_memories: 5
     max_context_facts: 5
-    max_context_chars: 3200             # recalled memory per turn
+    max_context_chars: 3200
     prune_low_value_facts: true
     fact_prune_threshold: 0.15
     fact_prune_min_age_days: 30
-    # One global memory shared by every channel. Web chat and CLI are the owner.
-    # Another platform's sender may use it only when listed as "<platform>:<sender id>".
-    # Example: owner_peers: ["telegram:123456789"]
     global:
       owner_peers: []
-      # Background entity/relation extraction feeds the graph memory (about one short model call per paragraph).
       extraction:
         enabled: true
-        # model: <a cheaper model name than the one used for chat>
         batch_size: 3
     files:
       enabled: true
@@ -78,38 +65,28 @@ agent:
     personality_enabled: true
     procedural_enabled: true
     max_context_procedures: 3
-  # Optional model routing. Non-empty lane primaries override the dashboard-selected default model;
-  # explicit lane fallbacks are tried first on transient provider failures. When enabled, the Gateway
-  # appends other enabled, credential-valid model catalog entries as provider-agnostic fallbacks.
-  # The heartbeat primary is used for background autonomy when it matches a configured model.
-  # Empty entries below are ignored.
   model_router:
     enabled: true
-    max_attempts: 8  # legacy compatibility only; explicit fallback chains are no longer truncated
+    max_attempts: 8
     lanes:
       default:
-        # Leave this empty to use the default model selected on the Models page.
-        # Set a primary only when that model is registered and available at runtime.
-        primary: ""
+        primary: ''
         fallbacks: []
       complex:
-        primary: 
+        primary: null
         fallbacks:
-          - 
+          - null
       heartbeat:
-        primary: 
-        # On provider quota/outage, continue with the configured local model where available.
+        primary: null
         fallbacks:
-          - 
+          - null
       subagent:
-        primary: 
+        primary: null
         fallbacks:
-          - 
+          - null
     roles: {}
     credential_profiles: {}
   security:
-    # Secure default: do not bypass policy checks or suppress owner approvals.
-    # sandbox_mode is a policy mode, not an OS-level isolation boundary.
     bypass_restrictions: false
     system_access: workspace_only
     sandbox_mode: true
@@ -123,8 +100,7 @@ self_improvement:
   reflection_interval_minutes: 60
   optimization_interval_minutes: 180
   prompt_tuning_interval_minutes: 120
-  max_reflections_per_day: 24           # one per hour
-  # Learning may draft observations, but must not automatically rewrite owner-approved behavior.
+  max_reflections_per_day: 24
   auto_apply_optimizations: false
   guardrails:
     enabled: true
@@ -139,138 +115,79 @@ self_improvement:
     max_draft_notes: 5
     retention_days: 90
     edge_credit_eta: 0.05
-# Adaptive execution: run/goal lifetimes and action counts are unlimited in unlimited_budgets mode.
 concurrency:
-  # Worker ceilings default to available CPU parallelism; adaptive admission
-  # reduces new work under actual CPU/RAM pressure. Set explicit ceilings only
-  # when this personal host needs a resource policy.
   adaptiveResourceManagement: true
-  minFreeMemoryRatio: 0.12             # reduce admission below 12% free RAM
-  minFreeDiskRatio: 0.05               # reduce admission below 5% free data-volume space
-  highLoadPerCpu: 1.25                 # halve admission above this 1-minute load / CPU ratio
-  criticalLoadPerCpu: 2.0              # admit one new worker above critical CPU pressure
-  # toolLockTimeoutMs is retained only as a legacy setting; browser/computer
-  # resource waits are cancellation-aware and have no generic deadline.
-  # Scheduled task retries are persistent in unlimited_budgets mode.
+  minFreeMemoryRatio: 0.12
+  minFreeDiskRatio: 0.05
+  highLoadPerCpu: 1.25
+  criticalLoadPerCpu: 2
   retryBaseDelayMs: 3000
-  # Fixed 3 s between attempts (no exponential growth): scheduled-task retries never slow down to minutes.
   retryMaxDelayMs: 3000
 heartbeat:
   enabled: true
   interval_seconds: 20
   checklist_path: identity/HEARTBEAT.txt
-  # Each HEARTBEAT.txt line becomes a persisted recurring task that runs on this interval.
   checklist_tasks:
     enabled: false
     interval_seconds: 3600
   proactive:
     enabled: true
-    # Allow periodic/background LLM decisions while idle; queued goals continue through the same supervisor.
     llm_when_idle: true
     startup_decision: true
-    # Unsolicited conversation is opt-in. Important operational notifications remain enabled.
     conversation_initiation: false
-    # Self-directed goals remain event-driven, but discovery announcements are rate-limited by default.
-    # Active work is checked at the minimum interval; idle polling sleeps up to the maximum.
     min_poll_seconds: 5
     max_poll_seconds: 20
     idle_backoff_multiplier: 2
-    # Event-driven continuous decisions: meaningful events, completed ambient calls, and settled goals wake Miki immediately.
-    # This interval is a fallback observation cadence, not a post-action delay.
-    # A scheduled (cron) task due within 30 seconds always takes the slot first.
     decision_interval_seconds: 60
     failure_threshold: 3
     failure_backoff_base_seconds: 30
-    # Failed runs wait at least 30 seconds, then back off to a 60-second cap; attempts continue indefinitely.
     failure_backoff_max_seconds: 60
-    # At most one in-run retry after 3 seconds; a provider Retry-After is still honoured as a floor.
+    quota_backoff_max_seconds: 1800
+    idle_decision_max_seconds: 1800
+    ambient_token_budget_per_hour: 600000
     model_retry_seconds: 3
     model_retry_max_retries: 1
-    # Authentication, authorization, invalid-request, and billing failures stop; the owner must fix the cause.
     retry_permanent_provider_errors: false
-    # A user message that never gets a linked reply holds background work at most this long once no run is alive (0 = forever).
     foreground_hold_max_seconds: 300
-    # A chat message still waiting for an execution slot after this many seconds pauses the running goal(s); they
-    # resume right after the reply with no failure or re-plan (0 = never pause goals for chat).
     foreground_yield_seconds: 15
-    # Reasoning level for background runs: off | low | medium | high. A provider without support ignores it.
     thinking_level: medium
-    # One background decision may run at most this long; a hung one is aborted and replaced (never freeze).
+    ambient_thinking_level: low
     decision_max_seconds: 300
-    # A chat message whose turn is gone stops holding background work after this many seconds.
     foreground_orphan_grace_seconds: 30
-    # After every goal finishes, an independent tool-less model call re-checks it (after deterministic acceptance checks).
-    # If the owner's real need is not met, the goal is re-planned with what is missing instead of being closed.
     double_check: true
-    # Optional stronger/independent auditor model. Empty uses heartbeat/default and logs a warning; independence is not guaranteed.
-    double_check_model: ""
-    # Follow-up goal generation is opt-in to avoid self-expanding background work.
+    double_check_model: ''
     next_step_goals: false
-    # Recent user requests that already got a reply are re-audited by the model; unfinished ones become high-priority goals.
     user_request_audit: true
-    user_request_audit_passes: 2
+    user_request_audit_passes: 1
     user_request_reopen_max: 3
-    # Idle Mode is always active from startup. Zero means no user-inactivity countdown or gate.
     idle_after_seconds: 0
-    # Self-directed interest research is opt-in; ordinary event-driven autonomy remains enabled.
     curiosity:
       enabled: false
-      # Curiosity uses the same verified goal lane when explicitly enabled.
-    # Server-side rules for telling the user about discoveries (the model only proposes; these decide).
-    # Miki decides whether a discovery is relevant; server policy applies these rate limits.
-    # Setting either limit to 0 explicitly disables that limit.
     share_min_importance: 3
     share_max_per_day: 10
     share_min_gap_minutes: 30
-    # Let idle decisions look at the computer (screenshot, processes, windows). Acting tools stay goal-only.
     observe_computer: true
-    # Per-call observation timeout adapts after slow responses; this does not limit autonomous task duration.
     observation_timeout_ms: 15000
   resource_limits:
-    # Progress watchdog polling cadence; active tool/browser/process work is not treated as idle.
     max_idle_minutes: 1
-    # These ceilings apply when autonomy.unlimited_budgets is false.
-    # max_actions_per_cycle: 200
-    # max_tool_calls_per_goal_cycle: 200
-    # max_tokens_per_cycle: 500000
-    # max_run_duration_seconds: 3600
-    # max_queue_depth: 200
-    # max_scheduled_task_attempts: 10
 autonomy:
   enabled: true
   mode: operator
-  # Unlimited work budgets: execution continues until completion, cancellation or a genuine blocker.
   unlimited_budgets: true
   history_retention_days: 30
-  # Queue depth is unbounded in unlimited_budgets mode; host admission controls active work.
   tool_policy:
     mode: operator
-    # Autonomous actions use the same approval policy as interactive runs by default.
     auto_approve_all: false
-    # In bounded mode, ordinary goals get this many re-plan retries (initial run is additional).
-    # Unlimited mode ignores this ceiling and persists goals until completion or a real blocker.
     max_goal_retries: 8
-    # Backoff applies between attempts (retry_backoff_seconds).
-    retry_backoff_seconds: 3            # exponential retry base; capped by heartbeat.proactive.failure_backoff_max_seconds
-    require_acceptance_contract: true  # durable autonomous goals need an explicit, verifiable completion contract
-    # Browser and computer control. Root cause of "the agent cannot use the computer":
-    # allow_computer_use=false removed every computer_* tool from the model's tool list and
-    # allow_browser=false/empty domains blocked every browser_* action in autonomous runs.
-    # Sensitive actions (payments, sending, deleting, credentials) still require owner approval
-    # through the autonomy policy's owner-confirmation rules; terminate_app always asks.
+    retry_backoff_seconds: 3
+    require_acceptance_contract: true
     allow_browser: true
     browser_allowed_domains:
-      - "*"
+      - '*'
     allow_computer_use: true
     capability_profile: operator
-    # Additive: browser/computer/operator tools come from the flags and profile above.
-    # web_search lets goals (and the curiosity cycle) research on their own.
     allowed_tools:
       - web_search
-    # External side effects require explicit per-tool opt-in by the owner.
-    # Routine desktop/browser/terminal actions run unattended. Sensitive or hard-to-reverse actions
-    # (payments, sending, deleting, credentials, rm/sudo/git push ...) still match the owner-confirmation
-    # rules and wait for approval; computer_terminate_app, file_delete and skill_install are not listed.
     allowed_external_side_effect_tools:
       - computer_invoke
       - computer_set_text
@@ -285,7 +202,6 @@ autonomy:
       - browser_click
       - browser_type
       - terminal_run
-    # Autonomous writes are confined to the agent's own state folders by default.
     safe_write_roots:
       - autonomy
       - identity/memory
@@ -296,8 +212,7 @@ autonomy:
 messaging:
   adaptive: true
   enableStreaming: true
-  enableProgressMessages: true          # Miki decides when an update is worth sending
-  # The autonomous lane may initiate meaningful owner conversations; it still suppresses routine chatter.
+  enableProgressMessages: true
   avoidUnnecessaryMessages: false
   streamingMinLength: 1200
   progressIntervalMs: 1800
@@ -309,22 +224,19 @@ skill_governance:
     test_execution: true
 agents:
   defaults:
-    # Resolve relative to the running installation; stale absolute paths are ignored by the runtime.
     workspace: .
-    # File and terminal operations start inside and remain confined to the workspace by default.
     restrict_to_workspace: true
     split_on_marker: false
-    # No artificial completion-token cap; the provider/model enforces its native output limit.
     context_window: 0
-    # Use the provider's actual context window; compaction preserves durable task state.
-    context_window_cap: 0
-    max_tool_iterations: 100            # Maximum tool calls in one foreground chat run.
-    max_wall_time_ms: 1800000            # 30 minute wall-clock limit; active provider requests have their own timeout.
-    inactivity_timeout_ms: 900000       # 15 minutes without progress while not waiting on a healthy operation.
-    background_task_inactivity_timeout_ms: 0  # Durable background jobs may remain paused until resumed or cancelled.
-    tool_timeout_ms: 300000             # Generic tool deadline (5 min). Tools may set/renew their own leases; 0 = no limit.
-    chat_queue_wait_ms: 0               # Wait for the serialized session lane until released or cancelled.
-    steer_interrupt: true                # interrupt the active model request for new chat messages
+    context_window_cap: 64000
+    run_compaction_percent: 55
+    max_tool_iterations: 100
+    max_wall_time_ms: 1800000
+    inactivity_timeout_ms: 600000
+    background_task_inactivity_timeout_ms: 0
+    tool_timeout_ms: 300000
+    chat_queue_wait_ms: 0
+    steer_interrupt: true
     summarize_message_threshold: 14
     summarize_token_percent: 65
     tool_feedback:
@@ -346,45 +258,33 @@ session:
   dm_scope: per-channel-peer
 evolution:
   enabled: true
-  # Draft and observe only; auto-apply requires a deliberate owner config change.
   mode: observe
   min_task_count: 2
   min_success_ratio: 0.7
   cold_path_trigger: after_turn
   cold_path_times: []
 files:
-  # file_run and skill_run are disabled until explicitly enabled by the owner.
   execution_enabled: false
   allow_inherit_environment: false
   allow_sensitive_paths: false
   allow_hidden_paths: false
   allow_workspace_root_mutation: false
-
 tools:
-  # Read-only tools may run automatically; all high-impact actions require owner approval.
   auto_approve_safe: true
   auto_approve_all: false
   require_confirm_destructive: true
-  # Routine computer actions run without a per-click prompt so the agent can work unattended.
-  # Destructive/install/service tools and terminate_app still require approval.
   require_confirm_computer_use: false
   cron:
-    # Canonical legacy Cron command policy. v1 Cron schedules create autonomous goals only.
     allow_command: false
     exec_timeout_minutes: 5
   exec:
-    # Terminal access is enabled so the agent can build, test and run tools; deny patterns stay on.
     enabled: true
     allow_remote: false
     enable_deny_patterns: true
-    timeout_seconds: 60                 # default deadline for foreground commands (agent may ask for up to 1800; background:true has none; 0 = no limit)
+    timeout_seconds: 60
 devices:
   enabled: true
   monitor_usb: true
-# Channels: add each bot token/API key under "settings" (dashboard or here).
-# IMPORTANT: a token only connects the bot. Miki ignores EVERY sender until allow_from lists
-# trusted sender IDs, e.g. allow_from: ["123456789"]. Do not use "*" (anyone could control this computer).
-# The old duplicate "channels" block was removed; the runtime merges it into channel_list anyway.
 channel_list:
   telegram:
     enabled: true
@@ -441,8 +341,6 @@ channel_list:
     enabled: true
     type: irc
     allow_from: []
-  # Enabled MQTT requires settings.broker (e.g. mqtt://host:1883) or the config fails validation.
-  # Set enabled: true after adding the broker.
   mqtt:
     enabled: false
     type: mqtt
@@ -452,10 +350,17 @@ speech_to_text:
   provider: whisper.cpp
   auto_install: true
   default_model_id: base
-  models: []
+  models:
+    - id: base
+      name: Whisper base
+      transport: cli
+      enabled: true
+      executable: whisper-cli
+      model: /home/ubuntu/agent-source-final/agent/config/voice-models/ggml-base.bin
   language: auto
   max_audio_seconds: 300
   max_file_mb: 25
   timeout_ms: 120000
   concurrency: 1
   retain_audio: false
+  active_model_id: base
