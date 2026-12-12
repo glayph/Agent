@@ -1,0 +1,212 @@
+name: Online (npm) release
+
+# "Online" edition: a lightweight, platform-independent npm package (@miki/cli).
+# It uses the Node.js already installed on the host (>= 22.19) and does NOT embed
+# Node.js or llama.cpp. Cloud providers / online skills / model downloads are
+# configured by the user. For the fully self-contained edition see
+# release-offline-cross-platform.yml.
+
+on:
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: "New GitHub Release tag, for example v1.3.15-online"
+        required: true
+        type: string
+      source_ref:
+        description: "Branch, tag, or commit to build"
+        required: true
+        default: main
+        type: string
+  workflow_call:
+    inputs:
+      release_tag:
+        description: "GitHub Release tag, for example v1.3.15-online"
+        required: true
+        type: string
+      source_ref:
+        description: "Branch, tag, or commit to build"
+        required: false
+        default: main
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: online-release-${{ inputs.release_tag }}
+  cancel-in-progress: false
+
+env:
+  NODE_VERSION: "24.x"
+
+jobs:
+  build:
+    name: Build online npm package
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    outputs:
+      version: ${{ steps.meta.outputs.version }}
+    steps:
+      - name: Checkout Agent Miki
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.source_ref }}
+          fetch-depth: 0
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+
+      - name: Resolve and validate version
+        id: meta
+        shell: bash
+        env:
+          RELEASE_TAG: ${{ inputs.release_tag }}
+        run: |
+          set -euo pipefail
+          version="${RELEASE_TAG#v}"
+          version="${version%-online}"
+          pkg_version="$(node -p "require('./packages/cli/package.json').version")"
+          if [ "$version" != "$pkg_version" ]; then
+            echo "::error::Tag version ($version) does not match packages/cli/package.json ($pkg_version)"
+            exit 1
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
+      - name: Install JavaScript dependencies
+        run: npm ci
+
+      - name: Test @miki/sqlite (node:sqlite) binding
+        run: npm run test:native
+
+      - name: Pack @miki/cli (runs full build via prepack)
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/online"
+          npm pack --workspace=@miki/cli --pack-destination "$RUNNER_TEMP/online"
+          ls -la "$RUNNER_TEMP/online"
+
+      - name: Rename package and write checksum
+        shell: bash
+        env:
+          VERSION: ${{ steps.meta.outputs.version }}
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/online"
+          test "$(ls -1 *.tgz | wc -l)" -eq 1
+          mv ./*.tgz "agent-miki-online-${VERSION}.tgz"
+          sha256sum "agent-miki-online-${VERSION}.tgz" > SHA256SUMS-online
+          cat SHA256SUMS-online
+
+      - name: Assert no bundled Node.js runtime or model weights
+        shell: bash
+        env:
+          VERSION: ${{ steps.meta.outputs.version }}
+        run: |
+          set -euo pipefail
+          listing="$(tar -tzf "$RUNNER_TEMP/online/agent-miki-online-${VERSION}.tgz")"
+          if echo "$listing" | grep -qiE '\.gguf$|/runtime/node/|llama-server'; then
+            echo "::error::Online package must not bundle Node.js, llama.cpp or model weights"
+            echo "$listing" | grep -iE '\.gguf$|/runtime/node/|llama-server' | head
+            exit 1
+          fi
+
+      - name: Upload online artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: agent-miki-online
+          if-no-files-found: error
+          path: |
+            ${{ runner.temp }}/online/agent-miki-online-*.tgz
+            ${{ runner.temp }}/online/SHA256SUMS-online
+
+  smoke:
+    name: Smoke test (${{ matrix.os }}, Node ${{ matrix.node }})
+    needs: build
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            node: "22.19.0"
+          - os: ubuntu-latest
+            node: "24.x"
+          - os: windows-latest
+            node: "24.x"
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: ${{ matrix.node }}
+      - name: Download online package
+        uses: actions/download-artifact@v4
+        with:
+          name: agent-miki-online
+          path: pkg
+      - name: Verify checksum
+        working-directory: pkg
+        run: |
+          set -euo pipefail
+          if command -v sha256sum >/dev/null; then sha256sum -c SHA256SUMS-online; else shasum -a 256 -c SHA256SUMS-online; fi
+      - name: Install package globally and run miki doctor
+        env:
+          VERSION: ${{ needs.build.outputs.version }}
+        run: |
+          set -euo pipefail
+          prefix="$RUNNER_TEMP/miki-online-smoke"
+          rm -rf "$prefix"
+          npm install --global --prefix "$prefix" "./pkg/agent-miki-online-${VERSION}.tgz"
+          entry="$(find "$prefix" -path '*@miki/cli/dist/pack/bin/miki.js' -print -quit)"
+          test -n "$entry"
+          node "$entry" doctor
+
+  publish:
+    name: Publish online GitHub Release
+    needs: [build, smoke]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Download online package
+        uses: actions/download-artifact@v4
+        with:
+          name: agent-miki-online
+          path: release-assets
+
+      - name: Validate asset set and checksum
+        shell: bash
+        env:
+          VERSION: ${{ needs.build.outputs.version }}
+        run: |
+          set -euo pipefail
+          cd release-assets
+          test "$(ls -1 | wc -l)" -eq 2
+          test -s "agent-miki-online-${VERSION}.tgz"
+          sha256sum -c SHA256SUMS-online
+
+      - name: Publish GitHub Release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ inputs.release_tag }}
+          SOURCE_REF: ${{ inputs.source_ref }}
+        run: |
+          set -euo pipefail
+          title="Agent Miki ${RELEASE_TAG} — online (npm) edition"
+          notes="Lightweight, platform-independent npm package for Windows, Linux and macOS. Uses the Node.js already installed on your machine (22.19 or newer); it does not embed Node.js or llama.cpp. Install: npm install --global ./agent-miki-online-VERSION.tgz, then run miki. Configure cloud providers and online skills from the dashboard. Verify the download with SHA256SUMS-online. For a self-contained package with no Node.js requirement, use the matching -offline release."
+          if gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release upload "$RELEASE_TAG" release-assets/* --repo "$GITHUB_REPOSITORY" --clobber
+            gh release edit "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --title "$title" --notes "$notes"
+          else
+            gh release create "$RELEASE_TAG" release-assets/* --repo "$GITHUB_REPOSITORY" \
+              --target "$SOURCE_REF" --title "$title" --notes "$notes" --latest=false
+          fi
