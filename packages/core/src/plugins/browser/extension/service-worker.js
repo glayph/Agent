@@ -111,9 +111,14 @@ async function handleRequest(message) {
       return tabs.map((tab) => ({ id: tab.id, windowId: tab.windowId, active: tab.active, title: tab.title || "", url: tab.url || "", status: tab.status || "" }));
     }
     case "tabs.navigate": {
+      let parsedNavUrl;
+      try { parsedNavUrl = new URL(String(params.url || "")); } catch { throw new Error("Invalid navigation URL."); }
+      if (parsedNavUrl.protocol !== "http:" && parsedNavUrl.protocol !== "https:") {
+        throw new Error(`Unsupported navigation URL protocol: ${parsedNavUrl.protocol}`);
+      }
       let tab;
-      if (Number.isInteger(params.tabId)) tab = await api.tabs.update(params.tabId, { url: params.url, active: true });
-      else tab = await api.tabs.create({ url: params.url, active: true });
+      if (Number.isInteger(params.tabId)) tab = await api.tabs.update(params.tabId, { url: parsedNavUrl.toString(), active: true });
+      else tab = await api.tabs.create({ url: parsedNavUrl.toString(), active: true });
       if (tab?.id) {
         const loaded = await waitForTabComplete(tab.id);
         if (loaded) tab = loaded;

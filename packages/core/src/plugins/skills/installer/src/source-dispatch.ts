@@ -262,7 +262,12 @@ async function fetchLocal(
       force: true,
       filter: (src: string) => {
         const base = path.basename(src);
-        return base !== "node_modules" && base !== ".git";
+        if (base === "node_modules" || base === ".git") return false;
+        try {
+          return !fs.lstatSync(src).isSymbolicLink();
+        } catch {
+          return false;
+        }
       },
     });
   } catch (cpErr) {

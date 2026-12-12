@@ -172,18 +172,29 @@ export function LauncherSetupPage() {
               <Label className="launcher-auth-label" htmlFor="setup-confirm">
                 {t("launcherSetup.confirmLabel")}
               </Label>
-              <Input
-                id="setup-confirm"
-                name="confirm"
-                type={passwordType}
-                autoComplete="new-password"
-                required
-                minLength={8}
-                value={confirm}
-                onChange={(event) => setConfirm(event.target.value)}
-                placeholder={t("launcherSetup.confirmPlaceholder")}
-                className="launcher-auth-input"
-              />
+              <div className="launcher-auth-password-wrap">
+                <Input
+                  id="setup-confirm"
+                  name="confirm"
+                  type={passwordType}
+                  autoComplete="new-password"
+                  required
+                  minLength={8}
+                  value={confirm}
+                  onChange={(event) => setConfirm(event.target.value)}
+                  placeholder={t("launcherSetup.confirmPlaceholder")}
+                  className="launcher-auth-input"
+                />
+                <button
+                  type="button"
+                  className="launcher-auth-reveal"
+                  onClick={() => setShowPasswords((visible) => !visible)}
+                  aria-label={revealLabel}
+                  aria-pressed={showPasswords}
+                >
+                  {showPasswords ? <IconEyeOff /> : <IconEye />}
+                </button>
+              </div>
             </div>
             <Button
               type="submit"

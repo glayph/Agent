@@ -36,6 +36,7 @@ Object.defineProperty(exports, "__esModule", { value: true });
 exports.initMemory = initMemory;
 exports.getMemory = getMemory;
 exports.getTKG = getTKG;
+exports.getUnifiedMemory = getUnifiedMemory;
 exports.backupMemory = backupMemory;
 exports.restoreMemory = restoreMemory;
 exports.multiHopRetrieve = multiHopRetrieve;
@@ -64,6 +65,7 @@ const loadModule = (0, module_1.createRequire)(__filename);
 let _integration = null;
 let _tkg = null;
 let _dataDir = null;
+let _unified = null;
 function tkgDbPath(dataDir) {
     return path.join(dataDir, "memory", "tkg.db");
 }
@@ -98,8 +100,17 @@ function initMemory(dataDir) {
             workspaceId: process.env.MIKI_WORKSPACE_ID || "default-workspace",
         },
     });
+    if (typeof memoryModule.createUnifiedMemory === "function") {
+        _unified = memoryModule.createUnifiedMemory(path.join(dataDir, "memory", "unified.db"), {
+            scope: {
+                agentId: process.env.MIKI_AGENT_ID || "miki",
+                ownerId: process.env.MIKI_OWNER_ID || "default-owner",
+                workspaceId: process.env.MIKI_WORKSPACE_ID || "default-workspace",
+            },
+        });
+    }
     _dataDir = dataDir;
-    console.log(`[MemoryBridge] Local TKG memory initialized → ${dbPath}`);
+    console.log(`[MemoryBridge] Local TKG + Unified memory initialized → ${dbPath}`);
     return _integration;
 }
 function getMemory() {
@@ -107,6 +118,9 @@ function getMemory() {
 }
 function getTKG() {
     return _tkg;
+}
+function getUnifiedMemory() {
+    return _unified;
 }
 async function backupMemory(destinationPath) {
     if (!_dataDir)
@@ -223,6 +237,8 @@ function closeMemory() {
     catch {
         // Shutdown must remain best-effort.
     }
+    try { _unified?.close?.(); } catch {}
+    _unified = null;
     _integration = null;
     _tkg = null;
     _dataDir = null;

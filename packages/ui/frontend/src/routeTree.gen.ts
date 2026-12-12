@@ -13,6 +13,7 @@ import { Route as IndexRouteImport } from './routes/index'
 import { Route as ChannelsRouteRouteImport } from './routes/channels/route'
 import { Route as ConfigRouteImport } from './routes/config'
 import { Route as DriveRouteImport } from './routes/drive'
+import { Route as GoalsRouteImport } from './routes/goals'
 import { Route as HealthRouteImport } from './routes/health'
 import { Route as LauncherLoginRouteImport } from './routes/launcher-login'
 import { Route as LauncherSetupRouteImport } from './routes/launcher-setup'
@@ -43,6 +44,11 @@ const ConfigRoute = ConfigRouteImport.update({
 const DriveRoute = DriveRouteImport.update({
   id: '/drive',
   path: '/drive',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const GoalsRoute = GoalsRouteImport.update({
+  id: '/goals',
+  path: '/goals',
   getParentRoute: () => rootRouteImport,
 } as any)
 const HealthRoute = HealthRouteImport.update({
@@ -106,6 +112,7 @@ export interface FileRoutesByFullPath {
   '/channels': typeof ChannelsRouteRouteWithChildren
   '/config': typeof ConfigRoute
   '/drive': typeof DriveRoute
+  '/goals': typeof GoalsRoute
   '/health': typeof HealthRoute
   '/launcher-login': typeof LauncherLoginRoute
   '/launcher-setup': typeof LauncherSetupRoute
@@ -123,6 +130,7 @@ export interface FileRoutesByTo {
   '/channels': typeof ChannelsRouteRouteWithChildren
   '/config': typeof ConfigRoute
   '/drive': typeof DriveRoute
+  '/goals': typeof GoalsRoute
   '/health': typeof HealthRoute
   '/launcher-login': typeof LauncherLoginRoute
   '/launcher-setup': typeof LauncherSetupRoute
@@ -141,6 +149,7 @@ export interface FileRoutesById {
   '/channels': typeof ChannelsRouteRouteWithChildren
   '/config': typeof ConfigRoute
   '/drive': typeof DriveRoute
+  '/goals': typeof GoalsRoute
   '/health': typeof HealthRoute
   '/launcher-login': typeof LauncherLoginRoute
   '/launcher-setup': typeof LauncherSetupRoute
@@ -160,6 +169,7 @@ export interface FileRouteTypes {
     | '/channels'
     | '/config'
     | '/drive'
+    | '/goals'
     | '/health'
     | '/launcher-login'
     | '/launcher-setup'
@@ -177,6 +187,7 @@ export interface FileRouteTypes {
     | '/channels'
     | '/config'
     | '/drive'
+    | '/goals'
     | '/health'
     | '/launcher-login'
     | '/launcher-setup'
@@ -194,6 +205,7 @@ export interface FileRouteTypes {
     | '/channels'
     | '/config'
     | '/drive'
+    | '/goals'
     | '/health'
     | '/launcher-login'
     | '/launcher-setup'
@@ -212,6 +224,7 @@ export interface RootRouteChildren {
   ChannelsRouteRoute: typeof ChannelsRouteRouteWithChildren
   ConfigRoute: typeof ConfigRoute
   DriveRoute: typeof DriveRoute
+  GoalsRoute: typeof GoalsRoute
   HealthRoute: typeof HealthRoute
   LauncherLoginRoute: typeof LauncherLoginRoute
   LauncherSetupRoute: typeof LauncherSetupRoute
@@ -252,6 +265,13 @@ declare module '@tanstack/react-router' {
       path: '/drive'
       fullPath: '/drive'
       preLoaderRoute: typeof DriveRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/goals': {
+      id: '/goals'
+      path: '/goals'
+      fullPath: '/goals'
+      preLoaderRoute: typeof GoalsRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/health': {
@@ -351,6 +371,7 @@ const rootRouteChildren: RootRouteChildren = {
   ChannelsRouteRoute: ChannelsRouteRouteWithChildren,
   ConfigRoute: ConfigRoute,
   DriveRoute: DriveRoute,
+  GoalsRoute: GoalsRoute,
   HealthRoute: HealthRoute,
   LauncherLoginRoute: LauncherLoginRoute,
   LauncherSetupRoute: LauncherSetupRoute,

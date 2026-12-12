@@ -300,6 +300,11 @@ export function candidatePathsFromToolCall(call: ToolCallLike): string[] {
   if (call.name === "browser_screenshot") {
     const match = /Screenshot saved to:\s*(.+?\.png)/i.exec(call.resultPreview || "")
     if (match?.[1]) paths.push(match[1].trim())
+  } else if (call.name === "computer_screenshot") {
+    const parsed = safeJson(call.resultPreview)
+    if (typeof parsed.filePath === "string" && parsed.filePath.trim()) {
+      paths.push(parsed.filePath.trim())
+    }
   } else if (call.name === "file_write") {
     const args = safeJson(call.arguments)
     // Source code and config written during a task are not deliverables; chat_send_file sends those on request.

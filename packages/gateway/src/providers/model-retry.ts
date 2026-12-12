@@ -7,7 +7,7 @@ export const MODEL_RETRY_DELAY_MS = 3_000
 /** Upper bound for one retry delay. */
 export const MODEL_RETRY_MAX_DELAY_MS = 15_000
 /** Default retry ceiling for one model call when the caller does not pass `maxRetries`. */
-export const MODEL_RETRY_DEFAULT_MAX_RETRIES = 3
+export const MODEL_RETRY_DEFAULT_MAX_RETRIES = 1
 
 /** Delay before a retry: exponential from 3 s with +/-20% jitter, never above 15 s. */
 export function modelRetryDelayMs(retryIndex: number, random: () => number = Math.random): number {

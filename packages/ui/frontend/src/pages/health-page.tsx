@@ -305,13 +305,17 @@ export function HealthPage() {
           size="sm"
           onClick={() => void load()}
           disabled={loading}
+          className="max-sm:size-8 max-sm:gap-0 max-sm:rounded-full max-sm:px-0"
+          aria-label={t("pages.health.refresh")}
+          title={t("pages.health.refresh")}
         >
-          <IconRefresh data-icon="inline-start" />
-          {t("pages.health.refresh")}
+          <IconRefresh className="size-4" />
+          <span className="max-sm:hidden">{t("pages.health.refresh")}</span>
         </Button>
       </PageHeader>
 
       <div className="min-h-0 flex-1 overflow-y-auto p-4 sm:p-6" data-miki-page-body="true">
+        <div className="mx-auto w-full max-w-6xl">
         {statusMessage && (
           <div
             className={
@@ -430,15 +434,31 @@ export function HealthPage() {
               description={latestSystemHealth ? `Latest sample ${formatDateTime(new Date(latestSystemHealth.sampledAt).toISOString())} · ${systemHealth.length} retained samples` : "No persisted system-health samples yet"}
             >
               {latestSystemHealth ? (
-                <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-4">
-                  <StatCard label="Host load / CPU" value={latestSystemHealth.host.loadAvailable === false || latestSystemHealth.host.loadPerCpu == null ? "—" : `${latestSystemHealth.host.loadPerCpu.toFixed(2)}×`} status={latestSystemHealth.host.loadPerCpu != null && latestSystemHealth.host.loadPerCpu >= 2 ? "degraded" : "healthy"} />
-                  <StatCard label="Free memory" value={latestSystemHealth.host.freeMemoryRatio == null ? "—" : `${(latestSystemHealth.host.freeMemoryRatio * 100).toFixed(1)}%`} status={latestSystemHealth.host.freeMemoryRatio != null && latestSystemHealth.host.freeMemoryRatio < 0.08 ? "degraded" : "healthy"} />
-                  <StatCard label="Free disk" value={latestSystemHealth.host.freeDiskRatio == null ? "—" : `${(latestSystemHealth.host.freeDiskRatio * 100).toFixed(1)}%`} status={latestSystemHealth.host.freeDiskRatio != null && latestSystemHealth.host.freeDiskRatio < 0.05 ? "degraded" : "healthy"} />
-                  <StatCard label="Resource waiters" value={`${latestSystemHealth.resources.waiting ?? 0} · oldest ${Math.round((latestSystemHealth.resources.oldestWaiterAgeMs ?? 0) / 1000)}s`} status={(latestSystemHealth.resources.waiting ?? 0) > 0 && (latestSystemHealth.resources.oldestWaiterAgeMs ?? 0) > 60_000 ? "degraded" : "healthy"} />
-                  <div className="text-muted-foreground text-sm">Process RSS: {formatBytes(latestSystemHealth.process.rssBytes)} · Heap: {formatBytes(latestSystemHealth.process.heapUsedBytes)}</div>
-                  <div className="text-muted-foreground text-sm">Process CPU: {latestSystemHealth.process.cpuPercentOfOneCore == null ? "warming up" : `${latestSystemHealth.process.cpuPercentOfOneCore.toFixed(1)}% of one core`}</div>
-                  <div className="text-muted-foreground text-sm">Event-loop p99: {latestSystemHealth.eventLoopP99Ms == null ? "—" : `${latestSystemHealth.eventLoopP99Ms} ms`}</div>
-                  <div className="text-muted-foreground text-sm">Active runs: {latestSystemHealth.runs.active ?? 0} · Active leases: {latestSystemHealth.resources.activeLeases ?? 0}</div>
+                <div className="space-y-3">
+                  <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-4">
+                    <StatCard label="Host load / CPU" value={latestSystemHealth.host.loadAvailable === false || latestSystemHealth.host.loadPerCpu == null ? "—" : `${latestSystemHealth.host.loadPerCpu.toFixed(2)}×`} status={latestSystemHealth.host.loadPerCpu != null && latestSystemHealth.host.loadPerCpu >= 2 ? "degraded" : "healthy"} />
+                    <StatCard label="Free memory" value={latestSystemHealth.host.freeMemoryRatio == null ? "—" : `${(latestSystemHealth.host.freeMemoryRatio * 100).toFixed(1)}%`} status={latestSystemHealth.host.freeMemoryRatio != null && latestSystemHealth.host.freeMemoryRatio < 0.08 ? "degraded" : "healthy"} />
+                    <StatCard label="Free disk" value={latestSystemHealth.host.freeDiskRatio == null ? "—" : `${(latestSystemHealth.host.freeDiskRatio * 100).toFixed(1)}%`} status={latestSystemHealth.host.freeDiskRatio != null && latestSystemHealth.host.freeDiskRatio < 0.05 ? "degraded" : "healthy"} />
+                    <StatCard label="Resource waiters" value={`${latestSystemHealth.resources.waiting ?? 0} · oldest ${Math.round((latestSystemHealth.resources.oldestWaiterAgeMs ?? 0) / 1000)}s`} status={(latestSystemHealth.resources.waiting ?? 0) > 0 && (latestSystemHealth.resources.oldestWaiterAgeMs ?? 0) > 60_000 ? "degraded" : "healthy"} />
+                  </div>
+                  <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+                    <div className="border-border/60 bg-muted/25 rounded-lg border px-3 py-2.5 text-sm">
+                      <div className="text-muted-foreground text-xs">Process RSS / Heap</div>
+                      <div className="mt-0.5 font-medium tabular-nums">{formatBytes(latestSystemHealth.process.rssBytes)} · {formatBytes(latestSystemHealth.process.heapUsedBytes)}</div>
+                    </div>
+                    <div className="border-border/60 bg-muted/25 rounded-lg border px-3 py-2.5 text-sm">
+                      <div className="text-muted-foreground text-xs">Process CPU</div>
+                      <div className="mt-0.5 font-medium tabular-nums">{latestSystemHealth.process.cpuPercentOfOneCore == null ? "warming up" : `${latestSystemHealth.process.cpuPercentOfOneCore.toFixed(1)}% of one core`}</div>
+                    </div>
+                    <div className="border-border/60 bg-muted/25 rounded-lg border px-3 py-2.5 text-sm">
+                      <div className="text-muted-foreground text-xs">Event-loop p99</div>
+                      <div className="mt-0.5 font-medium tabular-nums">{latestSystemHealth.eventLoopP99Ms == null ? "—" : `${latestSystemHealth.eventLoopP99Ms} ms`}</div>
+                    </div>
+                    <div className="border-border/60 bg-muted/25 rounded-lg border px-3 py-2.5 text-sm">
+                      <div className="text-muted-foreground text-xs">Active runs / leases</div>
+                      <div className="mt-0.5 font-medium tabular-nums">{latestSystemHealth.runs.active ?? 0} · {latestSystemHealth.resources.activeLeases ?? 0}</div>
+                    </div>
+                  </div>
                 </div>
               ) : (
                 <div className="text-muted-foreground text-sm">Telemetry will appear after the first Gateway health sample is stored.</div>
@@ -729,6 +749,7 @@ export function HealthPage() {
             </div>
           </div>
         ) : null}
+        </div>
       </div>
       <AlertDialog
         open={Boolean(rollbackTarget)}

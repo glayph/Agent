@@ -22,7 +22,9 @@ class WorkingMemoryAnchor {
     let currentEntities = [];
     try {
       currentEntities = JSON.parse(anchor.key_entities || '[]');
-    } catch {}
+    } catch (err) {
+      console.warn('[miki-memory] Failed to parse working anchor key_entities:', err instanceof Error ? err.message : String(err));
+    }
     if (!currentEntities.includes(entityName)) {
       currentEntities.push(entityName);
       if (currentEntities.length > 20) currentEntities.shift();
@@ -39,7 +41,9 @@ class WorkingMemoryAnchor {
     let currentEntities = [];
     try {
       currentEntities = JSON.parse(anchor.key_entities || '[]');
-    } catch {}
+    } catch (err) {
+      console.warn('[miki-memory] Failed to parse working anchor key_entities:', err instanceof Error ? err.message : String(err));
+    }
     const filtered = currentEntities.filter(e => e !== entityName);
     return this.tkg.getOrSetWorkingAnchor({
       situation: anchor.current_situation,
@@ -72,7 +76,9 @@ class WorkingMemoryAnchor {
     let entities = [];
     try {
       entities = JSON.parse(anchor.key_entities || '[]');
-    } catch {}
+    } catch (err) {
+      console.warn('[miki-memory] Failed to parse working anchor key_entities:', err instanceof Error ? err.message : String(err));
+    }
 
     const situation = anchor.current_situation || '';
     const activeContext = anchor.active_context || '';

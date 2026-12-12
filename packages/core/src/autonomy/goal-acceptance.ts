@@ -64,7 +64,7 @@ export function isGoalAcceptanceContract(value: unknown): value is GoalAcceptanc
       case "final_text_contains":
         return typeof check.text === "string" && check.text.trim().length > 0;
       case "final_text_regex":
-        if (typeof check.pattern !== "string" || !check.pattern) return false;
+        if (typeof check.pattern !== "string" || !check.pattern || check.pattern.length > 512 || /\([^)]*[+*][^)]*\)[+*{]/.test(check.pattern)) return false;
         try { new RegExp(check.pattern, typeof check.flags === "string" ? check.flags : undefined); return true; } catch { return false; }
       case "file_exists":
         return typeof check.path === "string" && check.path.trim().length > 0;
@@ -112,7 +112,8 @@ export async function verifyGoalAcceptance(
         checks.push({ type: check.type, passed, detail: passed ? `Final output contains '${check.text}'.` : `Final output does not contain '${check.text}'.` });
       } else if (check.type === "final_text_regex") {
         const regex = new RegExp(check.pattern, check.flags);
-        const passed = regex.test(context.finalText);
+        const boundedText = context.finalText.length > 65_536 ? context.finalText.slice(0, 65_536) : context.finalText;
+        const passed = regex.test(boundedText);
         checks.push({ type: check.type, passed, detail: passed ? `Final output matches /${check.pattern}/.` : `Final output does not match /${check.pattern}/.` });
       } else if (check.type === "file_exists") {
         if (!context.workspaceRoot) throw new Error("workspaceRoot is required for file checks");

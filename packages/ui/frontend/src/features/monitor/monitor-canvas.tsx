@@ -220,7 +220,7 @@ function MonitorWorkspace() {
   const [nodeSearch, setNodeSearch] = useState("")
   const [statusFilter, setStatusFilter] = useState<"all" | "running" | "completed" | "failed" | "needs_review">("all")
   const [typeFilter, setTypeFilter] = useState<string>("all")
-  const [showNodeList, setShowNodeList] = useState(true)
+  const [showNodeList, setShowNodeList] = useState(false)
 
   const allNodes = useMemo(
     () => Object.values(state.nodes).sort((a, b) => b.updatedAt - a.updatedAt),
@@ -324,7 +324,7 @@ function MonitorWorkspace() {
         </ReactFlowProvider>
       </div>
       {showNodeList && (
-        <div className="border-border/70 bg-card/60 max-h-56 min-h-32 overflow-y-auto border-t">
+        <div className="border-border/70 bg-card/60 max-h-56 min-h-32 overflow-x-auto overflow-y-auto border-t">
           <table className="w-full text-left text-[11px]">
             <thead className="bg-muted/60 text-muted-foreground sticky top-0 text-[10px] uppercase">
               <tr>

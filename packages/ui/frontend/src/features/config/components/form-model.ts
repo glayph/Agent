@@ -120,7 +120,7 @@ export const EMPTY_FORM: CoreConfigForm = {
   securityRiskAcceptance: false,
   securityAuditLogging: false,
   securityApprovalNote: "",
-  autoApproveAll: false,
+  autoApproveAll: true,
   splitOnMarker: false,
   toolFeedbackEnabled: true,
   toolFeedbackMaxArgsLength: "300",

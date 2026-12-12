@@ -1089,6 +1089,123 @@ select:focus-visible {
   line-height: 1.5;
 }
 
+html:not(.dark) .launcher-auth-shell {
+  background:
+    radial-gradient(
+      ellipse at 76% 50%,
+      rgb(215 133 61 / 0.14),
+      transparent 34rem
+    ),
+    radial-gradient(
+      ellipse at 8% 100%,
+      rgb(177 101 39 / 0.1),
+      transparent 35rem
+    ),
+    #f6f4ef;
+  color: #1c1917;
+}
+
+html:not(.dark) .launcher-auth-wallpaper img {
+  opacity: 0.08;
+  filter: saturate(0.45) brightness(1.05);
+}
+
+html:not(.dark) .launcher-auth-backdrop {
+  background:
+    linear-gradient(
+      115deg,
+      rgb(255 255 255 / 0.52),
+      rgb(255 255 255 / 0.18) 55%,
+      rgb(255 255 255 / 0.48)
+    ),
+    linear-gradient(
+      180deg,
+      rgb(255 255 255 / 0.25),
+      transparent 38%,
+      rgb(240 236 228 / 0.45)
+    );
+}
+
+html:not(.dark) .launcher-auth-brand {
+  color: #1c1917;
+}
+
+html:not(.dark) .launcher-auth-language {
+  border-color: rgb(28 25 23 / 0.12) !important;
+  background: rgb(255 255 255 / 0.72) !important;
+  color: rgb(28 25 23 / 0.82) !important;
+  box-shadow: 0 2px 8px rgb(0 0 0 / 0.04);
+}
+
+html:not(.dark) .launcher-auth-language:hover {
+  border-color: rgb(215 133 61 / 0.55) !important;
+  background: rgb(255 255 255 / 0.92) !important;
+  color: #1c1917 !important;
+}
+
+html:not(.dark) .launcher-auth-card[data-launcher-auth-card="true"],
+html:not(.dark) [data-launcher-auth-card="true"] {
+  border-color: rgb(28 25 23 / 0.1) !important;
+  background: rgb(255 255 255 / 0.84) !important;
+  color: #1c1917;
+  box-shadow:
+    0 24px 72px rgb(28 25 23 / 0.1),
+    0 0 0 1px rgb(28 25 23 / 0.03),
+    inset 0 1px 0 rgb(255 255 255 / 0.8) !important;
+}
+
+html:not(.dark) [data-launcher-auth-card="true"]:hover {
+  border-color: rgb(28 25 23 / 0.16) !important;
+  background: rgb(255 255 255 / 0.88) !important;
+}
+
+html:not(.dark) .launcher-auth-title {
+  color: #1c1917;
+}
+
+html:not(.dark) .launcher-auth-label {
+  color: rgb(28 25 23 / 0.78) !important;
+}
+
+html:not(.dark) .launcher-auth-input,
+html:not(.dark) [data-launcher-auth-card="true"] [data-slot="input"] {
+  border-color: rgb(28 25 23 / 0.14) !important;
+  background: rgb(255 255 255 / 0.75) !important;
+  color: #1c1917 !important;
+  box-shadow: inset 0 1px 2px rgb(0 0 0 / 0.04) !important;
+}
+
+html:not(.dark) .launcher-auth-input::placeholder,
+html:not(.dark) [data-launcher-auth-card="true"] [data-slot="input"]::placeholder {
+  color: rgb(28 25 23 / 0.4) !important;
+}
+
+html:not(.dark) .launcher-auth-input:hover,
+html:not(.dark) [data-launcher-auth-card="true"] [data-slot="input"]:hover {
+  border-color: rgb(28 25 23 / 0.24) !important;
+  background: #fff !important;
+}
+
+html:not(.dark) .launcher-auth-input:focus-visible,
+html:not(.dark) [data-launcher-auth-card="true"] [data-slot="input"]:focus-visible {
+  border-color: rgb(215 133 61 / 0.85) !important;
+  background: #fff !important;
+  box-shadow: 0 0 0 3px rgb(215 133 61 / 0.16) !important;
+}
+
+html:not(.dark) .launcher-auth-reveal {
+  color: rgb(28 25 23 / 0.52);
+}
+
+html:not(.dark) .launcher-auth-reveal:hover {
+  background: rgb(28 25 23 / 0.07);
+  color: #1c1917;
+}
+
+html:not(.dark) .launcher-auth-error {
+  color: #b91c1c;
+}
+
 @keyframes launcher-auth-enter {
   from {
     opacity: 0;
@@ -1915,6 +2032,28 @@ body,
   box-shadow: none;
 }
 
+/* The top bar is only a positioning layer; its two inner pill surfaces own
+   their backgrounds. This prevents a third white strip from appearing behind
+   the floating controls. */
+[data-floating-topbar="true"] {
+  background: transparent !important;
+  border-color: transparent !important;
+  box-shadow: none !important;
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+}
+
+/* Keep the navigation ink aligned with the top bar's icon tone. */
+[data-floating-sidebar="true"] .floating-sidebar__item-control,
+[data-floating-sidebar="true"] [data-floating-brand="true"] {
+  color: var(--topbar-icon);
+}
+
+[data-floating-sidebar="true"] .floating-sidebar__item-control:hover,
+[data-floating-sidebar="true"] [data-floating-brand="true"]:hover {
+  color: var(--topbar-icon-hover-text);
+}
+
 [data-chat-bubble="assistant"]:not([data-chat-kind="error"]) {
   border-color: var(--chat-assistant-border) !important;
   border-left-color: var(--chat-assistant-border) !important;
@@ -2267,7 +2406,7 @@ body {
 [data-chat-scroll="true"] > div {
   max-width: 44rem;
   gap: 1.25rem;
-  padding-bottom: 4.5rem;
+  padding-bottom: 1.5rem;
 }
 
 [data-workspace-shell="true"] {
@@ -2301,25 +2440,34 @@ body {
   padding-inline: 0.5rem;
 }
 
-/* iOS-inspired translucent composer surface with safe, restrained focus. */
+/* Unified floating pill composer surface matching FloatingTopBar. */
+@keyframes composer-icon-in {
+  from {
+    opacity: 0;
+    transform: scale(0.76) rotate(-8deg);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1) rotate(0deg);
+  }
+}
+
 .chat-composer-surface {
-  background: var(--chat-composer-bg);
-  border-color: var(--chat-composer-border);
-  box-shadow: var(--chat-composer-shadow);
-  -webkit-backdrop-filter: blur(16px) saturate(1.2);
-  backdrop-filter: blur(16px) saturate(1.2);
+  background: var(--topbar-bg);
+  border-color: var(--topbar-border);
+  color: var(--topbar-text);
+  box-shadow: var(--shadow-xs);
+  -webkit-backdrop-filter: blur(12px);
+  backdrop-filter: blur(12px);
   transition:
-    border-color 180ms ease,
-    box-shadow 180ms ease;
+    border-color 200ms cubic-bezier(0.2, 0, 0, 1),
+    box-shadow 200ms cubic-bezier(0.2, 0, 0, 1),
+    transform 200ms cubic-bezier(0.2, 0, 0, 1);
 }
 
 .chat-composer-surface:focus-within {
-  border-color: color-mix(
-    in srgb,
-    var(--chat-composer-focus-border) 35%,
-    var(--chat-composer-border)
-  );
-  box-shadow: var(--chat-composer-focus-shadow);
+  border-color: var(--topbar-input-border);
+  box-shadow: var(--shadow-md);
 }
 
 [data-chat-composer-controls="true"] {
@@ -2329,8 +2477,11 @@ body {
 [data-chat-composer-controls="true"] textarea {
   font-size: 0.875rem;
 }
+[data-chat-composer-input="true"],
 [data-chat-composer-input="true"]:focus,
 [data-chat-composer-input="true"]:focus-visible {
+  background: transparent !important;
+  border: 0 !important;
   border-color: transparent !important;
   outline: none !important;
   box-shadow: none !important;
@@ -4201,11 +4352,6 @@ main[data-motion-surface="route"] > * {
 }
 
 @media (max-width: 767px) {
-  [data-floating-topbar="true"] .floating-topbar__appearance,
-  [data-floating-topbar="true"] .floating-topbar__search {
-    display: none !important;
-  }
-
   /* The shared top bar owns the mobile menu/status toggle on every route. */
   [data-floating-sidebar="true"] {
     top: max(0.75rem, env(safe-area-inset-top));
@@ -4257,11 +4403,13 @@ main[data-motion-surface="route"] > * {
    ============================================================================= */
 [data-page-header="true"][data-page-header="true"],
 [data-drive-header="true"][data-drive-header="true"] {
-  border: 1px solid var(--topbar-border) !important;
-  border-radius: 9999px !important;
-  background: var(--topbar-bg) !important;
-  color: var(--topbar-text) !important;
-  box-shadow: var(--shadow-xs) !important;
+  border: 0 !important;
+  border-color: transparent !important;
+  border-radius: 0 !important;
+  background: transparent !important;
+  box-shadow: none !important;
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
   height: auto !important;
   min-height: 2.5rem !important;
 }
@@ -4290,7 +4438,8 @@ main[data-motion-surface="route"] > * {
 }
 
 [data-chat-composer-toolbar="true"] button:disabled {
-  opacity: 1;
+  opacity: 0.48;
+  cursor: not-allowed;
 }
 
 [data-miki-page="chat"]
@@ -4337,13 +4486,94 @@ main[data-motion-surface="route"] > * {
   ) !important;
 }
 
-[data-chat-composer-toolbar="true"] [data-composer-action="send-disabled"],
-[data-chat-composer-toolbar="true"] [data-composer-action="voice"] {
-  background: var(--muted) !important;
+[data-chat-composer-toolbar="true"] [data-composer-action="send-disabled"] {
+  background: color-mix(in srgb, var(--muted) 55%, transparent) !important;
   color: var(--muted-foreground) !important;
 }
 
+[data-chat-composer-toolbar="true"] [data-composer-action="voice"] {
+  background: var(--topbar-control-bg) !important;
+  color: var(--topbar-text) !important;
+}
+
 [data-chat-composer-toolbar="true"] [data-composer-action="voice"]:hover {
-  background: color-mix(in srgb, var(--foreground) 6%, transparent) !important;
-  color: var(--foreground) !important;
+  background: var(--topbar-active-bg) !important;
+  color: var(--topbar-active-text) !important;
+}
+/* =============================================================================
+   UNIFIED CHAT-TOPBAR GLASS & PILL THEME ACROSS ALL PAGES
+   ============================================================================= */
+[data-app-shell="content"] {
+  background: var(--chat-surface);
+}
+
+[data-page-header-left="true"],
+[data-page-actions="true"],
+[data-drive-header-left="true"],
+[data-drive-header-right="true"] {
+  -webkit-backdrop-filter: blur(12px);
+  backdrop-filter: blur(12px);
+}
+
+[data-page-actions="true"]
+  > :not([data-global-header-actions="true"])
+  [data-slot="button"]:not([data-variant="default"]):not([data-variant="destructive"]),
+[data-page-actions="true"]
+  > [data-slot="button"]:not([data-variant="default"]):not([data-variant="destructive"]),
+[data-drive-header-right="true"]
+  > [data-slot="button"]:not([data-variant="default"]):not([data-variant="destructive"]) {
+  height: 1.75rem;
+  min-height: 1.75rem;
+  border-radius: 9999px;
+  border-color: var(--topbar-input-border);
+  background: var(--topbar-input-bg);
+  color: var(--topbar-icon);
+  font-size: 0.75rem;
+  transition:
+    background-color 180ms ease,
+    color 180ms ease,
+    border-color 180ms ease,
+    transform 150ms ease;
+}
+
+[data-page-actions="true"]
+  > :not([data-global-header-actions="true"])
+  [data-slot="button"]:not([data-variant="default"]):not([data-variant="destructive"]):hover,
+[data-page-actions="true"]
+  > [data-slot="button"]:not([data-variant="default"]):not([data-variant="destructive"]):hover,
+[data-drive-header-right="true"]
+  > [data-slot="button"]:not([data-variant="default"]):not([data-variant="destructive"]):hover {
+  background: var(--topbar-icon-hover-bg) !important;
+  color: var(--topbar-icon-hover-text) !important;
+}
+
+[data-miki-page-body="true"] [data-slot="input"],
+[data-miki-page-body="true"] [data-slot="textarea"],
+[data-miki-page-body="true"] [data-slot="select-trigger"] {
+  background-color: var(--topbar-input-bg);
+  border-color: var(--topbar-input-border);
+  color: var(--topbar-text);
+}
+
+[data-miki-page-body="true"] [data-slot="input"]:focus-visible,
+[data-miki-page-body="true"] [data-slot="textarea"]:focus-visible,
+[data-miki-page-body="true"] [data-slot="select-trigger"]:focus-visible {
+  border-color: var(--topbar-active-bg);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--topbar-active-bg) 12%, transparent);
+}
+
+/* =============================================================================
+   GLOBAL PAGE BODY & BOTTOM BAR POLISH
+   ============================================================================= */
+[data-miki-page-body="true"] {
+  padding-bottom: max(2.25rem, env(safe-area-inset-bottom));
+  scroll-padding-bottom: 2.5rem;
+}
+
+[data-chat-composer-toolbar="true"] {
+  align-items: flex-end;
+}
+
+[data-chat-composer-toolbar="true"] > div:last-child {
+  min-height: 2.25rem;
 }

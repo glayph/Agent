@@ -586,7 +586,7 @@ export class ProcessManager {
         if (done) return
         done = true
         clearTimeout(timer)
-        clearInterval(poll)
+        if (poll) clearInterval(poll)
         signal?.removeEventListener("abort", onAbort)
         this.waiters.get(id)?.delete(wake)
         resolve(exited)
@@ -594,11 +594,14 @@ export class ProcessManager {
       const wake = () => settle(true)
       const onAbort = () => settle(proc.status !== "running")
       const timer = setTimeout(() => settle(proc.status !== "running"), Math.max(0, ms))
-      const poll = setInterval(() => {
-        this.refreshRunning()
-        if (proc.status !== "running") settle(true)
-      }, this.pollMs)
-      timer.unref?.(); poll.unref?.()
+      // Owned child processes notify waiters directly on exit/close; only poll external/adopted PIDs.
+      const poll = this.children.has(id)
+        ? undefined
+        : setInterval(() => {
+            this.refreshRunning()
+            if (proc.status !== "running") settle(true)
+          }, this.pollMs)
+      timer.unref?.(); poll?.unref?.()
       const set = this.waiters.get(id) ?? new Set<() => void>()
       set.add(wake); this.waiters.set(id, set)
       signal?.addEventListener("abort", onAbort, { once: true })

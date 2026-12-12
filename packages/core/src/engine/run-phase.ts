@@ -21,12 +21,12 @@ export interface RunPhaseBudgets {
 
 /** Milliseconds a run may stay in one phase before it is reported as stalled. */
 export const DEFAULT_PHASE_BUDGETS: Readonly<RunPhaseBudgets> = Object.freeze({
-  waiting_slot: 30_000,
-  model_call: 180_000,
-  model_retry: 120_000,
+  waiting_slot: 120_000,
+  model_call: 900_000,
+  model_retry: 1_800_000,
   waiting_approval: 3_600_000,
-  tool: 330_000,
-  idle: 120_000,
+  tool: 360_000,
+  idle: 360_000,
 });
 
 export interface RunPhaseSnapshot {
@@ -125,8 +125,28 @@ export class RunPhaseTracker {
       case "tool.heartbeat":
         this.touch(runId);
         break;
-      case "tool.call":
-        this.set(runId, "idle");
+      case "tool.call": {
+        const status = String(event.call?.status ?? "");
+        if (status === "awaiting_approval") {
+          this.set(runId, "waiting_approval", event.call?.name);
+        } else if (status === "running" || status === "requested") {
+          this.set(runId, `tool:${event.call?.name || "tool"}`, event.call?.id);
+        } else {
+          this.set(runId, "idle");
+        }
+        break;
+      }
+      case "run.phase": {
+        const phaseEvent = event as { phase?: string; status?: string };
+        if (phaseEvent.status === "started") {
+          this.set(runId, "model_call", phaseEvent.phase || "verification");
+        } else {
+          this.set(runId, "idle");
+        }
+        break;
+      }
+      case "thought":
+        this.touch(runId);
         break;
       case "run.finished":
         this.end(runId);
@@ -149,7 +169,7 @@ export class RunPhaseTracker {
       const phaseAge = now - entry.since;
       const activityAge = now - entry.lastActivity;
       // A phase is stalled when it exceeded its budget AND nothing has shown life for most of that budget.
-      const stalled = phaseAge > budget && activityAge > Math.min(budget, 120_000);
+      const stalled = phaseAge > budget && activityAge > Math.min(budget, 180_000);
       return {
         run_id: runId,
         phase: entry.phase,

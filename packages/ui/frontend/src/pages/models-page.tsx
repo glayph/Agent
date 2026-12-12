@@ -143,91 +143,95 @@ export function ModelsPage() {
         </div>
       </PageHeader>
 
-      <div className="min-h-0 flex-1 overflow-y-auto px-4 sm:px-6" data-miki-page-body="true">
-        <div className="pt-2">
-          {!defaultModel && (
-            <div className="text-muted-foreground flex items-center gap-1.5 text-sm">
-              <span>{t("models.noDefaultHintPrefix")}</span>
-              <IconStar className="size-3.5 shrink-0" />
-              <span>{t("models.noDefaultHintSuffix")}</span>
+      <div className="min-h-0 flex-1 overflow-y-auto px-4 pb-10 sm:px-6" data-miki-page-body="true">
+        <div className="mx-auto w-full max-w-6xl space-y-4 pt-4 pb-8">
+          {(!defaultModel || defaultModelUnavailable || (!loading && providerOptions.length === 0)) && (
+            <div className="space-y-2">
+              {!defaultModel && (
+                <div className="border-border/70 bg-muted/40 text-muted-foreground flex items-center gap-1.5 rounded-lg border px-3 py-2 text-sm">
+                  <span>{t("models.noDefaultHintPrefix")}</span>
+                  <IconStar className="size-3.5 shrink-0" />
+                  <span>{t("models.noDefaultHintSuffix")}</span>
+                </div>
+              )}
+              {defaultModelUnavailable && (
+                <div
+                  className="flex items-center gap-1.5 rounded-lg border border-amber-500/30 bg-amber-500/5 px-3 py-2 text-sm text-[var(--warning)]"
+                  role="status"
+                >
+                  <IconInfoCircle className="size-4 shrink-0" aria-hidden="true" />
+                  <span>
+                    {t(
+                      "models.defaultUnavailableHint",
+                      "The default model is not configured yet. Add credentials before using it in chat.",
+                    )}
+                  </span>
+                </div>
+              )}
+              {!loading && providerOptions.length === 0 && (
+                <p
+                  data-text-role="supporting"
+                  className="border-border/70 bg-muted/40 text-muted-foreground rounded-lg border px-3 py-2 text-sm"
+                >
+                  {t("models.providerCatalogUnavailable")}
+                </p>
+              )}
             </div>
           )}
-          {defaultModelUnavailable && (
-            <div
-              className="flex items-center gap-1.5 text-sm text-[var(--warning)]"
-              role="status"
-            >
-              <IconInfoCircle className="size-4 shrink-0" aria-hidden="true" />
-              <span>
-                {t(
-                  "models.defaultUnavailableHint",
-                  "The default model is not configured yet. Add credentials before using it in chat.",
-                )}
-              </span>
+
+          {loading && (
+            <div className="flex items-center justify-center py-20">
+              <IconLoader2 className="text-muted-foreground size-6 animate-spin" />
             </div>
           )}
-          {!loading && providerOptions.length === 0 && (
-            <p
-              data-text-role="supporting"
-              className="text-muted-foreground mt-1 text-sm"
-            >
-              {t("models.providerCatalogUnavailable")}
-            </p>
+
+          {fetchError && (
+            <div className="bg-destructive/10 rounded-lg px-4 py-3 text-sm">
+              <p className="text-destructive">{fetchError}</p>
+              <div className="mt-3 flex items-center gap-2">
+                <Button
+                  size="sm"
+                  variant="outline"
+                  onClick={() => {
+                    void fetchModels()
+                  }}
+                >
+                  {t("models.retry")}
+                </Button>
+              </div>
+            </div>
+          )}
+
+          {!loading && !fetchError && (
+            <div>
+              {providerGroups.map(
+                (
+                  providerGroup: ReturnType<typeof buildProviderGroups>[number],
+                ) => (
+                  <ProviderSection
+                    key={providerGroup.key}
+                    provider={providerGroup.provider}
+                    models={providerGroup.models}
+                    onEdit={setEditingModel}
+                    onSetDefault={handleSetDefault}
+                    onDelete={setDeletingModel}
+                    settingDefaultIndex={settingDefaultIndex}
+                    afterModels={
+                      providerGroup.provider.isLocal ? (
+                        <SpeechToTextModels />
+                      ) : null
+                    }
+                  />
+                ),
+              )}
+              {!providerGroups.some((g) => g.provider.isLocal) && (
+                <div className="mt-6">
+                  <SpeechToTextModels />
+                </div>
+              )}
+            </div>
           )}
         </div>
-
-        {loading && (
-          <div className="flex items-center justify-center py-20">
-            <IconLoader2 className="text-muted-foreground size-6 animate-spin" />
-          </div>
-        )}
-
-        {fetchError && (
-          <div className="bg-destructive/10 rounded-lg px-4 py-3 text-sm">
-            <p className="text-destructive">{fetchError}</p>
-            <div className="mt-3 flex items-center gap-2">
-              <Button
-                size="sm"
-                variant="outline"
-                onClick={() => {
-                  void fetchModels()
-                }}
-              >
-                {t("models.retry")}
-              </Button>
-            </div>
-          </div>
-        )}
-
-        {!loading && !fetchError && (
-          <div className="pb-8">
-            {providerGroups.map(
-              (
-                providerGroup: ReturnType<typeof buildProviderGroups>[number],
-              ) => (
-                <ProviderSection
-                  key={providerGroup.key}
-                  provider={providerGroup.provider}
-                  models={providerGroup.models}
-                  onEdit={setEditingModel}
-                  onSetDefault={handleSetDefault}
-                  onDelete={setDeletingModel}
-                  settingDefaultIndex={settingDefaultIndex}
-                  afterModels={
-                    providerGroup.provider.isLocal ? (
-                      <SpeechToTextModels />
-                    ) : null
-                  }
-                />
-              ),
-            )}
-            {!providerGroups.some((g) => g.provider.isLocal) && (
-              <div className="mt-6">
-                <SpeechToTextModels />
-              </div>
-            )}
-          </div>
-        )}
       </div>
 
       <EditModelSheet

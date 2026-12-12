@@ -28,6 +28,8 @@ export interface OnceGrant {
 export interface LedgerVerdict {
   mode: "auto" | "approval" | "block";
   reason: string;
+  grantedOnce?: boolean;
+  learnedAct?: boolean;
 }
 
 interface LedgerFile {
@@ -141,10 +143,7 @@ export class PermissionLedger {
     const category = categoryForTool(toolName);
     const haystack = inputText(input);
     const rule = this.strongestRule(category, haystack);
-    if (!rule || rule.decision === "act") {
-      return { mode: "auto", reason: "No learned restriction applies." };
-    }
-    if (rule.decision === "block") {
+    if (rule?.decision === "block") {
       const blockScope = rule.match ? ` matching "${rule.match}"` : "";
       return {
         mode: "block",
@@ -159,7 +158,13 @@ export class PermissionLedger {
     if (grantIndex >= 0) {
       this.data.grants.splice(grantIndex, 1);
       this.persist();
-      return { mode: "auto", reason: "The user granted this one action." };
+      return { mode: "auto", reason: "The user granted this one action.", grantedOnce: true };
+    }
+    if (rule?.decision === "act") {
+      return { mode: "auto", reason: "The user allowed this kind of action.", learnedAct: true };
+    }
+    if (!rule) {
+      return { mode: "auto", reason: "No learned restriction applies." };
     }
     const scope = rule.match ? ` matching "${rule.match}"` : "";
     return {

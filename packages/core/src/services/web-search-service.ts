@@ -319,7 +319,10 @@ async function searchSearxng(
 ): Promise<WebSearchResult[]> {
   if (!baseUrl.trim())
     throw new Error("Local SearXNG search requires settings.searxng.base_url");
-  const endpoint = new URL("/search", baseUrl);
+  const parsedBase = new URL(baseUrl.trim());
+  if (parsedBase.protocol !== "http:" && parsedBase.protocol !== "https:")
+    throw new Error("SearXNG base_url must use http: or https:");
+  const endpoint = new URL("/search", parsedBase);
   endpoint.searchParams.set("q", query);
   endpoint.searchParams.set("format", "json");
   const response = await fetch(endpoint, {

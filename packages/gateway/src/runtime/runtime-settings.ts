@@ -9,7 +9,7 @@ export const DEFAULT_MAX_TOOL_ITERATIONS = 100;
 export const DEFAULT_MAX_WALL_TIME_MS = 30 * 60 * 1000;
 /** Generic tool deadline when config does not set one. A tool with its own deadline/lease overrides it; `tool_timeout_ms: 0` opts out. */
 export const DEFAULT_TOOL_TIMEOUT_MS = 300_000;
-export const DEFAULT_CHAT_QUEUE_WAIT_MS = 0;
+export const DEFAULT_CHAT_QUEUE_WAIT_MS = 60_000;
 /** A stalled foreground run is stopped after 15 minutes when no healthy operation is active. */
 export const DEFAULT_CHAT_INACTIVITY_TIMEOUT_MS = 15 * 60 * 1000;
 export const DEFAULT_BACKGROUND_TASK_INACTIVITY_TIMEOUT_MS = 0;
@@ -65,10 +65,15 @@ export function resolveToolTimeoutMs(defaults: Record<string, unknown>, _env: No
 export function resolveChatQueueWaitMs(
   defaults: Record<string, unknown>,
   _runWallTimeMs: number,
-  _env: NodeJS.ProcessEnv = process.env,
+  env: NodeJS.ProcessEnv = process.env,
 ): number {
-  // Session lanes wait until release or explicit owner cancellation; legacy timeout settings are ignored.
-  return DEFAULT_CHAT_QUEUE_WAIT_MS;
+  const raw = env.MIKI_CHAT_QUEUE_WAIT_MS ?? defaults?.chat_queue_wait_ms;
+  if (raw === undefined || raw === null || (typeof raw === "string" && !raw.trim())) {
+    return DEFAULT_CHAT_QUEUE_WAIT_MS;
+  }
+  const numeric = Number(raw);
+  if (!Number.isFinite(numeric) || numeric < 0) return DEFAULT_CHAT_QUEUE_WAIT_MS;
+  return Math.min(24 * 60 * 60 * 1000, Math.floor(numeric));
 }
 
 /**

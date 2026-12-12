@@ -370,9 +370,9 @@ kbd {
   --leftbar-text: var(--topbar-text);
   --leftbar-brand-bg: var(--topbar-bg);
   --leftbar-brand-border: var(--topbar-border);
-  --leftbar-item-text: var(--muted-foreground);
+  --leftbar-item-text: var(--topbar-icon);
   --leftbar-item-hover-bg: var(--topbar-icon-hover-bg);
-  --leftbar-item-hover-text: var(--foreground);
+  --leftbar-item-hover-text: var(--topbar-icon-hover-text);
   --leftbar-item-active-bg: var(--topbar-active-bg);
   --leftbar-item-active-text: var(--topbar-active-text);
 

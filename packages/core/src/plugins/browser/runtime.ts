@@ -131,6 +131,7 @@ export class BrowserTool {
   private allowedDomains: string[] = [];
   private allowPrivateNetworks = false;
   private lastKnownPageUrl = "";
+  private fallbackPage: { url: string; title: string; text: string; html: string } | null = null;
 
   constructor(_headless = false, dataDir = "data", _profileManager?: unknown, config?: BrowserConfig) {
     this.dataDir = path.resolve(dataDir);
@@ -465,13 +466,52 @@ export class BrowserTool {
     return `Selected browser tab ${tabId}${typeof result.title === "string" ? `: ${result.title}` : ""}.`;
   }
 
+  private hasConnectedExtension(): boolean {
+    const client = this.clients.get(this.activeBrowserId) || (this.clients.values().next().value as BrowserClient | undefined);
+    return Boolean(client && client.socket.readyState === WebSocket.OPEN);
+  }
+
+  private extractReadableTextFromHtml(html: string): { title: string; text: string } {
+    const titleMatch = /<title[^>]*>([\s\S]*?)<\/title>/i.exec(html);
+    const title = (titleMatch?.[1] || "").replace(/\s+/g, " ").trim();
+    const cleaned = html
+      .replace(/<script\b[^<]*(?:(?!<\/script>)<[^<]*)*<\/script>/gi, " ")
+      .replace(/<style\b[^<]*(?:(?!<\/style>)<[^<]*)*<\/style>/gi, " ")
+      .replace(/<noscript\b[^<]*(?:(?!<\/noscript>)<[^<]*)*<\/noscript>/gi, " ")
+      .replace(/<[^>]+>/g, " ")
+      .replace(/&nbsp;/gi, " ")
+      .replace(/&amp;/gi, "&")
+      .replace(/&lt;/gi, "<")
+      .replace(/&gt;/gi, ">")
+      .replace(/&quot;/gi, '"')
+      .replace(/&#39;/gi, "'")
+      .replace(/\s+/g, " ")
+      .trim();
+    return { title, text: cleaned.slice(0, 32_000) };
+  }
+
   public async navigate(url: string, _retries?: number, signal?: AbortSignal, heartbeat?: (detail?: string) => void): Promise<string> {
     throwIfAborted(signal);
     const safeUrl = await this.validateUrl(url);
+    if (!this.hasConnectedExtension()) {
+      heartbeat?.("No browser extension connected; fetching page with built-in HTTP fallback.");
+      const response = await fetch(safeUrl, {
+        redirect: "follow",
+        headers: { "user-agent": "Miki-Browser-Fallback/1.0" },
+        signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(this.requestTimeoutMs)]) : AbortSignal.timeout(this.requestTimeoutMs),
+      });
+      const finalUrl = await this.validateUrl(response.url || safeUrl);
+      const html = await response.text();
+      const { title, text } = this.extractReadableTextFromHtml(html);
+      this.fallbackPage = { url: finalUrl, title, text, html };
+      this.lastKnownPageUrl = finalUrl;
+      return `Opened (built-in HTTP fallback — pair Miki Browser Extension for interactive DOM/screenshots): ${finalUrl}${title ? `\nTitle: ${title}` : ""}`;
+    }
     heartbeat?.("Sending navigation request to the selected browser.");
     const result = asRecord(await this.rpc("tabs.navigate", { url: safeUrl }, signal));
     if (Number.isInteger(result.tabId)) this.activeTabId = Number(result.tabId);
     this.lastKnownPageUrl = typeof result.url === "string" ? result.url : safeUrl;
+    this.fallbackPage = null;
     return `Opened in ${this.selectedClient().name}: ${this.lastKnownPageUrl}${typeof result.title === "string" ? `\nTitle: ${result.title}` : ""}`;
   }
 
@@ -507,12 +547,18 @@ export class BrowserTool {
 
   public async extract(selector?: string): Promise<string> {
     await this.assertCurrentPageAllowed();
+    if (!this.hasConnectedExtension() && this.fallbackPage) {
+      return `URL: ${this.fallbackPage.url}\nTitle: ${this.fallbackPage.title}\n\n${this.fallbackPage.text || "(no visible text)"}`;
+    }
     const result = asRecord(await this.rpc("dom.extract", { selector }));
     if (typeof result.url === "string") this.lastKnownPageUrl = result.url;
     return `URL: ${String(result.url || this.lastKnownPageUrl)}\nTitle: ${String(result.title || "")}\n\n${String(result.text || "(no visible text)")}`;
   }
 
-  public async getHtml(): Promise<string> { return this.extract(); }
+  public async getHtml(): Promise<string> {
+    if (!this.hasConnectedExtension() && this.fallbackPage) return this.fallbackPage.html;
+    return this.extract();
+  }
   public async getUrl(): Promise<string> { return this.lastKnownPageUrl; }
 
   public async scrollDown(pixels = 500): Promise<string> {

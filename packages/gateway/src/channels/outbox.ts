@@ -21,6 +21,7 @@ export interface OutboxRow {
   chat_message_id: string | null
   part_index: number
   body: string
+  attachments_json?: string | null
   kind: OutboxKind
   status: OutboxStatus
   attempts: number
@@ -118,6 +119,7 @@ export function ensureChannelDeliverySchema(db: Database.Database): void {
       chat_message_id TEXT,
       part_index INTEGER NOT NULL DEFAULT 0,
       body TEXT NOT NULL,
+      attachments_json TEXT,
       kind TEXT NOT NULL DEFAULT 'reply',
       status TEXT NOT NULL DEFAULT 'pending',
       attempts INTEGER NOT NULL DEFAULT 0,
@@ -141,6 +143,11 @@ export function ensureChannelDeliverySchema(db: Database.Database): void {
       PRIMARY KEY(channel, address)
     );
   `)
+  try {
+    db.exec("ALTER TABLE channel_outbox ADD COLUMN attachments_json TEXT")
+  } catch {
+    // Column already exists on newer schemas.
+  }
 }
 
 export class ChannelDeliveryStore {
@@ -203,20 +210,25 @@ export class ChannelDeliveryStore {
    * Queues the parts of one message. Parts whose idempotency key already exists are skipped, so calling this twice
    * for the same message never creates a second copy. Returns how many new rows were written.
    */
-  enqueue(input: { channel: string; address: string; chatMessageId: string; kind?: OutboxKind; parts: string[]; idempotencyScope?: string }): number {
+  enqueue(input: { channel: string; address: string; chatMessageId: string; kind?: OutboxKind; parts: string[]; attachments?: unknown[]; idempotencyScope?: string }): number {
     const kind = input.kind ?? "reply"
-    const insert = this.db.prepare("INSERT OR IGNORE INTO channel_outbox(idempotency_key,channel,address,chat_message_id,part_index,body,kind,status,attempts,next_attempt_at,created_at) VALUES(?,?,?,?,?,?,?,'pending',0,?,?)")
+    const attachmentsJson = Array.isArray(input.attachments) && input.attachments.length > 0
+      ? JSON.stringify(input.attachments)
+      : null
+    const insert = this.db.prepare("INSERT OR IGNORE INTO channel_outbox(idempotency_key,channel,address,chat_message_id,part_index,body,attachments_json,kind,status,attempts,next_attempt_at,created_at) VALUES(?,?,?,?,?,?,?,?,'pending',0,?,?)")
     const stamp = this.now()
     let written = 0
+    const parts = input.parts.filter((p) => p.trim().length > 0)
+    if (parts.length === 0 && attachmentsJson) parts.push("")
     const run = this.db.transaction(() => {
-      input.parts.forEach((body, index) => {
-        if (!body.trim()) return
+      parts.forEach((body, index) => {
+        if (!body.trim() && !(index === 0 && attachmentsJson)) return
         // Preserve the historical key for ordinary replies; proactive fan-out needs one key per
         // trusted recipient, otherwise the first channel would suppress all subsequent recipients.
         const key = input.idempotencyScope
           ? `${kind}:${input.chatMessageId}:${input.idempotencyScope}:${index}`
           : `${kind}:${input.chatMessageId}:${index}`
-        written += insert.run(key, input.channel, input.address, input.chatMessageId, index, body, kind, stamp, stamp).changes
+        written += insert.run(key, input.channel, input.address, input.chatMessageId, index, body, index === 0 ? attachmentsJson : null, kind, stamp, stamp).changes
       })
     })
     run()

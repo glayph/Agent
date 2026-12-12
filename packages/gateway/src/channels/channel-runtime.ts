@@ -1,4 +1,5 @@
 import { createHash, randomUUID } from "node:crypto"
+import fs from "node:fs"
 import WebSocket from "ws"
 import type Database from "@miki/sqlite"
 import type { ChatTurnOutcome, ChatTurnRunner } from "../chat/chat-turn-runner.js"
@@ -102,6 +103,10 @@ export interface ChannelRuntimeDependencies {
   delivery?: ChannelDeliveryStore
   /** Called once per configured channel whose allow_from list is empty. */
   onEmptyAllowFrom?: (channel: ChannelName) => void
+  /** Resolves a `/api/chat-media?path=...` attachment URL to an approved file on disk. */
+  resolveMediaFile?: (url: string) => { path: string; contentType: string; filename: string } | null
+  /** Persists an inbound attachment from an external channel into the workspace and returns a ChatAttachmentPayload. */
+  saveInboundMedia?: (input: { channel: ChannelName; filename: string; contentType?: string; bytes: Buffer }) => { type: "image" | "audio" | "video" | "file"; url: string; filename: string; content_type: string } | null
   /** A connection that stays silent this long is treated as dead and replaced. Default 90 s (MIKI_CHANNEL_STALE_MS). */
   staleMs?: number
 }
@@ -417,7 +422,7 @@ export class ChannelRuntimeManager {
       // can resume it.
       throw new Error(`${name} proactive recipient is not currently allow-listed`)
     }
-    if (name === "telegram") return this.sendTelegram(settings.token, row.address, row.body)
+    if (name === "telegram") return this.sendTelegram(settings.token, row.address, row.body, row.attachments_json)
     if (name === "discord") {
       if (row.kind === "notice") {
         const dm = await this.fetchImpl("https://discord.com/api/v10/users/@me/channels", {
@@ -429,17 +434,42 @@ export class ChannelRuntimeManager {
         const body = await dm.json().catch(() => ({})) as RecordValue
         const channelId = stringValue(body.id)
         if (!dm.ok || !channelId) throw deliveryFailure("Discord DM channel request failed", dm.status)
-        return this.sendDiscord(settings.token, channelId, row.body)
+        return this.sendDiscord(settings.token, channelId, row.body, row.attachments_json)
       }
-      return this.sendDiscord(settings.token, row.address, row.body)
+      return this.sendDiscord(settings.token, row.address, row.body, row.attachments_json)
     }
-    return this.sendSlack(settings.token, row.address, row.body)
+    return this.sendSlack(settings.token, row.address, row.body, row.attachments_json)
+  }
+
+  /** Queues files/screenshots sent via chat_send_file when the session belongs to an external channel. */
+  queueChannelMedia(input: {
+    sessionId: string
+    chatMessageId: string
+    caption: string
+    attachments: Array<{ type: string; url: string; filename: string; content_type: string }>
+  }): void {
+    if (!input.attachments.length) return
+    const match = /^channel-(telegram|discord|slack)-(.+)$/.exec(input.sessionId)
+    if (!match) return
+    const channel = match[1] as ChannelName
+    const safeAddr = match[2]
+    const recent = this.deps.db.prepare("SELECT address FROM channel_inbox WHERE channel=? ORDER BY created_at DESC LIMIT 200").all(channel) as Array<{ address?: string }>
+    const matched = recent.find((row) => typeof row.address === "string" && row.address.replace(/[^A-Za-z0-9_-]/g, "_").slice(0, 100) === safeAddr)
+    const address = matched?.address || safeAddr
+    this.queueOutbound({
+      channel,
+      address,
+      chatMessageId: input.chatMessageId,
+      text: input.caption,
+      attachments: input.attachments,
+    })
   }
 
   /** Writes a reply (or notice) to the outbox, split into ordered parts, and asks the worker to send it. */
-  private queueOutbound(input: { channel: ChannelName; address: string; chatMessageId: string; text: string; kind?: OutboxKind }): void {
+  private queueOutbound(input: { channel: ChannelName; address: string; chatMessageId: string; text: string; kind?: OutboxKind; attachments?: Array<{ type: string; url: string; filename: string; content_type: string }> }): void {
     const store = this.ensureDelivery()
-    store.enqueue({ channel: input.channel, address: input.address, chatMessageId: input.chatMessageId, kind: input.kind, parts: splitMessage(input.text, CHANNEL_PART_LIMIT[input.channel]) })
+    const parts = input.text.trim() ? splitMessage(input.text, CHANNEL_PART_LIMIT[input.channel]) : []
+    store.enqueue({ channel: input.channel, address: input.address, chatMessageId: input.chatMessageId, kind: input.kind, parts, attachments: input.attachments })
     this.deliveryWorker?.kick()
   }
 
@@ -494,12 +524,14 @@ export class ChannelRuntimeManager {
     senderName?: string
     eventId: string
     text: string
+    attachments?: Array<{ type: string; url: string; filename: string; content_type: string }>
     allowFrom: string[]
     entry: ManagedEntry
     /** Position of this message in its conversation, for catch-up after a disconnect (Discord message id, Slack ts). */
     cursor?: string
   }): Promise<void> {
-    const text = input.text.trim()
+    const attachments = Array.isArray(input.attachments) ? input.attachments : []
+    const text = input.text.trim() || (attachments.length > 0 ? "[User sent attachment(s)]" : "")
     if (input.cursor && (input.channel === "discord" || input.channel === "slack")) {
       try { this.ensureDelivery().setCursor(input.channel, input.address, input.cursor, input.channel === "discord" ? (a, b) => BigInt(a) > BigInt(b) : (a, b) => Number(a) > Number(b)) } catch { /* a bad cursor never blocks the message */ }
     }
@@ -521,7 +553,7 @@ export class ChannelRuntimeManager {
       sessionId,
       contextId,
       peerId: input.senderId,
-      trigger: { type: "user", mode: "send", content: text, attachments: [], clientMessageId: eventKey },
+      trigger: { type: "user", mode: "send", content: text, attachments, clientMessageId: eventKey },
     }))
     input.entry.state.lastEventAt = this.now()
   }
@@ -564,9 +596,35 @@ export class ChannelRuntimeManager {
     if (outcome.status === "rejected" || !outcome.runId) return
     // A message that joined a run still working (possibly one started on another surface) is answered by that run's
     // final reply, so wait for the run to end before replying on this channel.
-    const finalStatus = outcome.status === "steered"
+    let finalStatus = outcome.status === "steered"
       ? await this.deps.chatTurns.waitForRun(outcome.runId, CHANNEL_STEER_WAIT_MS)
       : outcome.status
+    if (outcome.status === "steered") {
+      const msgRow = this.deps.db.prepare("SELECT status FROM chat_messages WHERE id=?").get(eventKey) as { status?: string } | undefined
+      if (msgRow?.status === "queued" || msgRow?.status === "processing" || msgRow?.status === "retrying") {
+        if (this.deps.chatTurns.waitForMessage) {
+          finalStatus = await this.deps.chatTurns.waitForMessage(eventKey, CHANNEL_STEER_WAIT_MS)
+          if (finalStatus === "completed") {
+            this.queueSavedReply(inbound.platform_event_id, channel, inbound.address)
+            return
+          }
+        } else {
+          return
+        }
+      }
+    }
+    if (outcome.status === "steered" && (finalStatus === "timeout" || finalStatus === "cancelled")) {
+      const msgRow = this.deps.db.prepare("SELECT status FROM chat_messages WHERE id=?").get(eventKey) as { status?: string } | undefined
+      if (msgRow?.status === "completed") {
+        this.queueSavedReply(inbound.platform_event_id, channel, inbound.address)
+        return
+      }
+      if (finalStatus === "cancelled" && msgRow?.status !== "queued" && msgRow?.status !== "processing") {
+        this.queueOutbound({ channel, address: inbound.address, chatMessageId: eventKey, kind: "notice", text: factualNoticeFromEvent({ type: "request_failed", detail: "the run was cancelled before this message could be completed" }) })
+        store.markInbound(eventKey, "noticed")
+        return
+      }
+    }
     if (finalStatus === "failed") {
       // A failed turn must not leave the user in silence. The notice is built from the recorded failure only.
       const failed = this.deps.db.prepare("SELECT status_detail FROM chat_messages WHERE id=?").get(eventKey) as { status_detail?: string | null } | undefined
@@ -576,9 +634,17 @@ export class ChannelRuntimeManager {
       return
     }
     if (finalStatus !== "completed" && finalStatus !== "completed_with_warning") return
-    const row = this.deps.db.prepare("SELECT id,content FROM chat_messages WHERE context_id=? AND role='assistant' AND kind='normal' AND created_at>=? ORDER BY created_at DESC, rowid DESC LIMIT 1").get(contextId, startMarker) as { id: string; content: string } | undefined
-    if (!row || row.id === previousReplyId || !row.content.trim()) return
-    this.queueOutbound({ channel, address: inbound.address, chatMessageId: row.id, text: row.content.trim() })
+    const row = this.deps.db.prepare("SELECT id,content,attachments_json FROM chat_messages WHERE context_id=? AND role='assistant' AND kind='normal' AND created_at>=? ORDER BY created_at DESC, rowid DESC LIMIT 1").get(contextId, startMarker) as { id: string; content: string; attachments_json?: string | null } | undefined
+    if (!row || row.id === previousReplyId) return
+    let attachments: Array<{ type: string; url: string; filename: string; content_type: string }> = []
+    if (row.attachments_json) {
+      try {
+        const parsed = JSON.parse(row.attachments_json)
+        if (Array.isArray(parsed)) attachments = parsed
+      } catch { /* ignore malformed attachments */ }
+    }
+    if (!row.content.trim() && attachments.length === 0) return
+    this.queueOutbound({ channel, address: inbound.address, chatMessageId: row.id, text: row.content.trim(), attachments })
     store.markInbound(eventKey, "replied")
   }
 
@@ -589,24 +655,182 @@ export class ChannelRuntimeManager {
   private queueSavedReply(eventKey: string, channel: ChannelName, address: string): boolean {
     const user = this.deps.db.prepare("SELECT status,created_at,context_id FROM chat_messages WHERE id=?").get(eventKey) as { status?: string; created_at?: string; context_id?: string } | undefined
     if (!user || user.status !== "completed" || !user.created_at || !user.context_id) return false
-    const reply = this.deps.db.prepare("SELECT id,content FROM chat_messages WHERE context_id=? AND role='assistant' AND kind='normal' AND created_at>=? ORDER BY created_at ASC, rowid ASC LIMIT 1").get(user.context_id, user.created_at) as { id: string; content: string } | undefined
-    if (!reply || !reply.content.trim()) return false
+    const reply = this.deps.db.prepare("SELECT id,content,attachments_json FROM chat_messages WHERE context_id=? AND role='assistant' AND kind='normal' AND created_at>=? ORDER BY created_at ASC, rowid ASC LIMIT 1").get(user.context_id, user.created_at) as { id: string; content: string; attachments_json?: string | null } | undefined
+    if (!reply) return false
+    let attachments: Array<{ type: string; url: string; filename: string; content_type: string }> = []
+    if (reply.attachments_json) {
+      try {
+        const parsed = JSON.parse(reply.attachments_json)
+        if (Array.isArray(parsed)) attachments = parsed
+      } catch { /* ignore malformed attachments */ }
+    }
+    if (!reply.content.trim() && attachments.length === 0) return false
     const store = this.ensureDelivery()
     if (store.hasEntries(reply.id)) { store.markInbound(eventKey, "replied"); return false }
-    this.queueOutbound({ channel, address, chatMessageId: reply.id, text: reply.content.trim() })
+    this.queueOutbound({ channel, address, chatMessageId: reply.id, text: reply.content.trim(), attachments })
     store.markInbound(eventKey, "replied")
     return true
   }
 
-  private async sendTelegram(token: string, chatId: string | number, text: string): Promise<void> {
-    for (const chunk of splitMessage(text, 4000)) {
-      const response = await this.fetchImpl(`https://api.telegram.org/bot${token}/sendMessage`, {
-        method: "POST", headers: { "content-type": "application/json" },
-        body: JSON.stringify({ chat_id: chatId, text: chunk, disable_web_page_preview: true }), signal: AbortSignal.timeout(15_000),
-      })
-      const body = await response.json().catch(() => ({})) as RecordValue
-      if (!response.ok || body.ok === false) throw deliveryFailure(`Telegram sendMessage failed with HTTP ${response.status}`, response.status)
+  private async sendTelegram(token: string, chatId: string | number, text: string, attachmentsJson?: string | null): Promise<void> {
+    let captionSent = false
+    if (attachmentsJson && this.deps.resolveMediaFile) {
+      let attachments: Array<{ type?: string; url?: string; filename?: string; content_type?: string }> = []
+      try {
+        const parsed = JSON.parse(attachmentsJson)
+        if (Array.isArray(parsed)) attachments = parsed
+      } catch { /* ignore malformed attachments */ }
+      for (let i = 0; i < attachments.length; i += 1) {
+        const att = attachments[i]
+        const resolved = typeof att.url === "string" ? this.deps.resolveMediaFile(att.url) : null
+        if (!resolved) continue
+        const bytes = fs.readFileSync(resolved.path)
+        const isPhoto = att.type === "image" && resolved.contentType !== "image/svg+xml"
+        const endpoint = isPhoto ? "sendPhoto" : "sendDocument"
+        const field = isPhoto ? "photo" : "document"
+        const form = new FormData()
+        form.set("chat_id", String(chatId))
+        form.set(field, new Blob([bytes], { type: resolved.contentType }), resolved.filename || att.filename || "file")
+        if (i === 0 && text.trim() && text.trim().length <= 1024) {
+          form.set("caption", text.trim())
+          captionSent = true
+        }
+        const response = await this.fetchImpl(`https://api.telegram.org/bot${token}/${endpoint}`, {
+          method: "POST",
+          body: form,
+          signal: AbortSignal.timeout(30_000),
+        })
+        const body = await response.json().catch(() => ({})) as RecordValue
+        if (!response.ok || body.ok === false) throw deliveryFailure(`Telegram ${endpoint} failed with HTTP ${response.status}`, response.status)
+      }
     }
+    if (!captionSent && text.trim()) {
+      for (const chunk of splitMessage(text, 4000)) {
+        const response = await this.fetchImpl(`https://api.telegram.org/bot${token}/sendMessage`, {
+          method: "POST", headers: { "content-type": "application/json" },
+          body: JSON.stringify({ chat_id: chatId, text: chunk, disable_web_page_preview: true }), signal: AbortSignal.timeout(15_000),
+        })
+        const body = await response.json().catch(() => ({})) as RecordValue
+        if (!response.ok || body.ok === false) throw deliveryFailure(`Telegram sendMessage failed with HTTP ${response.status}`, response.status)
+      }
+    }
+  }
+
+  private async downloadTelegramAttachment(
+    token: string,
+    fileId: string,
+    filename: string,
+    contentType?: string,
+  ): Promise<{ type: string; url: string; filename: string; content_type: string } | null> {
+    if (!this.deps.saveInboundMedia || !fileId) return null
+    try {
+      const metaRes = await this.fetchImpl(
+        `https://api.telegram.org/bot${token}/getFile?file_id=${encodeURIComponent(fileId)}`,
+        { signal: AbortSignal.timeout(15_000) },
+      )
+      const meta = (await metaRes.json().catch(() => ({}))) as RecordValue
+      const filePath = isRecord(meta.result) ? stringValue(meta.result.file_path) : ""
+      if (!metaRes.ok || meta.ok === false || !filePath) return null
+      const fileRes = await this.fetchImpl(
+        `https://api.telegram.org/file/bot${token}/${filePath.replace(/^\/+/, "")}`,
+        { signal: AbortSignal.timeout(25_000) },
+      )
+      if (!fileRes.ok) return null
+      const lenHeader = Number(fileRes.headers.get("content-length") || 0)
+      if (lenHeader > 20 * 1024 * 1024) return null
+      const bytes = Buffer.from(await fileRes.arrayBuffer())
+      if (bytes.length === 0 || bytes.length > 20 * 1024 * 1024) return null
+      const resolvedName = filename || filePath.split("/").pop() || "telegram-file"
+      return this.deps.saveInboundMedia({ channel: "telegram", filename: resolvedName, contentType, bytes })
+    } catch {
+      return null
+    }
+  }
+
+  private async extractTelegramAttachments(
+    token: string,
+    message: RecordValue,
+  ): Promise<Array<{ type: string; url: string; filename: string; content_type: string }>> {
+    if (!this.deps.saveInboundMedia) return []
+    const candidates: Array<{ fileId: string; filename: string; contentType?: string }> = []
+    if (Array.isArray(message.photo) && message.photo.length > 0) {
+      const largest = message.photo[message.photo.length - 1]
+      if (isRecord(largest) && stringValue(largest.file_id)) {
+        candidates.push({ fileId: stringValue(largest.file_id), filename: `photo_${Date.now()}.jpg`, contentType: "image/jpeg" })
+      }
+    }
+    if (isRecord(message.document) && stringValue(message.document.file_id)) {
+      candidates.push({
+        fileId: stringValue(message.document.file_id),
+        filename: stringValue(message.document.file_name) || `document_${Date.now()}`,
+        contentType: stringValue(message.document.mime_type) || undefined,
+      })
+    }
+    if (isRecord(message.voice) && stringValue(message.voice.file_id)) {
+      candidates.push({
+        fileId: stringValue(message.voice.file_id),
+        filename: `voice_${Date.now()}.ogg`,
+        contentType: stringValue(message.voice.mime_type) || "audio/ogg",
+      })
+    }
+    if (isRecord(message.audio) && stringValue(message.audio.file_id)) {
+      candidates.push({
+        fileId: stringValue(message.audio.file_id),
+        filename: stringValue(message.audio.file_name) || `audio_${Date.now()}.mp3`,
+        contentType: stringValue(message.audio.mime_type) || "audio/mpeg",
+      })
+    }
+    if (isRecord(message.video) && stringValue(message.video.file_id)) {
+      candidates.push({
+        fileId: stringValue(message.video.file_id),
+        filename: stringValue(message.video.file_name) || `video_${Date.now()}.mp4`,
+        contentType: stringValue(message.video.mime_type) || "video/mp4",
+      })
+    }
+    if (isRecord(message.video_note) && stringValue(message.video_note.file_id)) {
+      candidates.push({
+        fileId: stringValue(message.video_note.file_id),
+        filename: `video_note_${Date.now()}.mp4`,
+        contentType: "video/mp4",
+      })
+    }
+    const out: Array<{ type: string; url: string; filename: string; content_type: string }> = []
+    for (const c of candidates.slice(0, 4)) {
+      const saved = await this.downloadTelegramAttachment(token, c.fileId, c.filename, c.contentType)
+      if (saved) out.push(saved)
+    }
+    return out
+  }
+
+  private async extractDiscordAttachments(
+    message: RecordValue,
+  ): Promise<Array<{ type: string; url: string; filename: string; content_type: string }>> {
+    if (!this.deps.saveInboundMedia || !Array.isArray(message.attachments)) return []
+    const out: Array<{ type: string; url: string; filename: string; content_type: string }> = []
+    for (const rawAtt of message.attachments.slice(0, 4)) {
+      if (!isRecord(rawAtt)) continue
+      const attUrl = stringValue(rawAtt.url)
+      if (!attUrl) continue
+      let parsedUrl: URL
+      try { parsedUrl = new URL(attUrl) } catch { continue }
+      if (parsedUrl.protocol !== "https:" || !["cdn.discordapp.com", "media.discordapp.net"].includes(parsedUrl.hostname)) continue
+      const declaredSize = Number(rawAtt.size || 0)
+      if (declaredSize > 20 * 1024 * 1024) continue
+      try {
+        const res = await this.fetchImpl(attUrl, { signal: AbortSignal.timeout(25_000) })
+        if (!res.ok) continue
+        const bytes = Buffer.from(await res.arrayBuffer())
+        if (bytes.length === 0 || bytes.length > 20 * 1024 * 1024) continue
+        const saved = this.deps.saveInboundMedia({
+          channel: "discord",
+          filename: stringValue(rawAtt.filename) || "discord-file",
+          contentType: stringValue(rawAtt.content_type) || undefined,
+          bytes,
+        })
+        if (saved) out.push(saved)
+      } catch { /* ignore failed attachment */ }
+    }
+    return out
   }
 
   private async runTelegram(settings: ChannelSettings, entry: ManagedEntry): Promise<void> {
@@ -632,14 +856,16 @@ export class ChannelRuntimeManager {
           const message = isRecord(update.message) ? update.message : undefined
           const sender = message && isRecord(message.from) ? message.from : undefined
           const chat = message && isRecord(message.chat) ? message.chat : undefined
-          const text = stringValue(message?.text)
+          const text = stringValue(message?.text) || stringValue(message?.caption)
           // Telegram uses numeric IDs in its JSON payload; normalize only safe integer IDs.
           const senderId = identifierValue(sender?.id)
           const chatId = identifierValue(chat?.id)
-          if (!text || !senderId || !chatId || sender?.is_bot === true || !Number.isFinite(updateId)) continue
+          if (!message || !senderId || !chatId || sender?.is_bot === true || !Number.isFinite(updateId)) continue
+          const attachments = await this.extractTelegramAttachments(settings.token, message)
+          if (!text && attachments.length === 0) continue
           try {
             // Not awaited: a long run must not stop the poll loop, or messages sent meanwhile could never reach the run.
-            void this.dispatchMessage({ channel: "telegram", address: chatId, senderId, senderName: stringValue(sender?.username) || stringValue(sender?.first_name), eventId: String(updateId), text, allowFrom: settings.allowFrom, entry }).catch((error) => this.deps.log(`Telegram message handling failed: ${safeError(error)}`))
+            void this.dispatchMessage({ channel: "telegram", address: chatId, senderId, senderName: stringValue(sender?.username) || stringValue(sender?.first_name), eventId: String(updateId), text, attachments, allowFrom: settings.allowFrom, entry }).catch((error) => this.deps.log(`Telegram message handling failed: ${safeError(error)}`))
           } catch (error) { this.deps.log(`Telegram message handling failed: ${safeError(error)}`) }
         }
       } catch (error) {
@@ -742,8 +968,13 @@ export class ChannelRuntimeManager {
           const senderId = stringValue(author.id)
           const channelId = stringValue(message.channel_id)
           const text = stringValue(message.content)
-          if (!text || !senderId || author.bot === true || !channelId || !stringValue(message.id)) return
-          void this.dispatchMessage({ channel: "discord", address: channelId, senderId, senderName: stringValue(author.username), eventId: stringValue(message.id), cursor: stringValue(message.id), text, allowFrom: settings.allowFrom, entry }).catch((error) => this.deps.log(`Discord message handling failed: ${safeError(error)}`))
+          const hasAtt = Array.isArray(message.attachments) && message.attachments.length > 0
+          if ((!text && !hasAtt) || !senderId || author.bot === true || !channelId || !stringValue(message.id)) return
+          void (async () => {
+            const attachments = hasAtt ? await this.extractDiscordAttachments(message) : []
+            if (!text && attachments.length === 0) return
+            await this.dispatchMessage({ channel: "discord", address: channelId, senderId, senderName: stringValue(author.username), eventId: stringValue(message.id), cursor: stringValue(message.id), text, attachments, allowFrom: settings.allowFrom, entry })
+          })().catch((error) => this.deps.log(`Discord message handling failed: ${safeError(error)}`))
         }
       })
     })
@@ -765,21 +996,50 @@ export class ChannelRuntimeManager {
           const id = stringValue(message.id)
           after = id || after
           const text = stringValue(message.content)
-          if (!id || !text || author.bot === true || !stringValue(author.id)) { if (id) this.ensureDelivery().setCursor("discord", address, id, (x, y) => BigInt(x) > BigInt(y)); continue }
-          void this.dispatchMessage({ channel: "discord", address, senderId: stringValue(author.id), senderName: stringValue(author.username), eventId: id, cursor: id, text, allowFrom: settings.allowFrom, entry }).catch((error) => this.deps.log(`Discord message handling failed: ${safeError(error)}`))
+          const hasAtt = Array.isArray(message.attachments) && message.attachments.length > 0
+          if (!id || (!text && !hasAtt) || author.bot === true || !stringValue(author.id)) { if (id) this.ensureDelivery().setCursor("discord", address, id, (x, y) => BigInt(x) > BigInt(y)); continue }
+          const attachments = hasAtt ? await this.extractDiscordAttachments(message) : []
+          if (!text && attachments.length === 0) { this.ensureDelivery().setCursor("discord", address, id, (x, y) => BigInt(x) > BigInt(y)); continue }
+          void this.dispatchMessage({ channel: "discord", address, senderId: stringValue(author.id), senderName: stringValue(author.username), eventId: id, cursor: id, text, attachments, allowFrom: settings.allowFrom, entry }).catch((error) => this.deps.log(`Discord message handling failed: ${safeError(error)}`))
         }
         if (messages.length < 50) break
       }
     }
   }
 
-  private async sendDiscord(token: string, channelId: string, text: string): Promise<void> {
-    for (const chunk of splitMessage(text, 1900)) {
-      const response = await this.fetchImpl(`https://discord.com/api/v10/channels/${encodeURIComponent(channelId)}/messages`, {
-        method: "POST", headers: { authorization: `Bot ${token}`, "content-type": "application/json" },
-        body: JSON.stringify({ content: chunk, allowed_mentions: { parse: [] } }), signal: AbortSignal.timeout(15_000),
-      })
-      if (!response.ok) throw deliveryFailure(`Discord message send failed with HTTP ${response.status}`, response.status, [400, 403, 404])
+  private async sendDiscord(token: string, channelId: string, text: string, attachmentsJson?: string | null): Promise<void> {
+    let captionSent = false
+    if (attachmentsJson && this.deps.resolveMediaFile) {
+      let attachments: Array<{ url?: string; filename?: string }> = []
+      try {
+        const parsed = JSON.parse(attachmentsJson)
+        if (Array.isArray(parsed)) attachments = parsed
+      } catch { /* ignore */ }
+      const files: Array<{ bytes: Buffer; contentType: string; filename: string }> = []
+      for (const att of attachments.slice(0, 10)) {
+        const resolved = typeof att.url === "string" ? this.deps.resolveMediaFile(att.url) : null
+        if (resolved) files.push({ bytes: fs.readFileSync(resolved.path), contentType: resolved.contentType, filename: resolved.filename || att.filename || "file" })
+      }
+      if (files.length > 0) {
+        const form = new FormData()
+        const content = text.trim().slice(0, 1900)
+        form.set("payload_json", JSON.stringify({ ...(content ? { content } : {}), allowed_mentions: { parse: [] } }))
+        files.forEach((f, idx) => form.set(`files[${idx}]`, new Blob([f.bytes], { type: f.contentType }), f.filename))
+        if (content && text.trim().length <= 1900) captionSent = true
+        const response = await this.fetchImpl(`https://discord.com/api/v10/channels/${encodeURIComponent(channelId)}/messages`, {
+          method: "POST", headers: { authorization: `Bot ${token}` }, body: form, signal: AbortSignal.timeout(30_000),
+        })
+        if (!response.ok) throw deliveryFailure(`Discord attachment send failed with HTTP ${response.status}`, response.status, [400, 403, 404])
+      }
+    }
+    if (!captionSent && text.trim()) {
+      for (const chunk of splitMessage(text, 1900)) {
+        const response = await this.fetchImpl(`https://discord.com/api/v10/channels/${encodeURIComponent(channelId)}/messages`, {
+          method: "POST", headers: { authorization: `Bot ${token}`, "content-type": "application/json" },
+          body: JSON.stringify({ content: chunk, allowed_mentions: { parse: [] } }), signal: AbortSignal.timeout(15_000),
+        })
+        if (!response.ok) throw deliveryFailure(`Discord message send failed with HTTP ${response.status}`, response.status, [400, 403, 404])
+      }
     }
   }
 
@@ -888,8 +1148,18 @@ export class ChannelRuntimeManager {
     }
   }
 
-  private async sendSlack(token: string, channelId: string, text: string): Promise<void> {
-    for (const chunk of splitMessage(text, 39000)) {
+  private async sendSlack(token: string, channelId: string, text: string, attachmentsJson?: string | null): Promise<void> {
+    let bodyText = text.trim()
+    if (!bodyText && attachmentsJson) {
+      try {
+        const parsed = JSON.parse(attachmentsJson) as Array<{ filename?: string }>
+        if (Array.isArray(parsed) && parsed.length) {
+          bodyText = `Sent file(s): ${parsed.map((p) => p.filename || "file").join(", ")}`
+        }
+      } catch { /* ignore */ }
+    }
+    if (!bodyText) return
+    for (const chunk of splitMessage(bodyText, 39000)) {
       const response = await this.fetchImpl("https://slack.com/api/chat.postMessage", {
         method: "POST", headers: { authorization: `Bearer ${token}`, "content-type": "application/json; charset=utf-8" },
         body: JSON.stringify({ channel: channelId, text: chunk, mrkdwn: false, link_names: false }), signal: AbortSignal.timeout(15_000),

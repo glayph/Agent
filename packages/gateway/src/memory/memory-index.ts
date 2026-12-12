@@ -35,7 +35,7 @@ const sha256 = (value: string | Uint8Array) => createHash("sha256").update(value
 const EMBEDDING_COOLDOWN_MS = 60_000;
 const EMBEDDING_CONCURRENCY = 4;
 const semanticProvider = (name: string) =>
-  name !== "hash-offline" && name !== "noop" && name !== "onnx-local";
+  name !== "hash-offline" && name !== "noop";
 
 /**
  * Durable derived index for the canonical Markdown memory files. Markdown is
@@ -584,14 +584,20 @@ export class SqliteMemoryIndex {
     const clean = query.normalize("NFKC").trim();
     if (!clean) return [];
     const boundedLimit = limit;
-    // Re-hash current Markdown bytes before exposing indexed snippets. This also
-    // catches same-size/same-mtime edits and prevents deleted notes resurfacing.
-    const infos = await this.memory.store.listFiles();
-    await this.withTimeout(this.syncFiles(false, new Set(infos.map((info) => info.rel))), 15_000);
-    // Index-time vectors are best-effort. Keyword results remain available if
-    // an embedding provider is slow or offline.
-    try { await this.withTimeout(this.embedMissingChunks(), 10_000); }
-    catch (error) { this.lastEmbeddingFailureAt = Date.now(); this.lastEmbeddingError = this.safeError(error); }
+    // Keep foreground search fast: only force a quick sync if the index is completely empty;
+    // otherwise refresh file hashes and missing embeddings asynchronously in the background.
+    const existingCountRow = this.db.prepare(
+      "SELECT COUNT(*) AS cnt FROM memory_file_chunks WHERE scope_id=? AND provenance IN ('owner','agent')",
+    ).get(this.scopeId) as { cnt?: number } | undefined;
+    if (!existingCountRow?.cnt) {
+      await this.withTimeout(this.syncFiles(false), 1_500).catch(() => undefined);
+    } else {
+      void this.syncFiles(false).catch(() => undefined);
+      void this.embedMissingChunks().catch((error) => {
+        this.lastEmbeddingFailureAt = Date.now();
+        this.lastEmbeddingError = this.safeError(error);
+      });
+    }
     // Unknown/imported provenance is not eligible for agent retrieval. The
     // provenance is copied from the canonical source record at indexing time.
     const rows = this.db.prepare(`
@@ -627,7 +633,7 @@ export class SqliteMemoryIndex {
     let vector: Array<{ path: string; score: number }> = [];
     if (semanticProvider(this.embeddings.name) && Date.now() - this.lastEmbeddingFailureAt >= EMBEDDING_COOLDOWN_MS) {
       try {
-        const queryVector = Array.from(await this.withTimeout(this.embeddings.embed(clean.slice(0, 1_600)), 8_000), Number);
+        const queryVector = Array.from(await this.withTimeout(this.embeddings.embed(clean.slice(0, 1_600)), 1_500), Number);
         vector = scoreCosine(queryVector, documents);
         this.lastEmbeddingError = undefined;
       } catch (error) {

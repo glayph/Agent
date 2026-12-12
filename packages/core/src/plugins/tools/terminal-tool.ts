@@ -332,6 +332,16 @@ export interface CommandPatternResult {
 
 /** Shared by the Config pattern tester and the terminal executor. Allow patterns bypass only
  * the configurable deny list; MIKI_TERMINAL_SAFE built-in protections remain independent. */
+const NESTED_QUANTIFIER_RE = /\([^)]*[+*][^)]*\)[+*{]/
+const MAX_REGEX_PATTERN_CHARS = 512
+const MAX_REGEX_INPUT_CHARS = 16_384
+
+function safeRegexTest(pattern: string, input: string): boolean {
+  if (pattern.length > MAX_REGEX_PATTERN_CHARS || NESTED_QUANTIFIER_RE.test(pattern)) return false
+  const bounded = input.length > MAX_REGEX_INPUT_CHARS ? input.slice(0, MAX_REGEX_INPUT_CHARS) : input
+  return new RegExp(pattern, "i").test(bounded)
+}
+
 export function testCommandPatterns(
   command: string,
   allowPatterns: string[] = [],
@@ -340,7 +350,7 @@ export function testCommandPatterns(
 ): CommandPatternResult {
   for (const pattern of allowPatterns) {
     try {
-      if (new RegExp(pattern, "i").test(command)) {
+      if (safeRegexTest(pattern, command)) {
         return { allowed: true, blocked: false, matchedWhitelist: pattern, matchedBlacklist: null }
       }
     } catch { /* invalid patterns are rejected by the visual Config form */ }
@@ -348,7 +358,7 @@ export function testCommandPatterns(
   if (enableDenyPatterns) {
     for (const pattern of denyPatterns) {
       try {
-        if (new RegExp(pattern, "i").test(command)) {
+        if (safeRegexTest(pattern, command)) {
           return { allowed: false, blocked: true, matchedWhitelist: null, matchedBlacklist: pattern }
         }
       } catch { /* invalid patterns are rejected by the visual Config form */ }

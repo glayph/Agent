@@ -126,6 +126,7 @@ export function MemoryPage() {
   const [procedureCandidates, setProcedureCandidates] = useState<GovernedMemoryRecord[]>([])
   const [memoryFiles, setMemoryFiles] = useState<MemoryFileRecord[]>([])
   const [governanceError, setGovernanceError] = useState<string | null>(null)
+  const [activeTab, setActiveTab] = useState<"chunks" | "governance" | "archive">("chunks")
   const [region, setRegion] = useState("all")
   const [query, setQuery] = useState("")
   const [searchResult, setSearchResult] = useState<MemorySearchResult | null>(
@@ -139,6 +140,7 @@ export function MemoryPage() {
   const [statsError, setStatsError] = useState<string | null>(null)
   const [chunksError, setChunksError] = useState<string | null>(null)
   const chunksRequestIdRef = useRef(0)
+  const inspectorRef = useRef<HTMLDivElement>(null)
   const error = chunksError ?? statsError
 
   const loadStats = useCallback(async () => {
@@ -257,6 +259,11 @@ export function MemoryPage() {
   const inspect = async (chunkId: string) => {
     try {
       setSelected((await inspectMemoryChunk(chunkId)).chunk)
+      if (typeof window !== "undefined" && window.innerWidth < 1280) {
+        window.requestAnimationFrame(() => {
+          inspectorRef.current?.scrollIntoView({ behavior: "smooth", block: "nearest" })
+        })
+      }
     } catch (err) {
       notify.error(
         err instanceof Error
@@ -355,18 +362,24 @@ export function MemoryPage() {
           size="sm"
           onClick={() => void Promise.all([load(), loadStats(), loadGovernance()])}
           disabled={loading}
+          className="max-sm:size-8 max-sm:gap-0 max-sm:rounded-full max-sm:px-0"
+          aria-label={t("common.refresh", { defaultValue: "Refresh" })}
+          title={t("common.refresh", { defaultValue: "Refresh" })}
         >
           <IconRefresh data-icon="inline-start" />
-          {t("common.refresh", { defaultValue: "Refresh" })}
+          <span className="max-sm:hidden">{t("common.refresh", { defaultValue: "Refresh" })}</span>
         </Button>
         <Button
           variant="outline"
           size="sm"
           onClick={() => void runReindex()}
           disabled={busy !== null}
+          className="max-sm:size-8 max-sm:gap-0 max-sm:rounded-full max-sm:px-0"
+          aria-label={t("pages.memory.reindex", { defaultValue: "Reindex" })}
+          title={t("pages.memory.reindex", { defaultValue: "Reindex" })}
         >
           <IconDatabase data-icon="inline-start" />
-          {t("pages.memory.reindex", { defaultValue: "Reindex" })}
+          <span className="max-sm:hidden">{t("pages.memory.reindex", { defaultValue: "Reindex" })}</span>
         </Button>
       </PageHeader>
 
@@ -422,8 +435,62 @@ export function MemoryPage() {
               />
             </div>
 
+            <div className="inline-flex flex-wrap items-center gap-1 rounded-full border border-[var(--topbar-border)] bg-[var(--topbar-control-bg)] p-1" role="tablist" aria-label={t("pages.memory.sectionsLabel", { defaultValue: "Memory sections" })}>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={activeTab === "chunks"}
+                onClick={() => setActiveTab("chunks")}
+                className={
+                  activeTab === "chunks"
+                    ? "inline-flex h-8 items-center rounded-full bg-[var(--topbar-active-bg)] px-3.5 text-xs font-medium text-[var(--topbar-active-text)] shadow-xs transition-all duration-200 ease-out active:scale-95"
+                    : "inline-flex h-8 items-center rounded-full px-3.5 text-xs font-medium text-[var(--topbar-icon)] transition-all duration-200 ease-out hover:text-[var(--topbar-icon-hover-text)] active:scale-95"
+                }
+              >
+                {t("pages.memory.tabs.searchAndChunks", { defaultValue: "Search & Chunks" })}
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={activeTab === "governance"}
+                onClick={() => setActiveTab("governance")}
+                className={
+                  activeTab === "governance"
+                    ? "inline-flex h-8 items-center rounded-full bg-[var(--topbar-active-bg)] px-3.5 text-xs font-medium text-[var(--topbar-active-text)] shadow-xs transition-all duration-200 ease-out active:scale-95"
+                    : "inline-flex h-8 items-center rounded-full px-3.5 text-xs font-medium text-[var(--topbar-icon)] transition-all duration-200 ease-out hover:text-[var(--topbar-icon-hover-text)] active:scale-95"
+                }
+              >
+                {t("pages.memory.tabs.governance", { defaultValue: "Governance & Review" })}
+                {(reviewPreferences.length + procedureCandidates.length) > 0 && (
+                  <Badge variant="secondary" className="ml-1.5 px-1.5 py-0 text-[10px]">
+                    {reviewPreferences.length + procedureCandidates.length}
+                  </Badge>
+                )}
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={activeTab === "archive"}
+                onClick={() => setActiveTab("archive")}
+                className={
+                  activeTab === "archive"
+                    ? "inline-flex h-8 items-center rounded-full bg-[var(--topbar-active-bg)] px-3.5 text-xs font-medium text-[var(--topbar-active-text)] shadow-xs transition-all duration-200 ease-out active:scale-95"
+                    : "inline-flex h-8 items-center rounded-full px-3.5 text-xs font-medium text-[var(--topbar-icon)] transition-all duration-200 ease-out hover:text-[var(--topbar-icon-hover-text)] active:scale-95"
+                }
+              >
+                {t("pages.memory.tabs.archive", { defaultValue: "Markdown Archive" })}
+                {memoryFiles.length > 0 && (
+                  <Badge variant="secondary" className="ml-1.5 px-1.5 py-0 text-[10px]">
+                    {memoryFiles.length}
+                  </Badge>
+                )}
+              </button>
+            </div>
+
+            {activeTab === "governance" && (
+            <>
             <SectionPanel
-              title="Active governed memories"
+              title={t("pages.memory.activeGovernedTitle", { defaultValue: "Active governed memories" })}
             >
               {governanceError && <div role="alert" className="mb-3 break-words rounded-md border border-destructive/30 p-3 text-sm">{governanceError}</div>}
               {activeGovernedRecords.length ? (
@@ -449,7 +516,7 @@ export function MemoryPage() {
             </SectionPanel>
 
             <SectionPanel
-              title="Governed memory review"
+              title={t("pages.memory.governedReviewTitle", { defaultValue: "Governed memory review" })}
             >
               {governanceError && <div role="alert" className="break-words rounded-md border border-destructive/30 p-3 text-sm">{governanceError}</div>}
               <div className="space-y-3">
@@ -506,8 +573,12 @@ export function MemoryPage() {
               </div>
             </SectionPanel>
 
+            </>
+            )}
+
+            {activeTab === "archive" && (
             <SectionPanel
-              title="Markdown memory archive"
+              title={t("pages.memory.archiveTitle", { defaultValue: "Markdown memory archive" })}
             >
               {memoryFiles.length ? (
                 <div className="space-y-2">
@@ -524,6 +595,10 @@ export function MemoryPage() {
               ) : <p className="text-muted-foreground text-sm">No Markdown memory files are available.</p>}
             </SectionPanel>
 
+            )}
+
+            {activeTab === "chunks" && (
+            <>
             <SectionPanel
               title={t("pages.memory.search_title", {
                 defaultValue: "Selective memory search",
@@ -674,6 +749,7 @@ export function MemoryPage() {
                 </div>
               </SectionPanel>
 
+              <div ref={inspectorRef} className="min-w-0">
               <SectionPanel
                 title={t("pages.memory.inspect_title", {
                   defaultValue: "Chunk inspector",
@@ -746,7 +822,10 @@ export function MemoryPage() {
                   </div>
                 )}
               </SectionPanel>
+              </div>
             </div>
+            </>
+            )}
           </div>
         )}
         </div>

@@ -1,7 +1,9 @@
+import { IconArrowLeft } from "@tabler/icons-react"
 import { Link } from "@tanstack/react-router"
 import { useTranslation } from "react-i18next"
 
 import { PageHeader } from "@/app/layout/page-header"
+import { Button } from "@/shared/ui/button"
 
 import { ResultsPanel } from "./results-panel"
 import { SearchPanel } from "./search-panel"
@@ -14,13 +16,21 @@ export function HubPage() {
   return (
     <div className="flex h-full flex-col" data-miki-page="skills-discover">
       <PageHeader title={t("navigation.hub")}>
-        <Link
-          to="/agent/skills"
-          search={{ view: undefined }}
-          className="text-muted-foreground hover:text-foreground inline-flex h-8 items-center rounded-md px-2 text-xs font-medium transition-colors"
+        <Button
+          asChild
+          variant="outline"
+          size="sm"
+          className="max-sm:size-8 max-sm:gap-0 max-sm:rounded-full max-sm:px-0"
+          aria-label={t("common.back", { defaultValue: "Back" })}
+          title={t("common.back", { defaultValue: "Back" })}
         >
-          {t("common.back", { defaultValue: "Back" })}
-        </Link>
+          <Link to="/agent/skills" search={{ view: undefined }}>
+            <IconArrowLeft className="size-4" />
+            <span className="max-sm:hidden">
+              {t("common.back", { defaultValue: "Back" })}
+            </span>
+          </Link>
+        </Button>
       </PageHeader>
 
       <div
@@ -28,7 +38,7 @@ export function HubPage() {
         data-miki-page-body="true"
         onScroll={hub.handleScroll}
       >
-        <div className="mx-auto w-full max-w-[1000px] space-y-8">
+        <div className="mx-auto w-full max-w-6xl space-y-8">
           <section className="animate-in fade-in mx-auto flex w-full flex-col items-center space-y-8 duration-300 md:duration-500">
             <SearchPanel
               marketQuery={hub.marketQuery}

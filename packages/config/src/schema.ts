@@ -366,6 +366,8 @@ const AgentBlockSchema = z
     language: z.string().optional(),
     timezone: z.string().optional(),
     verify_actions: z.boolean().optional(),
+    always_plan: z.boolean().optional(),
+    pre_action_verify: z.boolean().optional(),
     pre_action_double_check: z.boolean().optional(),
     verification_scope: z.enum(["all", "risky"]).optional(),
     pre_action_updates: z.boolean().optional(),

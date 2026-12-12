@@ -39,7 +39,7 @@ export interface RecordedTurn extends TurnOrigin {
 }
 
 /** Channels that are the owner by construction: the authenticated local UI and CLI. */
-const OWNER_SOURCES = new Set(["webchat", "dashboard", "cli"]);
+const OWNER_SOURCES = new Set(["webchat", "dashboard", "cli", "ui", "chat", "proactive", "autonomy", "scheduler"]);
 /** Sources that must never read or write the shared memory. */
 const EXCLUDED_SOURCES = new Set(["api-test"]);
 
@@ -63,13 +63,27 @@ function ownerPeers(config: unknown): Set<string> {
  * only when the sender is listed in `agent.memory.global.owner_peers` as "<source>:<peerId>"
  * (for example "telegram:123456789").
  */
+function channelAllowedPeers(config: unknown, source: string): Set<string> {
+  const ch = (config as { channels?: Record<string, { enabled?: boolean; allow_from?: unknown }> } | null | undefined)?.channels?.[source];
+  if (!ch || ch.enabled === false) return new Set();
+  const list = Array.isArray(ch.allow_from) ? ch.allow_from : [];
+  return new Set(
+    list
+      .filter((entry: unknown): entry is string => typeof entry === "string")
+      .map((entry: string) => entry.trim().toLowerCase())
+      .filter(Boolean),
+  );
+}
+
 export function isOwnerOrigin(origin: Pick<TurnOrigin, "source" | "peerId"> | null | undefined, config: unknown): boolean {
   if (!origin || typeof origin.source !== "string") return false;
   const source = origin.source.trim().toLowerCase();
   if (!source || EXCLUDED_SOURCES.has(source)) return false;
   if (OWNER_SOURCES.has(source)) return true;
   const peer = typeof origin.peerId === "string" ? origin.peerId.trim().toLowerCase() : "";
-  return peer.length > 0 && ownerPeers(config).has(`${source}:${peer}`);
+  if (peer.length > 0 && ownerPeers(config).has(`${source}:${peer}`)) return true;
+  const allowed = channelAllowedPeers(config, source);
+  return allowed.has("*") || (peer.length > 0 && allowed.has(peer));
 }
 
 function clip(text: string, max: number): string {

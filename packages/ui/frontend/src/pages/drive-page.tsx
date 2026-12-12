@@ -2385,24 +2385,33 @@ export function DrivePage() {
 
   return (
     <div className="flex min-h-0 flex-1 flex-col overflow-hidden bg-transparent" data-miki-page="drive">
-      <div
+      <header
         data-drive-header="true"
-        className="sticky top-0 z-20 mb-3 flex min-h-10 shrink-0 items-center gap-2 rounded-full border border-[var(--topbar-border)] bg-[var(--topbar-bg)] px-3.5 py-1 text-[var(--topbar-text)] shadow-xs backdrop-blur-md"
+        className="sticky top-0 z-20 mb-3 flex w-full shrink-0 items-center justify-between gap-3 bg-transparent select-none"
       >
-        <MobileNavTrigger />
-        <h1 className="max-w-[20vw] min-w-0 shrink truncate text-sm font-semibold tracking-tight text-[var(--topbar-text)] sm:max-w-[min(42vw,24rem)] sm:text-base">
-          {page.kind === "system" ? t("drive.system") : basename(title)}
-        </h1>
-        <form onSubmit={submitPath} className="min-w-[5.5rem] flex-1">
-          <Input
-            name="path"
-            value={pathInput}
-            onChange={(event) => setPathInput(event.target.value)}
-            className="h-8 rounded-full border-[var(--topbar-input-border)] bg-[var(--topbar-input-bg)] font-mono text-xs text-[var(--topbar-text)] sm:text-sm"
-            aria-label={t("drive.path")}
-            autoComplete="off"
-          />
-        </form>
+        <div
+          data-drive-header-left="true"
+          className="inline-flex h-10 min-w-0 flex-1 max-w-2xl items-center gap-2 rounded-full border border-[var(--topbar-border)] bg-[var(--topbar-bg)] px-3 text-[var(--topbar-text)] shadow-xs backdrop-blur-md"
+        >
+          <MobileNavTrigger />
+          <h1 className="max-w-[28vw] min-w-0 shrink truncate text-sm font-semibold tracking-tight text-[var(--topbar-text)] sm:max-w-[min(36vw,18rem)] sm:text-base">
+            {page.kind === "system" ? t("drive.system") : basename(title)}
+          </h1>
+          <form onSubmit={submitPath} className="min-w-[5.5rem] flex-1">
+            <Input
+              name="path"
+              value={pathInput}
+              onChange={(event) => setPathInput(event.target.value)}
+              className="h-7 rounded-full border-[var(--topbar-input-border)] bg-[var(--topbar-input-bg)] font-mono text-xs text-[var(--topbar-text)] sm:text-sm"
+              aria-label={t("drive.path")}
+              autoComplete="off"
+            />
+          </form>
+        </div>
+        <div
+          data-drive-header-right="true"
+          className="inline-flex h-10 shrink-0 items-center gap-1 rounded-full border border-[var(--topbar-border)] bg-[var(--topbar-bg)] p-1 text-[var(--topbar-text)] shadow-xs backdrop-blur-md"
+        >
         <ToolButton
           className="hidden sm:inline-flex"
           label={t("drive.system")}
@@ -2601,6 +2610,7 @@ export function DrivePage() {
             )}
           </DropdownMenuContent>
         </DropdownMenu>
+        </div>
         <input
           ref={fileInputRef}
           type="file"
@@ -2608,7 +2618,7 @@ export function DrivePage() {
           className="hidden"
           onChange={uploadSelectedFile}
         />
-      </div>
+      </header>
 
       {error && (
         <div

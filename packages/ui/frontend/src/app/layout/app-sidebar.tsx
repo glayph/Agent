@@ -11,6 +11,7 @@ import {
   IconPuzzle,
   IconSettings,
   IconSparkles,
+  IconTarget,
   IconTool,
 } from "@tabler/icons-react"
 import { useRouterState } from "@tanstack/react-router"
@@ -81,6 +82,13 @@ export function AppSidebar({
         url: "/",
         icon: IconMessageCircle,
         isActive: isActivePath(pathname, "/"),
+      },
+      {
+        id: "goals",
+        label: t("navigation.goals", { defaultValue: "Goals" }),
+        url: "/goals",
+        icon: IconTarget,
+        isActive: isActivePath(pathname, "/goals"),
       },
       {
         id: "drive",
@@ -166,6 +174,16 @@ export function AppSidebar({
               search: { section: "catalog" },
               icon: IconPuzzle,
               isActive: pathname === "/plugins" && pluginSection === "catalog",
+            },
+            {
+              id: "plugins-installed",
+              label: t("pages.plugins.installed", {
+                defaultValue: "Installed",
+              }),
+              url: "/plugins",
+              search: { section: "installed" },
+              icon: IconPuzzle,
+              isActive: pathname === "/plugins" && pluginSection === "installed",
             },
             {
               id: "plugins-core",

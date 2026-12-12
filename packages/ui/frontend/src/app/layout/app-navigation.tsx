@@ -9,6 +9,7 @@ import {
   IconPuzzle,
   IconSettings,
   IconSparkles,
+  IconTarget,
   IconTool,
 } from "@tabler/icons-react"
 import type { ComponentType } from "react"
@@ -28,6 +29,13 @@ export const primaryNavigation: AppNavigationItem[] = [
     url: "/",
     description: "Talk with the agent and manage the current workspace.",
     icon: IconMessageCircle,
+  },
+  {
+    id: "goals",
+    titleKey: "Goals",
+    url: "/goals",
+    description: "Create and monitor persistent autonomous goals.",
+    icon: IconTarget,
   },
   {
     id: "drive",

@@ -1,4 +1,4 @@
-import { IconLoader2, IconPlus } from "@tabler/icons-react"
+import { IconCompass, IconLoader2, IconPlus } from "@tabler/icons-react"
 import { Link } from "@tanstack/react-router"
 import { useTranslation } from "react-i18next"
 
@@ -78,8 +78,18 @@ function SkillsListView() {
         title={t("navigation.skills")}
         children={
           <>
-            <Button asChild variant="outline" size="sm">
-              <Link to="/agent/skills" search={{ view: "discover" }}>Discover skills</Link>
+            <Button
+              asChild
+              variant="outline"
+              size="sm"
+              className="max-sm:size-8 max-sm:gap-0 max-sm:rounded-full max-sm:px-0"
+              aria-label={t("navigation.hub", { defaultValue: "Discover skills" })}
+              title={t("navigation.hub", { defaultValue: "Discover skills" })}
+            >
+              <Link to="/agent/skills" search={{ view: "discover" }}>
+                <IconCompass className="size-4" />
+                <span className="max-sm:hidden">Discover skills</span>
+              </Link>
             </Button>
             <input
               ref={importInputRef}
@@ -112,7 +122,7 @@ function SkillsListView() {
       />
 
       <div className="flex-1 overflow-auto px-4 py-4 sm:px-6 sm:py-6" data-miki-page-body="true">
-        <div className="w-full max-w-6xl space-y-8">
+        <div className="mx-auto w-full max-w-6xl space-y-8">
           {statusMessage && (
             <div
               className={

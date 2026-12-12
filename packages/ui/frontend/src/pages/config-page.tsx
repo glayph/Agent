@@ -660,6 +660,11 @@ function ConfigFormView() {
               form.evolutionColdPathTimesText,
             ),
           },
+          autonomy: {
+            tool_policy: {
+              auto_approve_all: form.autoApproveAll,
+            },
+          },
           tools: {
             auto_approve_all: form.autoApproveAll,
             exec: execConfigPatch,
@@ -848,10 +853,19 @@ function ConfigFormView() {
         }
         children={
           <div className="flex items-center gap-2">
-            <Button variant="outline" size="sm" asChild>
+            <Button
+              variant="outline"
+              size="sm"
+              asChild
+              className="max-sm:size-8 max-sm:gap-0 max-sm:rounded-full max-sm:px-0"
+              aria-label={t("pages.config.plugin_center", { defaultValue: "Plugin Center" })}
+              title={t("pages.config.plugin_center", { defaultValue: "Plugin Center" })}
+            >
               <Link to="/plugins" search={{ section: "catalog" }}>
                 <IconPuzzle className="size-4" />
-                <span>{t("pages.config.plugin_center", { defaultValue: "Plugin Center" })}</span>
+                <span className="max-sm:hidden">
+                  {t("pages.config.plugin_center", { defaultValue: "Plugin Center" })}
+                </span>
               </Link>
             </Button>
             <Button
@@ -873,7 +887,7 @@ function ConfigFormView() {
         }
       />
       <div className="flex-1 overflow-auto p-3 lg:p-6" data-miki-page-body="true">
-        <div className="mx-auto w-full max-w-[1000px] space-y-6">
+        <div className="mx-auto w-full max-w-5xl space-y-6">
           {isLoading ? (
             <div className="text-muted-foreground py-6 text-sm">
               {t("labels.loading")}
@@ -933,8 +947,8 @@ function ConfigFormView() {
         </div>
       </div>
       {isDirty && (
-        <div className="border-border/70 bg-background/95 supports-backdrop-filter:bg-background/80 shrink-0 border-t px-3 py-3 shadow-[0_-12px_30px_rgba(15,23,42,0.10)] backdrop-blur lg:px-6">
-          <div className="mx-auto flex w-full max-w-[1000px] flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+        <div className="border-[var(--topbar-border)] bg-[var(--topbar-bg)] text-[var(--topbar-text)] shrink-0 border-t px-3 py-3 shadow-[0_-12px_30px_rgba(15,23,42,0.10)] backdrop-blur-md lg:px-6">
+          <div className="mx-auto flex w-full max-w-5xl flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
             <div className="flex-1">
               <ConfigChangeNotice
                 kind="save"

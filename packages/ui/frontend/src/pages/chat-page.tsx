@@ -17,7 +17,6 @@ import { getAutonomyStatus, type AutonomyStatus } from "@/features/activity/acti
 import type { ChatInputDisabledReason } from "@/features/chat/components/chat-composer"
 import { ChatInspector } from "@/features/chat/components/chat-inspector"
 import { chatInspectorAtom } from "@/features/chat/components/chat-inspector-store"
-import { ModelSelector } from "@/features/chat/components/model-selector"
 import { ChatMessageList } from "@/features/chat/components/workspace/chat-message-list"
 import {
   captureChatMessageAnchor,
@@ -392,7 +391,7 @@ export function ChatPage() {
     const poll = async () => {
       if (cancelled) return
       if (typeof document !== "undefined" && document.hidden) {
-        timeoutId = window.setTimeout(poll, 10000)
+        timeoutId = window.setTimeout(poll, 30000)
         return
       }
       try {
@@ -404,7 +403,7 @@ export function ChatPage() {
         // Preserve the last known state through transient status failures.
       }
       if (!cancelled) {
-        timeoutId = window.setTimeout(poll, isMikiWorking ? 2000 : 5000)
+        timeoutId = window.setTimeout(poll, isMikiWorking ? 5000 : 15000)
       }
     }
 
@@ -1142,20 +1141,19 @@ export function ChatPage() {
     window.dispatchEvent(new Event("Miki:command"))
   }, [])
 
-  const headerControls =
-    hasAvailableModels || hasAnyModels ? (
-      <ModelSelector
-        defaultModelName={defaultModelName}
-        defaultModelIndex={defaultModelIndex}
-        apiKeyModels={apiKeyModels}
-        oauthModels={oauthModels}
-        localModels={localModels}
-        unavailableModels={unavailableModels}
-        onValueChange={handleSetDefault}
-        compact={isMobile}
-        disabled={!hasAnyModels}
-      />
-    ) : null
+  const composerModelConfig =
+    hasAvailableModels || hasAnyModels
+      ? {
+          defaultModelName,
+          defaultModelIndex,
+          apiKeyModels,
+          oauthModels,
+          localModels,
+          unavailableModels,
+          onValueChange: handleSetDefault,
+          disabled: !hasAnyModels,
+        }
+      : null
 
   return (
     <div className="bg-background h-full min-h-0" data-miki-page="chat">
@@ -1209,7 +1207,7 @@ export function ChatPage() {
             inputDisabledReason={isEditingMessage ? null : inputDisabledReason}
             canSend={canSubmit && voiceState === "idle"}
             contextUsage={contextUsage}
-            extraControls={headerControls}
+            modelConfig={composerModelConfig}
           />
         }
       />

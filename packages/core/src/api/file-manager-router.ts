@@ -711,8 +711,7 @@ function openWithSystemLauncher(targetPath: string): Promise<void> {
           "-ExecutionPolicy",
           "Bypass",
           "-Command",
-          "Start-Process -LiteralPath $args[0]",
-          targetPath,
+          "Start-Process -LiteralPath $env:MIKI_LAUNCH_PATH",
         ]
       : [targetPath];
 
@@ -723,6 +722,9 @@ function openWithSystemLauncher(targetPath: string): Promise<void> {
       {
         timeout: 5000,
         windowsHide: true,
+        ...(process.platform === "win32"
+          ? { env: { ...process.env, MIKI_LAUNCH_PATH: targetPath } }
+          : {}),
       },
       (err) => {
         if (err) reject(err);

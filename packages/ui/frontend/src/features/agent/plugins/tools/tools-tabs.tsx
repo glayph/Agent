@@ -62,36 +62,35 @@ export function ToolsTabs({ activeTab, onChange }: ToolsTabsProps) {
   }
 
   return (
-    <div className="border-border/60 border-b px-6 pt-2">
-      <div
-        className="flex gap-8"
-        role="tablist"
-        aria-label={t("pages.agent.tools.tabs", "Tool sections")}
-      >
-        {tabs.map((tab, index) => (
-          <button
-            key={tab.key}
-            id={`tools-tab-${tab.key}`}
-            type="button"
-            role="tab"
-            aria-selected={activeTab === tab.key}
-            aria-controls={`tools-tab-panel-${tab.key}`}
-            tabIndex={activeTab === tab.key ? 0 : -1}
-            onClick={() => onChange(tab.key)}
-            onKeyDown={(event) => handleKeyDown(event, index)}
-            className={cn(
-              "hover:text-foreground focus-visible:ring-ring/30 relative cursor-pointer rounded-t-md pb-4 text-[14px] font-medium transition-colors outline-none focus-visible:ring-2",
-              activeTab === tab.key
-                ? "text-foreground"
-                : "text-muted-foreground",
-            )}
-          >
-            {t(tab.translationKey, tab.defaultLabel)}
-            {activeTab === tab.key && (
-              <span className="bg-primary absolute inset-x-0 bottom-0 h-[2px] rounded-t-full" />
-            )}
-          </button>
-        ))}
+    <div className="px-4 pt-2 pb-1 sm:px-6">
+      <div className="mx-auto w-full max-w-6xl">
+        <div
+          className="inline-flex flex-wrap items-center gap-1 rounded-full border border-[var(--topbar-border)] bg-[var(--topbar-control-bg)] p-1"
+          role="tablist"
+          aria-label={t("pages.agent.tools.tabs", "Tool sections")}
+        >
+          {tabs.map((tab, index) => (
+            <button
+              key={tab.key}
+              id={`tools-tab-${tab.key}`}
+              type="button"
+              role="tab"
+              aria-selected={activeTab === tab.key}
+              aria-controls={`tools-tab-panel-${tab.key}`}
+              tabIndex={activeTab === tab.key ? 0 : -1}
+              onClick={() => onChange(tab.key)}
+              onKeyDown={(event) => handleKeyDown(event, index)}
+              className={cn(
+                "focus-visible:ring-ring/40 inline-flex h-8 cursor-pointer items-center rounded-full px-3.5 text-xs font-medium transition-all duration-200 ease-out outline-none focus-visible:ring-2 active:scale-95",
+                activeTab === tab.key
+                  ? "bg-[var(--topbar-active-bg)] text-[var(--topbar-active-text)] shadow-xs"
+                  : "text-[var(--topbar-icon)] hover:text-[var(--topbar-icon-hover-text)]",
+              )}
+            >
+              {t(tab.translationKey, tab.defaultLabel)}
+            </button>
+          ))}
+        </div>
       </div>
     </div>
   )

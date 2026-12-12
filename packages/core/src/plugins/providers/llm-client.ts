@@ -370,26 +370,13 @@ export function createFetchLLMClient(options: FetchLLMClientOptions): EngineLLMC
             || (Object.hasOwn(body, "thinking_level") && reportsUnsupportedField(payload, "thinking_level"))
           );
           if (unsupportedThinking) {
+            if (requestTimer) clearTimeout(requestTimer);
             delete body.reasoning_effort;
             delete body.thinking_level;
-            // Retry once immediately without the optional provider-specific field.
-            const fallback = await doFetch(`${base}/chat/completions`, {
-              method: "POST",
-              headers: {
-                "Content-Type": "application/json",
-                ...(options.apiKey ? { Authorization: `Bearer ${options.apiKey}` } : {}),
-                ...(options.headers ?? {}),
-              },
-              body: JSON.stringify(body),
-              signal: combineSignals(signals),
-            }, profile.totalMs);
-            const fallbackPayload = (await fallback.json().catch(() => ({}))) as LLMResponse & { error?: { message?: string } | string };
-            if (fallback.ok && Array.isArray(fallbackPayload.choices)) {
-              if (requestTimer) clearTimeout(requestTimer);
-              return fallbackPayload;
-            }
-            const fallbackDetail = typeof fallbackPayload.error === "string" ? fallbackPayload.error : fallbackPayload.error?.message;
-            throw new EngineLLMError(fallbackDetail || `Model provider returned HTTP ${fallback.status}.`, { status: fallback.status, retryable: fallback.status === 429 || fallback.status >= 500 });
+            // Re-run the main loop without the unsupported thinking field so both
+            // streaming (SSE) and non-streaming responses are handled identically.
+            attempt -= 1;
+            continue;
           }
           const detail =
             typeof payload.error === "string"

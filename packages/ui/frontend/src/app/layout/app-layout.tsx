@@ -121,7 +121,7 @@ export function AppLayout({ children }: { children: ReactNode }) {
               data-motion-surface="route"
               data-layout="route-content"
               className={cn(
-                "relative z-10 flex min-h-0 w-full flex-1 flex-col overflow-y-auto bg-transparent pr-3 pb-4 pl-3 sm:pr-6 md:pl-[4.75rem]",
+                "relative z-10 flex min-h-0 w-full flex-1 flex-col overflow-y-auto bg-transparent pr-3 pb-0 pl-3 sm:pr-6 md:pl-[4.75rem]",
                 isChatPage ? "pt-1" : "pt-3",
               )}
             >

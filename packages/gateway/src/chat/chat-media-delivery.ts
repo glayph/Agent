@@ -18,6 +18,8 @@ export interface ChatMediaDeliveryDeps {
   ensureSession: (sessionId: string) => void
   /** Browsers that receive messages from runs that have no chat stream. */
   proactiveSockets: Iterable<SocketLike>
+  /** Optional hook to mirror delivered media into external channels (e.g. Telegram). */
+  onDelivered?: (info: { messageId: string; sessionId: string; caption: string; attachments: ChatMediaDelivery["attachments"] }) => void
 }
 
 /**
@@ -43,6 +45,7 @@ export function createChatMediaDelivery(deps: ChatMediaDeliveryDeps): (delivery:
         kind: "normal",
         attachments: delivery.attachments,
       })
+      deps.onDelivered?.({ messageId, sessionId: stream.sessionId, caption: delivery.caption, attachments: delivery.attachments })
       return
     }
 
@@ -70,5 +73,6 @@ export function createChatMediaDelivery(deps: ChatMediaDeliveryDeps): (delivery:
       if (socket.readyState !== socket.OPEN) continue
       try { socket.send(frame) } catch { /* a dead socket must not lose the stored message */ }
     }
+    deps.onDelivered?.({ messageId, sessionId, caption: delivery.caption, attachments: delivery.attachments })
   }
 }

@@ -9,10 +9,10 @@ export interface ExtractOptions {
 }
 
 function archivePathAfterStrip(entryPath: string, strip: number): string {
-  const portablePath = entryPath.replaceAll("\\\\", "/");
+  const portablePath = entryPath.replaceAll("\\", "/");
   if (
     portablePath.startsWith("/") ||
-    portablePath.startsWith("\\\\") ||
+    portablePath.startsWith("//") ||
     /^[A-Za-z]:\//.test(portablePath)
   ) {
     throw new Error(`Archive contains an absolute path: "${entryPath}"`);

@@ -44,11 +44,11 @@ export function SectionPanel({
   return (
     <section
       className={cn(
-        "border-border bg-card text-card-foreground rounded-lg border",
+        "rounded-2xl border border-[var(--topbar-border)] bg-[var(--topbar-bg)] text-[var(--topbar-text)] shadow-xs backdrop-blur-md",
         className,
       )}
     >
-      <div className="border-border flex items-start justify-between gap-4 border-b px-4 py-3">
+      <div className="flex items-start justify-between gap-4 border-b border-[var(--topbar-border)] px-4 py-3">
         <div className="flex min-w-0 items-center gap-1.5">
           <h3 className="truncate text-[13px] font-semibold tracking-[-0.01em]">{title}</h3>
           {description && (
@@ -85,7 +85,7 @@ export function CompactActionRow({
   return (
     <div
       className={cn(
-        "border-border bg-muted/35 flex flex-wrap items-center justify-end gap-2 border-t px-4 py-3",
+        "border-t border-[var(--topbar-border)] bg-[var(--topbar-control-bg)]/45 flex flex-wrap items-center justify-end gap-2 px-4 py-3",
         className,
       )}
     >

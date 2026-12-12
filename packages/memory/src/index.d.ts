@@ -9,6 +9,8 @@ export const MultiHopRetriever: any;
 export const GraphCognitiveMemory: any;
 export const SelectiveMemoryEngine: any;
 export const LearningStore: any;
+export const UnifiedMemoryEngine: any;
+export const createUnifiedMemory: any;
 
 export const REGIONS: Readonly<{
   LONG_TERM: "long_term";

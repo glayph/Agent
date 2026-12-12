@@ -5,6 +5,7 @@ import { useTranslation } from "react-i18next"
 import { Link } from "@tanstack/react-router"
 
 import { PageHeader } from "@/app/layout/page-header"
+import { Button } from "@/shared/ui/button"
 import { hydrateMonitorHistory, monitorAtom, type MonitorNode } from "@/features/monitor/store"
 import { chatAtom } from "@/store/chat"
 import { cn } from "@/lib/utils"
@@ -169,6 +170,7 @@ export function ActivityView() {
   const [editTriggerTitle, setEditTriggerTitle] = useState("")
   const [editTriggerDescription, setEditTriggerDescription] = useState("")
   const [editTriggerFilter, setEditTriggerFilter] = useState("{}")
+  const [activeSection, setActiveSection] = useState<"all" | "overview" | "automation" | "screen_rules">("all")
   const [refreshBusy, setRefreshBusy] = useState(false)
   const [monitorHistoryCursor, setMonitorHistoryCursor] = useState<MonitorHistoryCursor | null>(null)
   const [monitorHistoryError, setMonitorHistoryError] = useState<string>()
@@ -702,7 +704,38 @@ export function ActivityView() {
 
   return (
     <div className="flex h-full min-h-0 flex-col" data-miki-page="activity">
-      <PageHeader title={t("pages.activity.title", { defaultValue: "Activity" })} titleLevel={1} />
+      <PageHeader title={t("pages.activity.title", { defaultValue: "Activity" })} titleLevel={1}>
+        <Button
+          type="button"
+          variant="outline"
+          size="sm"
+          onClick={() => void handleToggleAutonomy()}
+          disabled={autonomyBusy}
+          className="max-sm:size-8 max-sm:gap-0 max-sm:rounded-full max-sm:px-0"
+          aria-label={status?.paused ? t("pages.activity.resume", { defaultValue: "Resume" }) : t("pages.activity.pause", { defaultValue: "Pause" })}
+          title={status?.paused ? t("pages.activity.resume", { defaultValue: "Resume" }) : t("pages.activity.pause", { defaultValue: "Pause" })}
+        >
+          {status?.paused ? <IconPlayerPlay className="size-4" /> : <IconPlayerPause className={cn("size-4", autonomyBusy && "animate-pulse")} />}
+          <span className="max-sm:hidden">
+            {status?.paused ? t("pages.activity.resume", { defaultValue: "Resume" }) : t("pages.activity.pause", { defaultValue: "Pause" })}
+          </span>
+        </Button>
+        <Button
+          type="button"
+          variant="outline"
+          size="sm"
+          onClick={() => void refreshAll()}
+          disabled={refreshBusy}
+          className="max-sm:size-8 max-sm:gap-0 max-sm:rounded-full max-sm:px-0"
+          aria-label={t("common.refresh", { defaultValue: "Refresh" })}
+          title={t("common.refresh", { defaultValue: "Refresh" })}
+        >
+          <IconRefresh className={cn("size-4", refreshBusy && "animate-spin")} />
+          <span className="max-sm:hidden">
+            {refreshBusy ? t("pages.activity.refreshing", { defaultValue: "Refreshing…" }) : t("common.refresh", { defaultValue: "Refresh" })}
+          </span>
+        </Button>
+      </PageHeader>
       <div className="mx-auto flex min-h-0 min-w-0 w-full max-w-screen-2xl flex-1 flex-col gap-4 overflow-x-hidden overflow-y-auto p-3 sm:p-5 lg:p-6" data-miki-page-body="true">
       <section className="border-border/60 from-primary/[0.12] via-card/80 to-card/50 relative shrink-0 overflow-hidden rounded-2xl border bg-gradient-to-br p-5 shadow-sm">
         <div className="bg-primary/20 absolute -top-16 -right-12 size-40 rounded-full blur-3xl" aria-hidden="true" />
@@ -757,6 +790,35 @@ export function ActivityView() {
       </div>
       {statusError && <p role="alert" className="text-destructive break-words text-sm">{statusError}</p>}
 
+      <div className="inline-flex flex-wrap items-center gap-1 rounded-full border border-[var(--topbar-border)] bg-[var(--topbar-control-bg)] p-1" role="tablist" aria-label={t("pages.activity.sectionTabs", { defaultValue: "Activity sections" })}>
+        {(
+          [
+            { id: "all", label: t("pages.activity.tabs.all", { defaultValue: "All" }) },
+            { id: "overview", label: t("pages.activity.tabs.overview", { defaultValue: "Overview & Runs" }) },
+            { id: "automation", label: t("pages.activity.tabs.automation", { defaultValue: "Schedules & Triggers" }) },
+            { id: "screen_rules", label: t("pages.activity.tabs.screenRules", { defaultValue: "Screen & Rules" }) },
+          ] as const
+        ).map((tab) => (
+          <button
+            key={tab.id}
+            type="button"
+            role="tab"
+            aria-selected={activeSection === tab.id}
+            onClick={() => setActiveSection(tab.id)}
+            className={cn(
+              "inline-flex h-8 items-center rounded-full px-3.5 text-xs font-medium transition-all duration-200 ease-out active:scale-95",
+              activeSection === tab.id
+                ? "bg-[var(--topbar-active-bg)] text-[var(--topbar-active-text)] shadow-xs"
+                : "text-[var(--topbar-icon)] hover:text-[var(--topbar-icon-hover-text)]",
+            )}
+          >
+            {tab.label}
+          </button>
+        ))}
+      </div>
+
+      {(activeSection === "all" || activeSection === "overview") && (
+      <>
       <Card title={t("pages.activity.idleMode", { defaultValue: "Always-active Idle Mode" })}>
         <div className="flex flex-wrap items-center gap-2">
           <span aria-hidden="true" className={cn("size-2 rounded-full", idleModeTone)} />
@@ -943,6 +1005,11 @@ export function ActivityView() {
         </div>
       </Card>
 
+      </>
+      )}
+
+      {(activeSection === "all" || activeSection === "automation") && (
+      <>
       <Card title="Event triggers">
         <p className="text-muted-foreground mb-3 text-xs">Create and manage event-driven tasks. The event name must match an event emitted by a connected integration or webhook.</p>
         {triggerError && <p role="alert" className="text-destructive mb-2 text-xs">{triggerError}</p>}
@@ -979,6 +1046,10 @@ export function ActivityView() {
         )}
       </Card>
 
+      </>
+      )}
+
+      {(activeSection === "all" || activeSection === "screen_rules") && (
       <Card title="Live screen share">
         <div className="mb-3 flex flex-wrap items-center gap-2">
           {!screenStream ? (
@@ -1017,6 +1088,9 @@ export function ActivityView() {
         </p>
       </Card>
 
+      )}
+
+      {(activeSection === "all" || activeSection === "automation") && (
       <Card title={t("pages.activity.cronSchedules", { defaultValue: "Scheduled tasks" })}>
         <p className="text-muted-foreground mb-3 text-xs">
           Schedules create Miki tasks; they do not run arbitrary shell commands. One-time, interval, and cron schedules are supported.
@@ -1114,6 +1188,9 @@ export function ActivityView() {
         )}
       </Card>
 
+      )}
+
+      {(activeSection === "all" || activeSection === "screen_rules") && (
       <Card title={t("pages.activity.learnedRules", { defaultValue: "Learned rules" })}>
         {rulesError && <p role="alert" className="text-destructive mb-2 break-words text-xs">Could not load or update learned rules: {rulesError}</p>}
         {rulesLoading ? <p className="text-muted-foreground text-sm">Loading learned rules…</p> : rules.length === 0 ? (
@@ -1136,6 +1213,7 @@ export function ActivityView() {
           </ul>
         )}
       </Card>
+      )}
     </div>
       </div>
   )

@@ -1,6 +1,7 @@
 import {
   IconAdjustmentsHorizontal,
   IconArrowUp,
+  IconAtom,
   IconFileMusic,
   IconLoader2,
   IconMicrophone,
@@ -12,11 +13,13 @@ import {
   type KeyboardEvent as ReactKeyboardEvent,
   type ReactNode,
   useId,
+  useMemo,
   useRef,
 } from "react"
 import { useTranslation } from "react-i18next"
 import TextareaAutosize from "react-textarea-autosize"
 
+import type { ModelInfo } from "@/api/models"
 import { AttachmentCard } from "@/features/chat/components/attachment-card"
 import { ContextUsageRing } from "@/features/chat/components/context-usage-ring"
 import { cn } from "@/lib/utils"
@@ -25,8 +28,15 @@ import {
   DropdownMenu,
   DropdownMenuCheckboxItem,
   DropdownMenuContent,
+  DropdownMenuGroup,
   DropdownMenuItem,
+  DropdownMenuLabel,
+  DropdownMenuRadioGroup,
+  DropdownMenuRadioItem,
   DropdownMenuSeparator,
+  DropdownMenuSub,
+  DropdownMenuSubContent,
+  DropdownMenuSubTrigger,
   DropdownMenuTrigger,
 } from "@/shared/ui/dropdown-menu"
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/shared/ui/tooltip"
@@ -74,6 +84,17 @@ const disabledShortFallback: Record<ChatInputDisabledReason, string> = {
   noDefaultModel: "Configure a model to start chatting",
 }
 
+export interface ChatComposerModelConfig {
+  defaultModelName: string
+  defaultModelIndex: string
+  apiKeyModels: ModelInfo[]
+  oauthModels: ModelInfo[]
+  localModels: ModelInfo[]
+  unavailableModels?: ModelInfo[]
+  onValueChange: (modelIndex: number) => void
+  disabled?: boolean
+}
+
 export interface ChatComposerProps {
   input: string
   attachments: ChatAttachment[]
@@ -99,8 +120,12 @@ export interface ChatComposerProps {
   inputDisabledReason: ChatInputDisabledReason | null
   canSend: boolean
   contextUsage?: ContextUsage
+  modelConfig?: ChatComposerModelConfig | null
   extraControls?: ReactNode
 }
+
+const MICRO_INTERACTION_CLASS =
+  "transition-all duration-200 ease-out active:scale-95"
 
 function ComposerActionsMenu({
   attachEnabled,
@@ -116,6 +141,8 @@ function ComposerActionsMenu({
   attachLabel,
   audioLabel,
   menuLabel,
+  modelConfig,
+  extraControls,
 }: {
   attachEnabled: boolean
   onAddImages: () => void
@@ -130,7 +157,45 @@ function ComposerActionsMenu({
   attachLabel: string
   audioLabel: string
   menuLabel: string
+  modelConfig?: ChatComposerModelConfig | null
+  extraControls?: ReactNode
 }) {
+  const { t } = useTranslation()
+
+  const labelForModel = useMemo(() => {
+    if (!modelConfig) return (_model: ModelInfo) => ""
+    const allModels = [
+      ...modelConfig.apiKeyModels,
+      ...modelConfig.oauthModels,
+      ...modelConfig.localModels,
+      ...(modelConfig.unavailableModels ?? []),
+    ]
+    const nameCounts = new Map<string, number>()
+    for (const model of allModels) {
+      nameCounts.set(model.model_name, (nameCounts.get(model.model_name) ?? 0) + 1)
+    }
+    return (model: ModelInfo) => {
+      if ((nameCounts.get(model.model_name) ?? 0) < 2) return model.model_name
+      const provider = model.provider || model.auth_method || "custom"
+      let endpoint = ""
+      try {
+        endpoint = model.api_base ? new URL(model.api_base).host : ""
+      } catch {
+        /* endpoint label is optional */
+      }
+      return `${model.model_name} — ${provider}${endpoint ? ` · ${endpoint}` : ""}`
+    }
+  }, [modelConfig])
+
+  const unavailableModels = modelConfig?.unavailableModels ?? []
+  const hasAnyModelGroups = Boolean(
+    modelConfig &&
+      (modelConfig.apiKeyModels.length > 0 ||
+        modelConfig.oauthModels.length > 0 ||
+        modelConfig.localModels.length > 0 ||
+        unavailableModels.length > 0),
+  )
+
   return (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
@@ -138,44 +203,195 @@ function ComposerActionsMenu({
           type="button"
           variant="ghost"
           size="icon"
-          className="size-9 shrink-0 rounded-full text-muted-foreground transition-colors duration-150 hover:bg-muted hover:text-foreground active:scale-[0.96]"
+          className={cn(
+            "size-9 shrink-0 rounded-full bg-[var(--topbar-control-bg)]/80 text-[var(--topbar-icon)] hover:bg-[var(--topbar-icon-hover-bg)] hover:text-[var(--topbar-icon-hover-text)]",
+            MICRO_INTERACTION_CLASS,
+          )}
           aria-label={menuLabel}
           title={menuLabel}
         >
           <IconPlus className="size-4" />
         </Button>
       </DropdownMenuTrigger>
-      <DropdownMenuContent align="start" side="top" className="w-52">
+      <DropdownMenuContent
+        align="start"
+        side="top"
+        sideOffset={10}
+        className="w-64 rounded-2xl border border-[var(--topbar-border)] bg-[var(--topbar-bg)] p-1.5 text-[var(--topbar-text)] shadow-xl backdrop-blur-xl"
+      >
+        {modelConfig && (
+          <>
+            <DropdownMenuSub>
+              <DropdownMenuSubTrigger
+                disabled={modelConfig.disabled || !hasAnyModelGroups}
+                className="h-8 rounded-lg px-2 py-1.5 text-xs"
+              >
+                <IconAtom className="size-3.5 shrink-0" />
+                <span className="truncate font-medium">
+                  {t("chat.modelLabel", { defaultValue: "Model" })}
+                </span>
+                <span className="text-muted-foreground ml-auto max-w-28 truncate text-[11px]">
+                  {modelConfig.defaultModelName || t("chat.noModel")}
+                </span>
+              </DropdownMenuSubTrigger>
+              <DropdownMenuSubContent
+                sideOffset={8}
+                className="max-h-72 w-64 overflow-y-auto rounded-2xl border border-[var(--topbar-border)] bg-[var(--topbar-bg)] p-1.5 text-[var(--topbar-text)] shadow-xl backdrop-blur-md"
+              >
+                <DropdownMenuRadioGroup
+                  value={modelConfig.defaultModelIndex}
+                  onValueChange={(value) => modelConfig.onValueChange(Number(value))}
+                >
+                  {modelConfig.apiKeyModels.length > 0 && (
+                    <DropdownMenuGroup>
+                      <DropdownMenuLabel className="px-2 py-1 font-mono text-[10px] tracking-wider uppercase">
+                        {t("chat.modelGroup.apikey")}
+                      </DropdownMenuLabel>
+                      {modelConfig.apiKeyModels.map((model) => (
+                        <DropdownMenuRadioItem
+                          key={model.index}
+                          value={String(model.index)}
+                          className="h-8 rounded-lg py-1.5 pr-7 pl-2 text-xs"
+                        >
+                          <span className="truncate">{labelForModel(model)}</span>
+                        </DropdownMenuRadioItem>
+                      ))}
+                    </DropdownMenuGroup>
+                  )}
+
+                  {modelConfig.apiKeyModels.length > 0 &&
+                    (modelConfig.oauthModels.length > 0 ||
+                      modelConfig.localModels.length > 0) && (
+                      <DropdownMenuSeparator className="my-1 bg-[var(--topbar-border)]" />
+                    )}
+
+                  {modelConfig.oauthModels.length > 0 && (
+                    <DropdownMenuGroup>
+                      <DropdownMenuLabel className="px-2 py-1 font-mono text-[10px] tracking-wider uppercase">
+                        {t("chat.modelGroup.oauth")}
+                      </DropdownMenuLabel>
+                      {modelConfig.oauthModels.map((model) => (
+                        <DropdownMenuRadioItem
+                          key={model.index}
+                          value={String(model.index)}
+                          className="h-8 rounded-lg py-1.5 pr-7 pl-2 text-xs"
+                        >
+                          <span className="truncate">{labelForModel(model)}</span>
+                        </DropdownMenuRadioItem>
+                      ))}
+                    </DropdownMenuGroup>
+                  )}
+
+                  {modelConfig.oauthModels.length > 0 &&
+                    modelConfig.localModels.length > 0 && (
+                      <DropdownMenuSeparator className="my-1 bg-[var(--topbar-border)]" />
+                    )}
+
+                  {modelConfig.localModels.length > 0 && (
+                    <DropdownMenuGroup>
+                      <DropdownMenuLabel className="px-2 py-1 font-mono text-[10px] tracking-wider uppercase">
+                        {t("chat.modelGroup.local")}
+                      </DropdownMenuLabel>
+                      {modelConfig.localModels.map((model) => (
+                        <DropdownMenuRadioItem
+                          key={model.index}
+                          value={String(model.index)}
+                          className="h-8 rounded-lg py-1.5 pr-7 pl-2 text-xs"
+                        >
+                          <span className="truncate">{labelForModel(model)}</span>
+                        </DropdownMenuRadioItem>
+                      ))}
+                    </DropdownMenuGroup>
+                  )}
+
+                  {unavailableModels.length > 0 && (
+                    <>
+                      {(modelConfig.apiKeyModels.length > 0 ||
+                        modelConfig.oauthModels.length > 0 ||
+                        modelConfig.localModels.length > 0) && (
+                        <DropdownMenuSeparator className="my-1 bg-[var(--topbar-border)]" />
+                      )}
+                      <DropdownMenuGroup>
+                        <DropdownMenuLabel className="px-2 py-1 font-mono text-[10px] tracking-wider uppercase">
+                          {t("chat.modelGroup.unavailable", {
+                            defaultValue: "Needs attention",
+                          })}
+                        </DropdownMenuLabel>
+                        {unavailableModels.map((model) => (
+                          <DropdownMenuRadioItem
+                            key={model.index}
+                            value={String(model.index)}
+                            disabled
+                            title={model.status_reason}
+                            className="h-8 rounded-lg py-1.5 pr-7 pl-2 text-xs"
+                          >
+                            <span className="truncate">{labelForModel(model)}</span>
+                          </DropdownMenuRadioItem>
+                        ))}
+                      </DropdownMenuGroup>
+                    </>
+                  )}
+                </DropdownMenuRadioGroup>
+              </DropdownMenuSubContent>
+            </DropdownMenuSub>
+            <DropdownMenuSeparator className="my-1 bg-[var(--topbar-border)]" />
+          </>
+        )}
+
+        <DropdownMenuItem
+          disabled={!attachEnabled}
+          onSelect={onAddImages}
+          className="h-8 rounded-lg px-2 py-1.5 text-xs"
+        >
+          <IconPhotoPlus className="size-3.5" />
+          <span className="truncate">{attachLabel}</span>
+        </DropdownMenuItem>
+
+        {onAddAudio && (
+          <DropdownMenuItem
+            disabled={!attachEnabled}
+            onSelect={onAddAudio}
+            className="h-8 rounded-lg px-2 py-1.5 text-xs"
+          >
+            <IconFileMusic className="size-3.5" />
+            <span className="truncate">{audioLabel}</span>
+          </DropdownMenuItem>
+        )}
+
         {onModeClick && (
-          <DropdownMenuItem onSelect={onModeClick}>
-            <IconAdjustmentsHorizontal className="size-4" />
+          <DropdownMenuItem
+            onSelect={onModeClick}
+            className="h-8 rounded-lg px-2 py-1.5 text-xs"
+          >
+            <IconAdjustmentsHorizontal className="size-3.5" />
             <span className="truncate">{modeLabel || "Mode"}</span>
           </DropdownMenuItem>
         )}
-        <DropdownMenuItem disabled={!attachEnabled} onSelect={onAddImages}>
-          <IconPhotoPlus className="size-4" />
-          <span>{attachLabel}</span>
-        </DropdownMenuItem>
-        {onAddAudio && (
-          <DropdownMenuItem disabled={!attachEnabled} onSelect={onAddAudio}>
-            <IconFileMusic className="size-4" />
-            <span>{audioLabel}</span>
-          </DropdownMenuItem>
-        )}
+
         {showCloudFallbackConsent && onAllowCloudFallbackForRunChange && (
           <>
-            <DropdownMenuSeparator />
+            <DropdownMenuSeparator className="my-1 bg-[var(--topbar-border)]" />
             <DropdownMenuCheckboxItem
               checked={allowCloudFallbackForRun}
               disabled={isWorking}
               onCheckedChange={(checked) =>
                 onAllowCloudFallbackForRunChange(Boolean(checked))
               }
+              className="h-8 rounded-lg py-1.5 pr-7 pl-2 text-xs"
             >
-              <span>{cloudFallbackLabel || "Allow cloud fallback"}</span>
+              <span className="truncate">
+                {cloudFallbackLabel || "Allow cloud fallback"}
+              </span>
             </DropdownMenuCheckboxItem>
           </>
         )}
+
+        {extraControls ? (
+          <>
+            <DropdownMenuSeparator className="my-1 bg-[var(--topbar-border)]" />
+            <div className="px-1 py-0.5">{extraControls}</div>
+          </>
+        ) : null}
       </DropdownMenuContent>
     </DropdownMenu>
   )
@@ -206,6 +422,7 @@ export function ChatComposer({
   inputDisabledReason,
   canSend,
   contextUsage,
+  modelConfig,
   extraControls,
 }: ChatComposerProps) {
   const { t } = useTranslation()
@@ -215,16 +432,21 @@ export function ChatComposer({
   const isRecording = resolvedVoiceState === "recording"
   const isTranscribing = resolvedVoiceState === "transcribing"
   const hasMessageInput = input.trim().length > 0 || attachments.length > 0
-  // The mic takes the send button's place only while there is nothing to send.
+
+  // Single dynamic action slot: Stop (while working & empty) -> Voice (when empty) -> Send (when text/attachments exist).
   const showStopAction =
-    isWorking && !hasMessageInput && Boolean(onStop) && resolvedVoiceState === "idle"
-  const showVoiceAction =
-    !showStopAction && canUseChatActions && !hasMessageInput && Boolean(onStartVoice)
+    isWorking &&
+    !hasMessageInput &&
+    Boolean(onStop) &&
+    resolvedVoiceState === "idle"
+  const showVoiceAction = !showStopAction && !hasMessageInput
+
   const composingRef = useRef(false)
   const textareaRef = useRef<HTMLTextAreaElement | null>(null)
   const sendHintId = useId()
   const textareaId = useId()
   const disabledMessageId = useId()
+
   const disabledMessage =
     inputDisabledReason === null
       ? null
@@ -239,7 +461,7 @@ export function ChatComposer({
     ? t("chat.placeholderWorking", {
         defaultValue: "Message Miki while it works",
       })
-    : t("chat.placeholderCompact", { defaultValue: "Ask anything" })
+    : t("chat.placeholderCompact", { defaultValue: "Ask anything…" })
   const resolvedModeLabel =
     modeLabel ?? t("chat.modeAction", { defaultValue: "Mode" })
   const actionsMenuLabel = t("chat.actionsMenu", {
@@ -260,7 +482,7 @@ export function ChatComposer({
   const actionDisabled = showStopAction
     ? false
     : showVoiceAction
-      ? isTranscribing || !onStartVoice
+      ? !canUseChatActions || isTranscribing || !onStartVoice
       : !canSend
   const onAction = showStopAction
     ? onStop
@@ -289,14 +511,14 @@ export function ChatComposer({
   }
 
   return (
-    <div className="pointer-events-none relative z-10 shrink-0 bg-transparent px-[var(--chat-inline-padding)] pt-1.5 pb-[calc(0.625rem+env(safe-area-inset-bottom))]">
+    <div className="pointer-events-none relative z-10 shrink-0 bg-transparent px-0 pt-2 pb-[calc(0.75rem+env(safe-area-inset-bottom))] sm:px-2">
       <div
         className={cn(
-          "chat-composer-surface pointer-events-auto relative mx-auto flex max-w-[44rem] flex-col overflow-hidden rounded-[1.375rem] border transition-[border-color,box-shadow] duration-200 focus-within:ring-2 focus-within:ring-primary/10",
+          "chat-composer-surface pointer-events-auto relative mx-auto flex w-full max-w-[44rem] flex-col overflow-hidden rounded-[1.75rem] border border-[var(--topbar-border)] bg-[var(--topbar-bg)] text-[var(--topbar-text)] shadow-sm backdrop-blur-md transition-[border-color,box-shadow,transform] duration-200 ease-out hover:border-[var(--topbar-input-border)] hover:shadow-md focus-within:border-[var(--topbar-input-border)] focus-within:shadow-md",
         )}
       >
         {isEditing && onCancelEdit ? (
-          <div className="bg-muted/60 text-muted-foreground flex items-center justify-between gap-2 border-b px-3 py-1.5 text-[12.5px] leading-5">
+          <div className="text-muted-foreground flex items-center justify-between gap-2 border-b border-[var(--topbar-border)] px-3.5 py-1 text-[12px] leading-5">
             <span className="min-w-0 truncate">
               {t("chat.editingMessage", {
                 defaultValue: "Editing message — send to apply changes",
@@ -306,7 +528,7 @@ export function ChatComposer({
               type="button"
               variant="ghost"
               size="sm"
-              className="h-7 shrink-0 rounded-lg px-2 text-[12px]"
+              className="h-6 shrink-0 rounded-full px-2 text-[11px]"
               onClick={onCancelEdit}
             >
               {t("common.cancel")}
@@ -315,7 +537,7 @@ export function ChatComposer({
         ) : null}
 
         {attachments.length > 0 && (
-          <div className="flex max-w-full flex-col gap-2 border-b border-border/40 px-4 py-3 sm:flex-row sm:flex-wrap">
+          <div className="flex max-w-full flex-col gap-2 border-b border-[var(--topbar-border)] px-3.5 py-2.5 sm:flex-row sm:flex-wrap">
             {attachments.map((attachment, index) => (
               <AttachmentCard
                 key={`${attachment.url}-${index}`}
@@ -327,8 +549,34 @@ export function ChatComposer({
           </div>
         )}
 
-        <div data-chat-composer-controls="true" className="flex flex-col">
-          <div className="flex min-w-0 items-center px-2.5 pt-1.5 sm:px-3">
+        <div
+          data-chat-composer-controls="true"
+          data-chat-composer-toolbar="true"
+          className="flex min-h-[3.25rem] items-end gap-2 px-2.5 py-2"
+        >
+          <ComposerActionsMenu
+            attachEnabled={canUseChatActions}
+            onAddImages={onAddImages}
+            onAddAudio={onAddAudio}
+            onModeClick={onModeClick}
+            modeLabel={resolvedModeLabel}
+            showCloudFallbackConsent={showCloudFallbackConsent}
+            allowCloudFallbackForRun={allowCloudFallbackForRun}
+            onAllowCloudFallbackForRunChange={onAllowCloudFallbackForRunChange}
+            cloudFallbackLabel={t("chat.cloudFallbackConsent", {
+              defaultValue: "Allow cloud fallback",
+            })}
+            isWorking={isWorking}
+            attachLabel={t("chat.attachImage")}
+            audioLabel={t("chat.attachAudio", {
+              defaultValue: "Upload audio",
+            })}
+            menuLabel={actionsMenuLabel}
+            modelConfig={modelConfig}
+            extraControls={extraControls}
+          />
+
+          <div className="flex min-w-0 flex-1 items-center self-center">
             {canEditInput ? (
               <TextareaAutosize
                 ref={textareaRef}
@@ -350,9 +598,9 @@ export function ChatComposer({
                 aria-describedby={textareaDescription}
                 autoComplete="off"
                 data-chat-composer-input="true"
-                className="text-foreground placeholder:text-muted-foreground/60 max-h-[var(--chat-composer-text-max-height)] min-h-[2.125rem] w-full min-w-0 resize-none border-0 bg-transparent px-1.5 py-1 text-sm leading-5 shadow-none focus-visible:ring-0 focus-visible:outline-none dark:bg-transparent"
+                className="max-h-[var(--chat-composer-text-max-height)] min-h-9 w-full min-w-0 resize-none border-0 bg-transparent! px-1.5 py-2 text-sm leading-5 text-[var(--topbar-text)] shadow-none placeholder:text-[var(--topbar-icon)]/75 focus-visible:ring-0 focus-visible:outline-none"
                 minRows={1}
-                maxRows={8}
+                maxRows={6}
               />
             ) : (
               <div
@@ -360,7 +608,7 @@ export function ChatComposer({
                 aria-disabled="true"
                 aria-label={t("chat.messageInput", { defaultValue: "Message" })}
                 aria-describedby={disabledMessageId}
-                className="text-muted-foreground flex min-h-[2.125rem] min-w-0 items-center px-1.5 py-1 text-sm leading-5"
+                className="flex min-h-8 min-w-0 flex-1 items-center px-1 py-1 text-sm leading-5 text-[var(--topbar-icon)]"
               >
                 <span className="truncate">
                   {disabledShortMessage || disabledMessage || placeholder}
@@ -368,45 +616,15 @@ export function ChatComposer({
               </div>
             )}
           </div>
+
           <span id={sendHintId} className="sr-only">
             {t("chat.sendHint")}
           </span>
 
-
-          <div
-            data-chat-composer-toolbar="true"
-            className="flex items-center justify-between gap-2 px-2 pt-0.5 pb-1.5 sm:px-2.5 sm:pb-2"
-          >
-            <div className="flex min-w-0 items-center gap-1">
-              <ComposerActionsMenu
-            attachEnabled={canUseChatActions}
-            onAddImages={onAddImages}
-            onAddAudio={onAddAudio}
-            onModeClick={onModeClick}
-            modeLabel={resolvedModeLabel}
-            showCloudFallbackConsent={showCloudFallbackConsent}
-            allowCloudFallbackForRun={allowCloudFallbackForRun}
-            onAllowCloudFallbackForRunChange={onAllowCloudFallbackForRunChange}
-            cloudFallbackLabel={t("chat.cloudFallbackConsent", {
-              defaultValue: "Allow cloud fallback",
-            })}
-            isWorking={isWorking}
-            attachLabel={t("chat.attachImage")}
-            audioLabel={t("chat.attachAudio", {
-              defaultValue: "Upload audio",
-            })}
-            menuLabel={actionsMenuLabel}
-          />
-
-              {extraControls}
-            </div>
-
-
-
-          <div className="flex shrink-0 items-center gap-1.5">
-                        {showVoiceAction && isRecording && (
+          <div className="flex shrink-0 items-center gap-1">
+            {showVoiceAction && isRecording && (
               <span
-                className="text-destructive flex items-center gap-1.5 pr-1 text-xs tabular-nums"
+                className="text-destructive flex items-center gap-1.5 pr-1 text-[11px] font-medium tabular-nums"
                 aria-live="polite"
               >
                 <span
@@ -414,51 +632,63 @@ export function ChatComposer({
                   className="bg-destructive size-1.5 rounded-full motion-safe:animate-pulse"
                 />
                 {t("chat.voiceRecording", {
-                  defaultValue: "Recording {{seconds}}s",
+                  defaultValue: "{{seconds}}s",
                   seconds: Math.max(0, Math.floor(voiceElapsedMs / 1000)),
                 })}
               </span>
             )}
+
             {contextUsage && (
               <ContextUsageRing
                 usage={contextUsage}
                 onDetailClick={onContextDetail}
               />
             )}
+
             <Tooltip delayDuration={700}>
               <TooltipTrigger asChild>
-                <span tabIndex={actionDisabled ? 0 : undefined}>
-                  <Button
-                    type="button"
-                    size="icon"
-                    variant={
-                      showStopAction || (showVoiceAction && isRecording) ? "destructive" : "ghost"
-                    }
-                    className={cn(
-                      "size-8 shrink-0 rounded-full transition-[background-color,color,transform,opacity] duration-150 active:scale-[0.94]",
-                      actionDisabled && !isTranscribing
-                        ? "bg-muted/65 text-muted-foreground/45"
-                        : showStopAction
-                          ? ""
-                          : showVoiceAction && !isRecording
-                            ? "bg-muted text-foreground hover:bg-primary/10 hover:text-primary"
-                            : !showVoiceAction
-                              ? "bg-primary text-primary-foreground shadow-sm hover:bg-primary/90"
-                              : "",
-                    )}
-                    data-composer-action={
+                <Button
+                  type="button"
+                  size="icon"
+                  variant={
+                    showStopAction || (showVoiceAction && isRecording)
+                      ? "destructive"
+                      : "ghost"
+                  }
+                  className={cn(
+                    "size-9 shrink-0 rounded-full",
+                    MICRO_INTERACTION_CLASS,
+                    actionDisabled && !isTranscribing
+                      ? "bg-muted/50 text-muted-foreground/45"
+                      : showStopAction || (showVoiceAction && isRecording)
+                        ? ""
+                        : showVoiceAction
+                          ? "bg-[var(--topbar-control-bg)] text-[var(--topbar-text)] hover:bg-[var(--topbar-active-bg)] hover:text-[var(--topbar-active-text)]"
+                          : "bg-[var(--topbar-active-bg)] text-[var(--topbar-active-text)] shadow-xs hover:opacity-90",
+                  )}
+                  data-composer-action={
+                    showStopAction
+                      ? "stop"
+                      : showVoiceAction
+                        ? "voice"
+                        : actionDisabled
+                          ? "send-disabled"
+                          : "send"
+                  }
+                  onClick={onAction}
+                  disabled={actionDisabled}
+                  aria-label={actionLabel}
+                  aria-describedby={sendHintId}
+                >
+                  <span
+                    key={
                       showStopAction
                         ? "stop"
                         : showVoiceAction
-                          ? "voice"
-                          : actionDisabled
-                            ? "send-disabled"
-                            : "send"
+                          ? resolvedVoiceState
+                          : "send"
                     }
-                    onClick={onAction}
-                    disabled={actionDisabled}
-                    aria-label={actionLabel}
-                    aria-describedby={sendHintId}
+                    className="inline-flex items-center justify-center motion-safe:animate-[composer-icon-in_160ms_cubic-bezier(0.16,1,0.3,1)]"
                   >
                     {showStopAction ? (
                       <IconPlayerStop className="size-4" />
@@ -473,17 +703,20 @@ export function ChatComposer({
                     ) : (
                       <IconArrowUp className="size-4" />
                     )}
-                  </Button>
-                </span>
+                  </span>
+                </Button>
               </TooltipTrigger>
               <TooltipContent
                 className="bg-muted text-foreground border-transparent text-center whitespace-pre-line shadow-none"
                 arrowClassName="bg-muted fill-muted"
               >
-                {showStopAction ? stopLabel : showVoiceAction ? voiceLabel : t("chat.sendHint")}
+                {showStopAction
+                  ? stopLabel
+                  : showVoiceAction
+                    ? voiceLabel
+                    : t("chat.sendHint")}
               </TooltipContent>
             </Tooltip>
-          </div>
           </div>
         </div>
       </div>

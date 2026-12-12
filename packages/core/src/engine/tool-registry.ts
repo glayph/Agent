@@ -21,10 +21,15 @@ export function resolveToolApproval(
   tool: EngineTool,
   settings: ToolApprovalSettings = {},
   policy?: ToolApprovalDecision,
-  learned?: { mode: "auto" | "approval" | "block"; reason: string },
+  learned?: { mode: "auto" | "approval" | "block"; reason: string; grantedOnce?: boolean; learnedAct?: boolean },
 ): ResolvedToolApproval {
   if (learned?.mode === "block") return { mode: "block", reason: learned.reason };
   if (policy?.mode === "block") return { mode: "block", reason: policy.reason };
+
+  // Honor explicit chat/channel grants or learned "act" rules before prompting.
+  if (learned?.mode === "auto" && (learned.grantedOnce === true || learned.learnedAct === true)) {
+    return { mode: "auto", reason: learned.reason };
+  }
 
   // Explicit sandbox-owner mode removes confirmation prompts across every
   // EngineTool, including metadata marked `approval: required`. Capability

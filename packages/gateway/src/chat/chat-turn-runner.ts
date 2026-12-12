@@ -198,6 +198,8 @@ export interface ChatTurnRunnerDeps {
   onProviderSuccess?: () => void
   /** How long a message handed to a busy run may stay unread before the user gets an immediate reply (default 2000). */
   quickReplyAfterMs?: number
+  /** Optional handler for `/goal <objective>` slash commands to persist goals in GoalStore and wake autonomy. */
+  onSlashGoal?: (input: { objective: string; sessionId: string; contextId: string; peerId: string }) => { id: number; title: string; status: string } | null
 }
 
 type PromptAttachment = {
@@ -266,8 +268,10 @@ export interface ChatTurnRunner {
   run(input: ChatTurnInput): Promise<ChatTurnOutcome>
   /** Resolves with the run's final status once it ends, or with "timeout" after `timeoutMs`. */
   waitForRun(runId: string, timeoutMs: number): Promise<string>
+  /** Resolves with the message's terminal status (completed/failed/cancelled), or "timeout" after `timeoutMs`. */
+  waitForMessage?(messageId: string, timeoutMs: number): Promise<string>
   /** Stop a turn that may still retry a failed model call. False when the run is unknown or already finished. */
-  cancelRetry(runId: string): boolean
+  cancelRetry(runId: string, options?: { source?: "user" | "watchdog" | "system" }): boolean
   /** Active work and queue telemetry. These values are observational; they never impose a task deadline. */
   runProgress(): {
     activeRuns: number;
@@ -282,6 +286,13 @@ export interface ChatTurnRunner {
   }
   /** True while a turn is working in this conversation (its message is owned by that run, not abandoned). */
   isContextActive(contextId: string): boolean
+}
+
+function isTrivialChatTurn(content: string, attachments: unknown[]): boolean {
+  if (Array.isArray(attachments) && attachments.length > 0) return false;
+  const trimmed = content.trim();
+  if (!trimmed || trimmed.length > 60) return false;
+  return /^(hi|hello|hey|yo|ok|okay|thanks|thank you|thx|good morning|good afternoon|good evening|good night|bye|হ্যালো|হাই|সালাম|কেমন আছো|কেমন আছেন|ধন্যবাদ)[!.?\s]*$/i.test(trimmed);
 }
 
 const toolNameOf = (call: unknown): string => {
@@ -310,9 +321,12 @@ export async function classifySteerMessage(
   const none: SteerClassification = { stop: false, addSteps: [] };
   const text = message.trim();
   if (!text) return none;
+  if (/^(stop|cancel|abort|halt|থেমে যাও|থামো|বন্ধ করো|বাতিল করো)[!.?\s]*$/i.test(text)) {
+    return { stop: true, addSteps: [] };
+  }
   if (!llm?.complete) return none;
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 8_000);
+  const timer = setTimeout(() => controller.abort(), 800);
   try {
     const response = await llm.complete([
       {
@@ -333,8 +347,7 @@ export async function classifySteerMessage(
     const raw = response?.choices?.[0]?.message?.content;
     if (typeof raw !== "string") return none;
     const parsed = JSON.parse(raw.replace(/```(?:json)?/gi, "").trim()) as { stop?: unknown; addSteps?: unknown };
-    if (parsed.stop === true) return { stop: true, addSteps: [] };
-    return { stop: false, addSteps: sanitizeAddedSteps(parsed.addSteps) };
+    return { stop: parsed.stop === true, addSteps: sanitizeAddedSteps(parsed.addSteps) };
   } catch {
     return none;
   } finally {
@@ -391,6 +404,7 @@ export function createChatTurnRunner(deps: ChatTurnRunnerDeps): ChatTurnRunner {
       .run(new Date(Date.now() - 90 * 24 * 60 * 60 * 1000).toISOString())
   } catch { /* Retry deduplication remains available if opportunistic pruning fails. */ }
   const userCancelledRuns = new Set<string>()
+  const watchdogCancelledRuns = new Set<string>()
   const stopDecisionTail = new Map<string, Promise<void>>()
   // Messages handed to a run while it was working, by run id. Learning records them next to the original request.
   const steeredTexts = new Map<string, string[]>()
@@ -403,6 +417,12 @@ export function createChatTurnRunner(deps: ChatTurnRunnerDeps): ChatTurnRunner {
     const note = carryoverNoteFor.get(messageId)
     carryoverNoteFor.delete(messageId)
     return note
+  }
+  const carryoverOptionsFor = new Map<string, { requestedModel?: string; requestedModelIndex?: number; allowCloudFallbackForRun?: boolean; thinkingMode?: string; socket?: WebSocket | null; reply?: (type: string, payload: Record<string, unknown>) => void }>()
+  const takeCarryoverOptions = (messageId: string) => {
+    const opts = carryoverOptionsFor.get(messageId)
+    carryoverOptionsFor.delete(messageId)
+    return opts
   }
   // Final status of recently finished runs, and callers waiting for runs that are still going.
   const runEndStatus = new Map<string, string>()
@@ -445,13 +465,16 @@ export function createChatTurnRunner(deps: ChatTurnRunnerDeps): ChatTurnRunner {
   // steering can briefly be refused. Wait for it to become steerable instead of starting a second run;
   // give up (and let the caller start its own run) if the run ends or stays unsteerable for too long.
   const STEER_READY_POLL_MS = 100
+  const STEER_READY_TIMEOUT_MS = 4_000
   const steerWhenReady = async (contextId: string, runId: string, input: SteerInput): Promise<boolean> => {
-    for (;;) {
+    const deadline = Date.now() + STEER_READY_TIMEOUT_MS
+    while (Date.now() < deadline) {
       if (activeRunByContext.get(contextId) !== runId) return false
       if (!agent.steerRun) return false
       if (agent.steerRun(runId, input)) return true
       await new Promise<void>((resolve) => setTimeout(resolve, STEER_READY_POLL_MS))
     }
+    return false
   }
   // Messages handed to a working run that it has not read yet, by run id. The run reports each one when it reads it.
   const unreadSteered = new Map<string, Set<string>>()
@@ -459,8 +482,10 @@ export function createChatTurnRunner(deps: ChatTurnRunnerDeps): ChatTurnRunner {
   const settleSteerAnswers = (runId: string, status: "completed" | "failed" | "cancelled", detail?: string) => {
     const pending = pendingSteerAnswers.get(runId)
     if (!pending) return
+    const unread = unreadSteered.get(runId)
     const stream = streamHub.get(runId)
     for (const messageId of pending) {
+      if (unread?.has(messageId)) continue
       setMessageStatus(messageId, status, detail)
       if (stream && !stream.done) streamHub.publish(stream, "message.status", { message_id: messageId, status, ...(detail ? { detail } : {}), run_id: runId })
     }
@@ -479,13 +504,15 @@ export function createChatTurnRunner(deps: ChatTurnRunnerDeps): ChatTurnRunner {
   }>()
   // A message the working run has not read after this long gets an immediate reply of its own,
   // written by the model, so the user is not left waiting on a long step.
-  const QUICK_REPLY_AFTER_MS = Math.max(0, deps.quickReplyAfterMs ?? 2_000)
+  // Disabled by default so steered messages do not trigger extra background LLM + memory calls.
+  const QUICK_REPLY_AFTER_MS = Math.max(0, deps.quickReplyAfterMs ?? 3_000)
   const QUICK_REPLY_HISTORY = 12
   type QuickReplyInput = { runId: string; contextId: string; sessionId: string; messageId: string; content: string; imageUrls: string[]; requestedModel?: string; requestedModelIndex?: number }
   const quickReplyPending = new Map<string, QuickReplyInput[]>()
   const quickReplyTimers = new Map<string, ReturnType<typeof setTimeout>>()
   const quickReplyInFlight = new Set<string>()
   const armQuickReply = (runId: string, delayMs = QUICK_REPLY_AFTER_MS) => {
+    if (QUICK_REPLY_AFTER_MS <= 0) return
     if (quickReplyTimers.has(runId) || !quickReplyPending.get(runId)?.length) return
     const timer = setTimeout(() => {
       quickReplyTimers.delete(runId)
@@ -630,12 +657,18 @@ export function createChatTurnRunner(deps: ChatTurnRunnerDeps): ChatTurnRunner {
     return inserted.changes === 1
   }
 
+  const messageEndWaiters = new Map<string, Array<(status: string) => void>>()
   const setMessageStatus = (messageId: string | undefined, status: "queued" | "processing" | "completed" | "failed" | "cancelled" | "retrying", detail?: string, failureKind?: ModelFailureKind | string) => {
     if (!messageId) return
     try {
       db.prepare("UPDATE chat_messages SET status=?, status_detail=?, failure_kind=? WHERE id=?").run(status, detail ? detail.slice(0, 500) : null, status === "failed" ? failureKind ?? null : null, messageId)
     } catch (error) {
       appendGatewayLog(`Could not set chat message ${messageId} to ${status}: ${error instanceof Error ? error.message : String(error)}`)
+    }
+    if (status === "completed" || status === "failed" || status === "cancelled") {
+      const waiters = messageEndWaiters.get(messageId) ?? []
+      messageEndWaiters.delete(messageId)
+      for (const resolve of waiters) resolve(status)
     }
   }
 
@@ -700,6 +733,7 @@ export function createChatTurnRunner(deps: ChatTurnRunnerDeps): ChatTurnRunner {
       let releaseLane: (() => void) | undefined
       let carryoverToStart: string[] = []
       let carryoverNote: string | undefined
+      let slashGoalNote: string | undefined
       let endedStatus = "failed"
       let currentRunId: string | undefined
       let queuedMessageId: string | undefined
@@ -787,10 +821,27 @@ export function createChatTurnRunner(deps: ChatTurnRunnerDeps): ChatTurnRunner {
           // what was started and for what purpose. Renamed chats are left alone.
           const autoTitle = titleFromMessage(content)
           if (autoTitle) db.prepare("UPDATE chat_sessions SET title=? WHERE id=? AND title=?").run(autoTitle, sessionId, DEFAULT_CHAT_TITLE)
+          const slashGoalMatch = /^\/goal(?:\s+([\s\S]+))?$/i.exec(content)
+          if (slashGoalMatch && deps.onSlashGoal) {
+            const objective = (slashGoalMatch[1] || "").trim()
+            if (objective) {
+              try {
+                const createdGoal = deps.onSlashGoal({ objective, sessionId, contextId, peerId })
+                if (createdGoal) {
+                  slashGoalNote = `[Persistent Goal #${createdGoal.id} created in GoalStore (status: ${createdGoal.status}): "${createdGoal.title}". Execute it end-to-end and verify completion.]`
+                  appendGatewayLog(`/goal created persistent goal #${createdGoal.id} for session ${sessionId}`)
+                }
+              } catch (error) {
+                appendGatewayLog(`/goal creation failed: ${error instanceof Error ? error.message : String(error)}`)
+              }
+            } else {
+              slashGoalNote = "[User invoked /goal without an objective. Ask what concrete goal they want to create, e.g. /goal <objective>.]"
+            }
+          }
           ownMessageId = persistedUserMessageId
           reply?.("message.accepted", { message_id: persistedUserMessageId, client_message_id: clientMessageId || undefined, status: "queued", queue_position: lane.pending(contextId) })
           // A message that arrives while a run is working is an instruction for that work, not a verdict on the previous answer.
-          if (content && !activeRunByContext.has(contextId)) {
+          if (content && !activeRunByContext.has(contextId) && !isTrivialChatTurn(content, incomingAttachments)) {
             const followUpMessageId = persistedUserMessageId
             void Promise.resolve()
               .then(() => deps.detectFollowUpFeedback?.({ sessionId, contextId, userMessageId: followUpMessageId, followUp: content }))
@@ -813,15 +864,24 @@ export function createChatTurnRunner(deps: ChatTurnRunnerDeps): ChatTurnRunner {
         let steerAddSteps: string[] = []
         if (candidateRunId && persistedUserMessageId) {
           const before = stopDecisionTail.get(contextId) ?? Promise.resolve()
-          const decision = before.then(() => content
-            ? classifySteerMessage(agent.llmFor(trigger.requestedModel?.trim() || undefined, incomingModelIndex), content, runActivity.get(candidateRunId)?.label || runActivity.get(candidateRunId)?.kind || "working")
-            : { stop: false, addSteps: [] as string[] })
-          stopDecisionTail.set(contextId, decision.then(() => undefined, () => undefined))
+          const decision = before.then(() => {
+            if (activeRunByContext.get(contextId) !== candidateRunId) {
+              return { stop: false, addSteps: [] as string[] }
+            }
+            return content
+              ? classifySteerMessage(agent.llmFor(trigger.requestedModel?.trim() || undefined, incomingModelIndex), content, runActivity.get(candidateRunId)?.label || runActivity.get(candidateRunId)?.kind || "working")
+              : { stop: false, addSteps: [] as string[] }
+          })
+          const tail = decision.then(() => undefined, () => undefined)
+          stopDecisionTail.set(contextId, tail)
+          void tail.finally(() => {
+            if (stopDecisionTail.get(contextId) === tail) stopDecisionTail.delete(contextId)
+          })
           const classification = await decision
           stopRequested = classification.stop
           steerAddSteps = classification.addSteps
         }
-        if (candidateRunId && persistedUserMessageId && stopRequested) {
+        if (candidateRunId && persistedUserMessageId && stopRequested && activeRunByContext.get(contextId) === candidateRunId) {
           // The model decided this message is a stop request (no keyword list). Abort the current engine request and any outer provider-retry wait.
           userCancelledRuns.add(candidateRunId)
           runCancellationControllers.get(candidateRunId)?.abort()
@@ -831,7 +891,7 @@ export function createChatTurnRunner(deps: ChatTurnRunnerDeps): ChatTurnRunner {
           reply?.("message.status", { message_id: persistedUserMessageId, status: "completed" })
           return { runId: candidateRunId, status: "cancelled" }
         }
-        if (workingRunId && persistedUserMessageId && (content || incomingAttachments.length > 0)) {
+        if (workingRunId && activeRunByContext.get(contextId) === workingRunId && persistedUserMessageId && (content || incomingAttachments.length > 0)) {
           // Track the message before handing it over: the run may read it before steerWhenReady returns.
           const steerContent = addAttachmentPathsToPrompt(content, incomingAttachments, workspaceRoot, dataRoot)
           const unread = unreadSteered.get(workingRunId) ?? new Set<string>()
@@ -839,6 +899,14 @@ export function createChatTurnRunner(deps: ChatTurnRunnerDeps): ChatTurnRunner {
           unread.add(persistedUserMessageId)
           if (await steerWhenReady(contextId, workingRunId, { text: steerContent, imageUrls, messageId: persistedUserMessageId, ...(steerAddSteps.length ? { addSteps: steerAddSteps } : {}) })) {
             acceptedSteerIds.add(persistedUserMessageId)
+            carryoverOptionsFor.set(persistedUserMessageId, {
+              requestedModel: trigger.requestedModel,
+              requestedModelIndex: trigger.requestedModelIndex,
+              allowCloudFallbackForRun: trigger.allowCloudFallbackForRun,
+              thinkingMode: trigger.thinkingMode,
+              socket: input.socket,
+              reply,
+            })
             const pendingAnswers = pendingSteerAnswers.get(workingRunId) ?? new Set<string>()
             pendingAnswers.add(persistedUserMessageId)
             pendingSteerAnswers.set(workingRunId, pendingAnswers)
@@ -846,11 +914,11 @@ export function createChatTurnRunner(deps: ChatTurnRunnerDeps): ChatTurnRunner {
             // Delivery only starts processing; completion is recorded after the front desk or main run replies.
             if (unread.has(persistedUserMessageId)) {
               const activity = runActivity.get(workingRunId)
-              // A detail distinguishes an unread steered message from the request currently running.
-              const detail = activity?.label || activity?.kind || "current step"
-              setMessageStatus(persistedUserMessageId, "processing", detail)
+              // Mark unread steered messages as queued so UI does not falsely show "Miki is processing this request." while waiting.
+              const detail = activity?.label ? `Queued behind ${activity.label}` : "Queued for active run"
+              setMessageStatus(persistedUserMessageId, "queued", detail)
               // No run_id here: the UI would treat this message as the one the working run belongs to.
-              reply?.("message.status", { message_id: persistedUserMessageId, status: "processing", detail })
+              reply?.("message.status", { message_id: persistedUserMessageId, status: "queued", detail })
               scheduleQuickReply({ runId: workingRunId, contextId, sessionId, messageId: persistedUserMessageId, content: steerContent, imageUrls, requestedModel: trigger.requestedModel?.trim() || undefined, requestedModelIndex: incomingModelIndex })
             }
             return { runId: workingRunId, status: "steered" }
@@ -956,8 +1024,16 @@ export function createChatTurnRunner(deps: ChatTurnRunnerDeps): ChatTurnRunner {
             ].filter(Boolean).join("\n\n")
           }
           if (failedUserTurn) {
-            // Drop stale assistant/error text; its redacted tool evidence is retained above.
-            db.prepare("DELETE FROM chat_messages WHERE session_id=? AND context_id=? AND role='assistant' AND created_at>?").run(sessionId, contextId, target.created_at)
+            // Drop stale assistant/error text only for this failed turn (before any subsequent user message).
+            const nextUser = db.prepare("SELECT created_at FROM chat_messages WHERE session_id=? AND context_id=? AND role='user' AND created_at>? ORDER BY created_at ASC LIMIT 1")
+              .get(sessionId, contextId, target.created_at) as { created_at?: string } | undefined
+            if (nextUser?.created_at) {
+              db.prepare("DELETE FROM chat_messages WHERE session_id=? AND context_id=? AND role='assistant' AND kind IN ('normal','error') AND created_at>? AND created_at<?")
+                .run(sessionId, contextId, target.created_at, nextUser.created_at)
+            } else {
+              db.prepare("DELETE FROM chat_messages WHERE session_id=? AND context_id=? AND role='assistant' AND kind IN ('normal','error') AND created_at>?")
+                .run(sessionId, contextId, target.created_at)
+            }
           }
           if (target.role === "user") persistedUserMessageId = target.id
           historyCutoff = target.created_at
@@ -1088,7 +1164,11 @@ export function createChatTurnRunner(deps: ChatTurnRunnerDeps): ChatTurnRunner {
         const thinkingLevel = thinkingMode !== "auto" ? thinkingMode : (["adaptive", "auto", "off", "low", "medium", "high"].includes(configuredThinking) ? configuredThinking : "adaptive")
         // Conversation history for the model: persisted normal messages only. An assistant answer carries a compact, redacted
         // record of the tools its turn ran (tool_trace_json) so later turns have real evidence of what Miki did.
-        const storedHistory = (db.prepare("SELECT role,content,image_urls,attachments_json,tool_trace_json FROM chat_messages WHERE context_id=? AND kind='normal' AND created_at<=? AND (status IS NULL OR status<>'queued' OR id=?) ORDER BY created_at ASC").all(contextId, historyCutoff ?? now(), persistedUserMessageId ?? "") as Array<{ role: string; content: string; image_urls?: string | null; attachments_json?: string | null; tool_trace_json?: string | null }>)
+        const configuredHistoryLimit = Number(((getAppConfig() as LooseConfig)?.agent?.resource as Record<string, unknown> | undefined)?.message_history_limit)
+        const historyLimit = Number.isFinite(configuredHistoryLimit) && configuredHistoryLimit > 0 ? Math.floor(configuredHistoryLimit) : 0
+        const rawHistoryRows = (db.prepare("SELECT role,content,image_urls,attachments_json,tool_trace_json FROM chat_messages WHERE context_id=? AND kind='normal' AND created_at<=? AND (status IS NULL OR (status<>'queued' AND status<>'processing') OR id=?) ORDER BY created_at ASC").all(contextId, historyCutoff ?? now(), persistedUserMessageId ?? "") as Array<{ role: string; content: string; image_urls?: string | null; attachments_json?: string | null; tool_trace_json?: string | null }>)
+        const boundedHistoryRows = historyLimit > 0 && rawHistoryRows.length > historyLimit ? rawHistoryRows.slice(-historyLimit) : rawHistoryRows
+        const storedHistory = boundedHistoryRows
           .filter((row) => row.role === "user" || row.role === "assistant").map((row) => {
             let parsedImages: unknown
             try { parsedImages = row.image_urls ? JSON.parse(row.image_urls) : undefined } catch { parsedImages = undefined }
@@ -1142,27 +1222,20 @@ export function createChatTurnRunner(deps: ChatTurnRunnerDeps): ChatTurnRunner {
         const promptBudgetTokens = Math.max(2_048, contextBudgetTokens - outputReserveTokens - Math.min(8_192, Math.floor(contextBudgetTokens * 0.12)))
         // Memory search is independent of history compaction. Start it now so both
         // operations can progress concurrently instead of adding their latencies.
-        const relevantMemoryPromise: Promise<string | undefined> = deps.recallRelevantMemory
-          ? Promise.resolve().then(() => deps.recallRelevantMemory!(content)).catch((error: unknown) => {
+        const trivialChat = isTrivialChatTurn(content, incomingAttachments) && !slashGoalNote
+        const relevantMemoryPromise: Promise<string | undefined> = deps.recallRelevantMemory && !trivialChat
+          ? withDeadline(
+              Promise.resolve().then(() => deps.recallRelevantMemory!(content)),
+              800,
+              "Relevant memory recall",
+            ).catch((error: unknown) => {
               appendGatewayLog(`Relevant memory recall skipped for ${runId}: ${error instanceof Error ? error.message : String(error)}`)
               return undefined
             })
           : Promise.resolve(undefined)
-        // Compaction may call the LLM. It is an optimisation, so a slow or failing
-        // summariser must never block the turn: fall back to the uncompacted history.
+        // Run compaction synchronously only when stored history actually exceeds the prompt token budget;
+        // otherwise schedule background compaction so normal turns start without pre-run LLM blocking.
         const historyCharsPerToken = conversationCharsPerToken(storedHistory)
-        const compacted: { compacted: boolean; messages: CompactedRow[]; archivedCount: number } = await withDeadline(
-          Promise.resolve(fileMemory.compaction.compact(contextId, storedHistory, {
-            budgetChars: Math.floor(promptBudgetTokens * historyCharsPerToken),
-            triggerPercent: Number(defaults.summarize_token_percent ?? 75),
-            minMessages: Number(defaults.summarize_message_threshold ?? 8),
-          })) as Promise<{ compacted: boolean; messages: CompactedRow[]; archivedCount: number }>,
-          CHAT_COMPACTION_TIMEOUT_MS,
-          "History compaction",
-        ).catch((error: unknown) => {
-          appendGatewayLog(`History compaction skipped for ${contextId}: ${error instanceof Error ? error.message : String(error)}`)
-          return { compacted: false, messages: [], archivedCount: 0 }
-        })
         const toPromptHistory = (result: { compacted: boolean; messages: CompactedRow[] }) => result.compacted
           ? result.messages.map((row) => ({
               role: row.role as "system" | "user" | "assistant",
@@ -1172,25 +1245,28 @@ export function createChatTurnRunner(deps: ChatTurnRunnerDeps): ChatTurnRunner {
                 : {}),
             }))
           : storedHistory
-        let compactedHistory = toPromptHistory(compacted)
-        // Safety net: if the compacted history still exceeds its token budget (for example when a first pass
-        // under-estimated non-Latin text), run one more compaction pass over the same stored history with a
-        // tighter budget. It never fails the turn and adds no message or iteration limit.
-        if (historyTokenEstimator.estimateMessagesTokens(compactedHistory) > promptBudgetTokens) {
-          const tighterBudgetChars = Math.floor(promptBudgetTokens * historyCharsPerToken * 0.5)
-          const forced: { compacted: boolean; messages: CompactedRow[]; archivedCount: number } = await withDeadline(
+        const estimatedHistoryTokens = historyTokenEstimator.estimateMessagesTokens(storedHistory)
+        let compactedHistory = storedHistory
+        if (estimatedHistoryTokens > promptBudgetTokens) {
+          const compacted: { compacted: boolean; messages: CompactedRow[]; archivedCount: number } = await withDeadline(
             Promise.resolve(fileMemory.compaction.compact(contextId, storedHistory, {
-              budgetChars: tighterBudgetChars,
+              budgetChars: Math.floor(promptBudgetTokens * historyCharsPerToken * 0.65),
               triggerPercent: 1,
               minMessages: 2,
             })) as Promise<{ compacted: boolean; messages: CompactedRow[]; archivedCount: number }>,
-            CHAT_COMPACTION_TIMEOUT_MS,
-            "History compaction (safety pass)",
+            5_000,
+            "History compaction",
           ).catch((error: unknown) => {
-            appendGatewayLog(`History safety compaction skipped for ${contextId}: ${error instanceof Error ? error.message : String(error)}`)
+            appendGatewayLog(`History compaction skipped for ${contextId}: ${error instanceof Error ? error.message : String(error)}`)
             return { compacted: false, messages: [], archivedCount: 0 }
           })
-          if (forced.compacted) compactedHistory = toPromptHistory(forced)
+          if (compacted.compacted) compactedHistory = toPromptHistory(compacted)
+        } else {
+          void Promise.resolve(fileMemory.compaction.compact(contextId, storedHistory, {
+            budgetChars: Math.floor(promptBudgetTokens * historyCharsPerToken),
+            triggerPercent: Number(defaults.summarize_token_percent ?? 75),
+            minMessages: Number(defaults.summarize_message_threshold ?? 8),
+          })).catch(() => undefined)
         }
         const turnPolicy = applyTurnProfile(compactedHistory)
         const history = [...turnPolicy.history]
@@ -1270,6 +1346,7 @@ export function createChatTurnRunner(deps: ChatTurnRunnerDeps): ChatTurnRunner {
           const unread = unreadSteered.get(readRunId)
           for (const messageId of messageIds) {
             unread?.delete(messageId)
+            carryoverOptionsFor.delete(messageId)
             // Keep this message processing until the front desk or main run sends a reply.
           }
         }, {
@@ -1454,7 +1531,7 @@ export function createChatTurnRunner(deps: ChatTurnRunnerDeps): ChatTurnRunner {
           userMessageId: persistedUserMessageId,
           // The goal is taken from the canonical persisted user message after
           // queue admission/retry restoration, never inferred from compacted history.
-          goal: content.trim() || (incomingAttachments.some((item) => item.type === "image")
+          goal: [slashGoalNote, content.trim()].filter(Boolean).join("\n\n") || (incomingAttachments.some((item) => item.type === "image")
             ? "Analyze the attached image(s) and respond to the user's request."
             : "Review the attached file(s) and respond to the user's request."),
           actionScopeId: persistedUserMessageId ?? runId,
@@ -1463,7 +1540,8 @@ export function createChatTurnRunner(deps: ChatTurnRunnerDeps): ChatTurnRunner {
           model: requested,
           ...(requestedModelIndex !== undefined ? { modelIndex: requestedModelIndex } : {}),
           allowCloudFallbackForRun: trigger.allowCloudFallbackForRun === true,
-          allowTools: turnPolicy.allowTools,
+          allowTools: trivialChat ? false : turnPolicy.allowTools,
+          ...(trivialChat ? { plan: false as const } : {}),
           // One extra model call per tool step; the owner can switch it off for a local model.
           // Progress preambles are optional; default off avoids an extra full-context LLM call.
           preActionUpdates: ((getAppConfig() as LooseConfig)?.agent as Record<string, unknown> | undefined)?.pre_action_updates === true,
@@ -1661,13 +1739,20 @@ export function createChatTurnRunner(deps: ChatTurnRunnerDeps): ChatTurnRunner {
           if (result.status !== "cancelled" && !result.finalText?.trim() && !isSystemError && resultText) {
             mapper.handle({ type: "message.final", runId, content: resultText })
           }
-          const streamStatus = result.status === "cancelled"
-            ? "cancelled"
-            : result.finalText?.trim()
-              // Text that came from a limited or failed run is shown, but never counted as a clean success.
-              ? (result.status === "completed" ? "completed" : "completed_with_warning")
-              : "failed"
-          if (result.status !== "cancelled" && resultText) {
+          const stalledByWatchdog = result.status === "cancelled" && watchdogCancelledRuns.has(runId) && !userCancelledRuns.has(runId)
+          const streamStatus = stalledByWatchdog
+            ? "failed"
+            : result.status === "cancelled"
+              ? "cancelled"
+              : result.finalText?.trim()
+                // Text that came from a limited or failed run is shown, but never counted as a clean success.
+                ? (result.status === "completed" ? "completed" : "completed_with_warning")
+                : "failed"
+          if (stalledByWatchdog) {
+            const stallMessage = "miki_error_run_stalled"
+            persistRunError(stream, stallMessage)
+            streamHub.publish(stream, "error", { code: "run_stalled", message: stallMessage, provider: result.providerId, model: result.model, retryable: true, suggested_action: "Retry the request or check your model provider connection." })
+          } else if (result.status !== "cancelled" && resultText) {
             if (isSystemError) {
               if (!modelNotConfigured) {
                 persistRunError(stream, resultText)
@@ -1680,8 +1765,10 @@ export function createChatTurnRunner(deps: ChatTurnRunnerDeps): ChatTurnRunner {
             }
           }
           const messageStatus = streamStatus === "failed" ? "failed" : streamStatus === "cancelled" ? "cancelled" : "completed"
-          const failureDetail = streamStatus === "failed" ? (modelNotConfigured ? result.error || "The selected model is not configured. Refresh the model list and select an available model." : isSystemError ? resultText : result.error) : streamStatus === "cancelled" ? (result.error?.trim() || (userCancelledRuns.has(runId) ? "Stopped by you before this message was completed." : "The run was cancelled automatically (timeout, newer message taking over, or a restart) before this message was completed.")) : undefined
-          setMessageStatus(persistedUserMessageId, messageStatus, failureDetail, result.failureKind)
+          const rawCancelReason = result.error?.trim()
+          const informativeCancelReason = rawCancelReason && !/^run cancelled\.?$/i.test(rawCancelReason) ? rawCancelReason : undefined
+          const failureDetail = stalledByWatchdog ? "The run stalled without progress and was stopped automatically. Retry to continue." : streamStatus === "failed" ? (modelNotConfigured ? result.error || "The selected model is not configured. Refresh the model list and select an available model." : isSystemError ? resultText : result.error) : streamStatus === "cancelled" ? (informativeCancelReason || (userCancelledRuns.has(runId) ? "Stopped by you before this message was completed." : "The run was cancelled automatically (timeout, newer message taking over, or a restart) before this message was completed.")) : undefined
+          setMessageStatus(persistedUserMessageId, messageStatus, failureDetail, stalledByWatchdog ? "transient" : result.failureKind)
           emitMessageStatus(messageStatus, failureDetail)
           settleSteerAnswers(runId, messageStatus === "completed" ? "completed" : messageStatus === "cancelled" ? "cancelled" : "failed", failureDetail)
           if (result.status === "completed") {
@@ -1774,6 +1861,7 @@ export function createChatTurnRunner(deps: ChatTurnRunnerDeps): ChatTurnRunner {
             }
           } else {
             for (const messageId of unreadMessages) {
+              carryoverOptionsFor.delete(messageId)
               const detail = "The run was stopped before it read this message. Retry it to run it."
               setMessageStatus(messageId, "cancelled", detail)
               reply?.("message.status", { message_id: messageId, status: "cancelled", detail })
@@ -1782,6 +1870,7 @@ export function createChatTurnRunner(deps: ChatTurnRunnerDeps): ChatTurnRunner {
           }
           steeredTexts.delete(runId)
           userCancelledRuns.delete(runId)
+          watchdogCancelledRuns.delete(runId)
           streamHub.settle(stream)
           noteRunEnded(runId, endedStatus)
         }
@@ -1843,13 +1932,29 @@ export function createChatTurnRunner(deps: ChatTurnRunnerDeps): ChatTurnRunner {
         releaseLane?.()
         releaseLane = undefined
         if (carryoverToStart.length > 0) {
+          const fallbackSocket = input.socket && input.socket.readyState === 1 ? input.socket : undefined
           for (const messageId of carryoverToStart) {
+            const opts = takeCarryoverOptions(messageId)
+            const note = takeCarryoverNote(messageId)
+            const msgSocket = opts?.socket && opts.socket.readyState === 1 ? opts.socket : fallbackSocket
+            const msgReply = msgSocket ? (opts?.reply ?? (msgSocket === fallbackSocket ? reply : undefined)) : undefined
             queueMicrotask(() => {
               void run({
                 sessionId, contextId, peerId,
-                socket: input.socket,
-                reply,
-                trigger: { type: "user", mode: "carryover", content: "", attachments: [], carryoverMessageId: messageId, carryoverNote: takeCarryoverNote(messageId) },
+                socket: msgSocket,
+                ...(msgReply ? { reply: msgReply } : {}),
+                trigger: {
+                  type: "user",
+                  mode: "carryover",
+                  content: "",
+                  attachments: [],
+                  carryoverMessageId: messageId,
+                  carryoverNote: note,
+                  ...(opts?.requestedModel ? { requestedModel: opts.requestedModel } : {}),
+                  ...(opts?.requestedModelIndex !== undefined ? { requestedModelIndex: opts.requestedModelIndex } : {}),
+                  ...(opts?.allowCloudFallbackForRun !== undefined ? { allowCloudFallbackForRun: opts.allowCloudFallbackForRun } : {}),
+                  ...(opts?.thinkingMode ? { thinkingMode: opts.thinkingMode } : {}),
+                },
               })
             })
           }
@@ -1861,6 +1966,7 @@ export function createChatTurnRunner(deps: ChatTurnRunnerDeps): ChatTurnRunner {
         if (currentRunId) {
           runCancellationControllers.delete(currentRunId)
           userCancelledRuns.delete(currentRunId)
+          watchdogCancelledRuns.delete(currentRunId)
         }
       }
     }
@@ -1876,6 +1982,21 @@ export function createChatTurnRunner(deps: ChatTurnRunnerDeps): ChatTurnRunner {
         const waiters = runEndWaiters.get(runId) ?? []
         waiters.push((status) => { clearTimeout(timer); resolve(status) })
         runEndWaiters.set(runId, waiters)
+      })
+    },
+    waitForMessage(messageId: string, timeoutMs: number): Promise<string> {
+      try {
+        const row = db.prepare("SELECT status FROM chat_messages WHERE id=?").get(messageId) as { status?: string } | undefined
+        if (row?.status === "completed" || row?.status === "failed" || row?.status === "cancelled") {
+          return Promise.resolve(row.status)
+        }
+      } catch { /* fall back to waiter */ }
+      return new Promise<string>((resolve) => {
+        const timer = setTimeout(() => resolve("timeout"), Math.max(0, timeoutMs))
+        ;(timer as { unref?: () => void }).unref?.()
+        const waiters = messageEndWaiters.get(messageId) ?? []
+        waiters.push((status) => { clearTimeout(timer); resolve(status) })
+        messageEndWaiters.set(messageId, waiters)
       })
     },
     isContextActive(contextId: string): boolean {
@@ -1908,8 +2029,12 @@ export function createChatTurnRunner(deps: ChatTurnRunnerDeps): ChatTurnRunner {
         oldestLaneWaitAgeMs: laneState.oldestWaitingAgeMs,
       }
     },
-    cancelRetry(runId: string): boolean {
-      if ([...activeRunByContext.values()].includes(runId)) userCancelledRuns.add(runId)
+    cancelRetry(runId: string, options?: { source?: "user" | "watchdog" | "system" }): boolean {
+      const source = options?.source ?? "user"
+      if ([...activeRunByContext.values()].includes(runId)) {
+        if (source === "user") userCancelledRuns.add(runId)
+        else if (source === "watchdog") watchdogCancelledRuns.add(runId)
+      }
       const queued = queuedCancellationControllers.get(runId)
       const cancellation = runCancellationControllers.get(runId)
       const stop = retryStops.get(runId)

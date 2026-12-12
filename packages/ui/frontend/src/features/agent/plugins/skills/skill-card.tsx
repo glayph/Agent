@@ -69,8 +69,8 @@ export function SkillCard({ skill, onView, onDelete }: SkillCardProps) {
           </div>
         </div>
       </CardHeader>
-      <CardContent>
-        {skill.registry_url ? (
+      {skill.registry_url ? (
+        <CardContent>
           <a
             href={skill.registry_url}
             target="_blank"
@@ -80,8 +80,8 @@ export function SkillCard({ skill, onView, onDelete }: SkillCardProps) {
           >
             {skill.registry_url}
           </a>
-        ) : null}
-      </CardContent>
+        </CardContent>
+      ) : null}
     </Card>
   )
 }

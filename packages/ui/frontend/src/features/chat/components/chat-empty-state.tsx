@@ -65,7 +65,7 @@ export function ChatEmptyState({
           </p>
         </div>
       </div>
-      {action && <div className="pl-13 sm:pl-0">{action}</div>}
+      {action && <div className="pl-11 sm:pl-0">{action}</div>}
     </div>
   )
 }

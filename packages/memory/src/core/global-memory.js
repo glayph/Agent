@@ -3,7 +3,7 @@ Object.defineProperty(exports, "__esModule", { value: true });
 exports.isOwnerOrigin = isOwnerOrigin;
 exports.createGlobalMemory = createGlobalMemory;
 /** Channels that are the owner by construction: the authenticated local UI and CLI. */
-const OWNER_SOURCES = new Set(["webchat", "dashboard", "cli"]);
+const OWNER_SOURCES = new Set(["webchat", "dashboard", "cli", "ui", "chat", "proactive", "autonomy", "scheduler"]);
 /** Sources that must never read or write the shared memory. */
 const EXCLUDED_SOURCES = new Set(["api-test"]);
 const MAX_USER_CHARS = 4_000;
@@ -22,6 +22,16 @@ function ownerPeers(config) {
  * only when the sender is listed in `agent.memory.global.owner_peers` as "<source>:<peerId>"
  * (for example "telegram:123456789").
  */
+function channelAllowedPeers(config, source) {
+    const ch = config?.channels?.[source];
+    if (!ch || ch.enabled === false)
+        return new Set();
+    const list = Array.isArray(ch.allow_from) ? ch.allow_from : [];
+    return new Set(list
+        .filter((entry) => typeof entry === "string")
+        .map((entry) => entry.trim().toLowerCase())
+        .filter(Boolean));
+}
 function isOwnerOrigin(origin, config) {
     if (!origin || typeof origin.source !== "string")
         return false;
@@ -31,7 +41,10 @@ function isOwnerOrigin(origin, config) {
     if (OWNER_SOURCES.has(source))
         return true;
     const peer = typeof origin.peerId === "string" ? origin.peerId.trim().toLowerCase() : "";
-    return peer.length > 0 && ownerPeers(config).has(`${source}:${peer}`);
+    if (peer.length > 0 && ownerPeers(config).has(`${source}:${peer}`))
+        return true;
+    const allowed = channelAllowedPeers(config, source);
+    return allowed.has("*") || (peer.length > 0 && allowed.has(peer));
 }
 function clip(text, max) {
     const flat = text.trim();

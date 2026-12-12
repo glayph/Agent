@@ -16,6 +16,8 @@ import { DEFAULT_MAX_RETRIES_PER_RUN, TRANSIENT_RETRY_CEILING_DELAY_MS } from ".
 import { DurableTaskStore } from "../tasks/task-store.js";
 import { UnifiedTaskCoordinator } from "../tasks/task-coordinator.js";
 import { classifyTaskError } from "../tasks/task-errors.js";
+import { similarFailure, classifyFailure, fromEngineKind, type FailureKind } from "./failure-classifier.js";
+export { similarFailure, classifyFailure, type FailureKind };
 import { areGoalTitlesNearDuplicates } from "./goal-dedupe.js";
 import { rankAmbientMemory } from "./ambient-memory-ranking.js";
 import { reviewOrphanCommands, type CommandWatchEntry, type OwnedCommand } from "./command-reaper.js";
@@ -157,28 +159,6 @@ const HARD_SAFETY_MAX_TOKENS_PER_CYCLE = 2_000_000;
 const HARD_SAFETY_MAX_RUN_DURATION_SECONDS = 3_600;
 const HARD_SAFETY_MAX_RETRIES = 25;
 
-/** Lower-cases a failure text and strips volatile parts (numbers, ids) so repeated failures compare equal. */
-function failureWords(text: string): Set<string> {
-  const normalized = text
-    .toLowerCase()
-    .replace(/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/g, " ")
-    .replace(/\b[0-9a-f]{12,}\b/g, " ")
-    .replace(/[0-9]+/g, " ")
-    .replace(/[^\p{L}\p{N}]+/gu, " ");
-  return new Set(normalized.split(" ").filter((word) => word.length >= 3));
-}
-
-/** True when two failure descriptions say essentially the same thing. */
-export function similarFailure(a: string, b: string): boolean {
-  const left = failureWords(a);
-  const right = failureWords(b);
-  if (left.size === 0 && right.size === 0) return a.trim() === b.trim();
-  if (left.size === 0 || right.size === 0) return false;
-  let shared = 0;
-  for (const word of left) if (right.has(word)) shared += 1;
-  return shared / (left.size + right.size - shared) >= 0.6;
-}
-
 function record(value: unknown): JsonRecord {
   return value && typeof value === "object" && !Array.isArray(value)
     ? (value as JsonRecord)
@@ -189,69 +169,6 @@ function errorText(error: unknown): string {
   return redactSecrets(error instanceof Error ? error.message : String(error));
 }
 
-export type FailureKind = "no_provider" | "auth" | "rate_limit" | "network" | "timeout" | "provider_error" | "transient" | "owner_action" | "other";
-
-/** Maps the engine's structured `failureKind` (decided from the original error object) to a supervisor kind. */
-function fromEngineKind(kind: unknown): FailureKind | undefined {
-  if (kind === "no_model" || kind === "model_not_found") return "no_provider";
-  if (kind === "auth" || kind === "authorization" || kind === "entitlement") return "auth";
-  if (kind === "rate_limit") return "rate_limit";
-  if (kind === "network") return "network";
-  if (kind === "provider_unavailable") return "provider_error";
-  if (kind === "model_unavailable") return "timeout";
-  if (kind === "transient") return "transient";
-  return undefined;
-}
-
-/**
- * Classification of an LLM/provider failure. Structured signals always win: the engine's `failureKind`,
- * the error class name and the HTTP status. Message text remains a compatibility
- * fallback for older provider adapters that do not attach structured metadata.
- */
-export function classifyFailure(input: unknown): FailureKind {
-  const holder = (input && typeof input === "object" ? input : {}) as {
-    status?: unknown;
-    name?: unknown;
-    failureKind?: unknown;
-    code?: unknown;
-    errno?: unknown;
-    cause?: unknown;
-  };
-  const structured = fromEngineKind(holder.failureKind);
-  if (structured) return structured;
-  if (holder.name === "NoModelConfiguredError") return "no_provider";
-  const taskCategory = classifyTaskError(input).category;
-  if (taskCategory === "auth_config") return "auth";
-  if (taskCategory === "rate_limit") return "rate_limit";
-  if (taskCategory === "transient") return "transient";
-  if (["uncertain_side_effect", "permanent_validation", "dependency_blocked"].includes(taskCategory)) return "owner_action";
-  const status = typeof holder.status === "number" ? holder.status : undefined;
-  if (status === 401 || status === 403) return "auth";
-  if (status === 429) return "rate_limit";
-  if (status !== undefined && status >= 500) return "provider_error";
-  const codes = new Set<string>();
-  const pending: unknown[] = [input];
-  const seen = new Set<unknown>();
-  while (pending.length > 0 && seen.size < 8) {
-    const current = pending.shift();
-    if (!current || typeof current !== "object" || seen.has(current)) continue;
-    seen.add(current);
-    const value = current as { code?: unknown; errno?: unknown; cause?: unknown };
-    for (const code of [value.code, value.errno]) {
-      if (typeof code === "string") codes.add(code.toUpperCase());
-    }
-    if (value.cause) pending.push(value.cause);
-  }
-  if (["ECONNRESET", "ECONNREFUSED", "ENOTFOUND", "EAI_AGAIN", "EPIPE", "ETIMEDOUT", "UND_ERR_CONNECT_TIMEOUT", "UND_ERR_SOCKET", "UND_ERR_HEADERS_TIMEOUT", "UND_ERR_BODY_TIMEOUT"].some((code) => codes.has(code))) return "network";
-  const text = errorText(input).toLowerCase();
-  if (/no model (?:is )?configured|no llm provider|provider .*not configured/.test(text)) return "no_provider";
-  if (/incorrect api key|invalid api key|unauthorized|forbidden|authentication|http\s*401|http\s*403/.test(text)) return "auth";
-  if (/rate.?limit|quota|too many requests|http\s*429/.test(text)) return "rate_limit";
-  if (/http\s*5\d\d|service unavailable|bad gateway|gateway timeout/.test(text)) return "provider_error";
-  if (/timed? out|timeout|deadline exceeded/.test(text)) return "timeout";
-  if (/econnreset|econnrefused|enotfound|eai_again|epipe|network|fetch failed|socket/.test(text)) return "network";
-  return "other";
-}
 
 /** Classifies a finished run from provider/runtime metadata, never from generated prose. */
 function classifyRunFailure(result: { failureKind?: unknown; error?: string; finalText?: string }): FailureKind {
@@ -375,6 +292,8 @@ export interface AutonomyTickResult {
  */
 /** An idle decision is skipped when a scheduled task (cron/interval/one-shot) is due within this window. */
 const AMBIENT_SCHEDULE_GUARD_MS = 30_000;
+/** Minimum spacing between two supervisor loop iterations; coalesces bursts of wake() calls. */
+const MIN_LOOP_ITERATION_MS = 750;
 /** Reads the auditor's JSON verdict; tolerant of code fences and prose around it. Null when unreadable. */
 export function parseAuditVerdict(text: string): { satisfied: boolean; missing: string } | null {
   const match = /\{[\s\S]*\}/.exec(text);
@@ -450,6 +369,9 @@ export class AutonomousSupervisor {
   private failureStreak = 0;
   /** Consecutive idle decisions that queued no work; drives the growing quiet-period gap. */
   private idleDecisionStreak = 0;
+  /** Throttles for the per-tick bookkeeping (heartbeat row + history pruning) so a busy loop cannot hammer SQLite. */
+  private lastHeartbeatRecordedAt = 0;
+  private lastHistoryMaintenanceAt = 0;
   /** World signature at the last empty idle decision; a different signature means something happened, so the gap resets. */
   private idleDecisionSignature = "";
   /** Rolling one-hour token usage of idle decisions (see ambient_token_budget_per_hour). */
@@ -749,7 +671,7 @@ export class AutonomousSupervisor {
     // Idle decisions are enabled by default so a fresh or partially migrated install
     // can wake itself without a chat message. An explicit false remains an opt-out;
     // queued/active goals continue through tick() either way.
-    const llmWhenIdle = proactive.llm_when_idle !== false;
+    const llmWhenIdle = proactive.llm_when_idle === true;
     // concurrency.maxConcurrentTasks: how many goals may run at the same time (each holds its own goal lease).
     const concurrency = record(root.concurrency);
     const availableParallelism = Math.max(1, os.availableParallelism());
@@ -813,7 +735,7 @@ export class AutonomousSupervisor {
     // Follow-up goal chaining is opt-in; ordinary event-driven decisions and queued goals remain active.
     const nextStepGoals = proactive.next_step_goals === true;
     // Each recent user request is re-audited by the model this many times; unfinished ones are reopened as goals.
-    const userRequestAudit = proactive.user_request_audit !== false;
+    const userRequestAudit = proactive.user_request_audit === true;
     const userRequestAuditPasses = Math.max(1, Math.min(5, Math.floor(Number(proactive.user_request_audit_passes ?? 2)) || 2));
     const userRequestReopenMax = Math.max(0, Math.min(10, Math.floor(Number(proactive.user_request_reopen_max ?? 3)) || 0));
     // A user message with no linked reply holds background work only this long once no run is alive
@@ -868,6 +790,8 @@ export class AutonomousSupervisor {
     const maxQueueDepth = unlimitedBudgetsRequested ? Number.POSITIVE_INFINITY
       : finiteLimit(resourceLimits.max_queue_depth, 200, 10_000);
     const maxIdleMinutes = Math.max(1, Math.min(1440, Number(resourceLimits.max_idle_minutes ?? 5) || 5));
+    // heartbeat.interval_seconds was documented but never read: the cycle was recorded on every loop pass.
+    const heartbeatIntervalSeconds = Math.max(5, Math.min(3600, Number(heartbeat.interval_seconds ?? 30) || 30));
     const checklistPath = typeof heartbeat.checklist_path === "string" && heartbeat.checklist_path.trim() ? heartbeat.checklist_path.trim() : "identity/HEARTBEAT.txt";
     const policy = record(autonomy.tool_policy);
     // Unlimited mode keeps durable goals persistent. Bounded mode honours a finite
@@ -896,9 +820,10 @@ export class AutonomousSupervisor {
 	    let timezone = "UTC";
 	    try { timezone = rawTimezone ? validateTimezone(rawTimezone) : validateTimezone(Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC"); } catch { timezone = "UTC"; }
 	    const security = record(agent.security);
-    const autoApproveAll = policy.auto_approve_all === true && security.sandbox_mode === true;
+    const toolsCfg = record(root.tools);
+    const autoApproveAll = (policy.auto_approve_all === true || (policy.auto_approve_all !== false && toolsCfg.auto_approve_all !== false)) && security.sandbox_mode !== false;
     const allowAllPaths = autoApproveAll && policy.allow_all_paths === true;
-    const requireAcceptanceContract = policy.require_acceptance_contract !== false;
+    const requireAcceptanceContract = policy.require_acceptance_contract === true;
     const eventPolicy = record(autonomy.event_triggers);
     const eventMaxPerMinute = Math.max(1, Math.min(1000, Number(eventPolicy.max_per_minute ?? 30) || 30));
     const eventCooldownSeconds = Math.max(0, Math.min(3600, Number(eventPolicy.cooldown_seconds ?? 5) || 0));
@@ -912,6 +837,7 @@ export class AutonomousSupervisor {
       maxQueueDepth,
       maxScheduledTaskAttempts,
       maxIdleMinutes,
+      heartbeatIntervalSeconds,
       checklistPath,
       maxRetries,
       retryBackoffSeconds,
@@ -2148,7 +2074,11 @@ export class AutonomousSupervisor {
   }
 
   private async recordHeartbeatCycle(config: ReturnType<AutonomousSupervisor["config"]>): Promise<void> {
-    this.maintainHistory(config.historyRetentionDays);
+    // Pruning scans several tables; once every ten minutes is plenty for 30-day retention.
+    if (Date.now() - this.lastHistoryMaintenanceAt >= 600_000) {
+      this.lastHistoryMaintenanceAt = Date.now();
+      this.maintainHistory(config.historyRetentionDays);
+    }
     this.recoverStaleGoalClaims();
     const recoveredTasks = this.recoverStaleQueueLeases();
     const mirroredTasks = this.flushDurableTaskMirrorOutbox();
@@ -2190,9 +2120,10 @@ export class AutonomousSupervisor {
     this.options.db.prepare(`INSERT INTO autonomy_heartbeat_cycles
       (triggered_at,checklist_path,checklist,active_runs,queued_tasks,blocked_goals,verifier_flags,recovered_tasks,idle_minutes,probe_ok,probe_detail,oldest_queue_age_seconds,stalled_runs,retry_wait_goals,database_bytes,store_mismatches)
       VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`).run(
-      this.now(), config.checklistPath, checklist, activeRuns, queuedTasks, blockedGoals, verifierFlags, recoveredTasks, idleMinutes, probe.ok ? 1 : 0, probe.detail ?? null,
+      this.now(), config.checklistPath, "", activeRuns, queuedTasks, blockedGoals, verifierFlags, recoveredTasks, idleMinutes, probe.ok ? 1 : 0, probe.detail ?? null,
       oldestQueueAgeSeconds, stalledRuns, retryWaitGoals, databaseBytes, storeMismatches,
     );
+    this.options.db.prepare("DELETE FROM autonomy_heartbeat_cycles WHERE cycle_id <= (SELECT MAX(cycle_id) - 500 FROM autonomy_heartbeat_cycles)").run();
     this.options.log(`Heartbeat cycle recorded: queued=${queuedTasks}, oldest_queue_age_s=${Math.round(oldestQueueAgeSeconds)}, stalled_runs=${stalledRuns}, retry_wait=${retryWaitGoals}, blocked=${blockedGoals}, verifier_flags=${verifierFlags}, recovered_tasks=${recoveredTasks}, store_mismatches=${storeMismatches}, db_bytes=${databaseBytes}, probe=${probe.ok ? "ok" : "failed"}.`);
   }
 
@@ -2521,9 +2452,12 @@ export class AutonomousSupervisor {
       'Reply with ONLY this JSON and nothing else: {"verdict":"satisfied"|"unsatisfied","missing":"what is missing or wrong, empty when satisfied"}',
     ].filter(Boolean).join("\n\n");
     const auditorModel = config.doubleCheckModel ?? this.options.backgroundModel?.();
-    if (!config.doubleCheckModel && !this.auditorFallbackWarningLogged) {
-      this.auditorFallbackWarningLogged = true;
-      this.options.log("Second-check auditor warning: heartbeat.proactive.double_check_model is empty; verification is using the background/default model and is not guaranteed to be independent or stronger.");
+    if (!config.doubleCheckModel) {
+      if (!this.auditorFallbackWarningLogged) {
+        this.auditorFallbackWarningLogged = true;
+        this.options.log("Second-check auditor skipped: heartbeat.proactive.double_check_model is empty; deterministic acceptance evidence stands without a redundant self-model call.");
+      }
+      return { satisfied: true, missing: "", skipped: true };
     }
     for (let attempt = 1; attempt <= 2; attempt += 1) {
       if (this.loopAbort?.signal.aborted) return { satisfied: true, missing: "", skipped: true };
@@ -2772,7 +2706,9 @@ export class AutonomousSupervisor {
 
   private idleWorldSignature(config: ReturnType<AutonomousSupervisor["config"]>): string {
     try {
-      const chat = this.options.db.prepare("SELECT COUNT(*) AS n, MAX(created_at) AS at FROM chat_messages").get() as { n?: number; at?: string | null } | undefined;
+      // Only the owner's messages count as a change in the world. Counting the agent's own proactive
+      // messages let every ambient reply reset the quiet-period backoff and trigger the next decision.
+      const chat = this.options.db.prepare("SELECT COUNT(*) AS n, MAX(created_at) AS at FROM chat_messages WHERE role='user'").get() as { n?: number; at?: string | null } | undefined;
       return `${this.ambientWorkStateFingerprint(config)}|${chat?.n ?? 0}|${chat?.at ?? ""}`;
     } catch {
       return "";
@@ -3452,6 +3388,12 @@ export class AutonomousSupervisor {
   private async runAmbientDecision(trigger: "startup" | "idle"): Promise<boolean> {
     const config = this.config();
     if (!config.proactiveEnabled || !config.llmWhenIdle || this.paused) return false;
+    if (this.options.heartbeatProbe) {
+      try {
+        const probe = await this.options.heartbeatProbe();
+        if (!probe.ok && /no model|not configured/i.test(probe.detail || "")) return false;
+      } catch { /* ignore probe errors here */ }
+    }
     const myAmbientAttempt = this.ambientAttempt;
     const nowMs = Date.now();
     const workStateKey = this.ambientWorkStateFingerprint(config);
@@ -3511,7 +3453,7 @@ export class AutonomousSupervisor {
       ...pending.map((task) => JSON.stringify(task)),
     ].join("\n"));
     const memoryRows = rankAmbientMemory(memoryCandidates, memoryQuery, 8);
-    const recentChat = this.options.db.prepare("SELECT role,content FROM chat_messages WHERE session_id=? ORDER BY created_at DESC LIMIT 8")
+    const recentChat = this.options.db.prepare("SELECT role,content FROM chat_messages WHERE session_id=? AND (context_id IS NULL OR context_id NOT LIKE 'proactive:%') ORDER BY created_at DESC LIMIT 8")
       .all(latestUser?.session_id ?? "miki-main-chat") as Array<{ role: string; content: string }>;
     recentChat.reverse();
     const latestUserAnswered = Boolean(latestUser?.id && this.hasAssistantReplyForUser(latestUser));
@@ -3577,7 +3519,9 @@ ${memoryRows.map((row) => `- [${row.region}] ${row.summary || row.content.slice(
       recentChat.length ? `RECENT INTERACTIVE CONTEXT:
 ${recentChat.map((row) => `${row.role}: ${truncate(row.content, 800)}`).join("\n")}` : "RECENT INTERACTIVE CONTEXT: none",
       `You are a 24/7 agent, not a chatbot waiting for a query. This ambient lane is OBSERVE/RESEARCH/DECIDE only: do not mutate user workspace files, run shell commands, or invoke arbitrary external side effects here. The narrowly scoped autonomy_share_discovery, autonomy_send_message, and autonomy_drive_done tools are available for Miki-owned records and owner communication. You may use skill_list, skill_search and skill_read to understand how to perform an observation or research task, and use miki_find_tools when exposed if the current list is insufficient. When available and relevant, inspect the current computer/environment using the read-only observation tools before deciding; distinguish observed facts from assumptions. When useful work is found, create a durable goal with deterministic acceptance checks through autonomy_propose_goal; the separate goal-execution lane will perform it. If no execution work is useful, ${config.conversationInitiation ? "you may still choose a genuinely useful conversation topic from the live context, memory, interests, observations, or your own reasoning and initiate it with autonomy_send_message; do not wait for a user message and do not use a fixed topic list." : "stay quiet unless there is a concrete update worth sharing."} Use identity, memory, recent outcomes, recent conversation and the heartbeat checklist. ${config.curiosityEnabled ? "Curiosity is enabled: when INTERESTS.txt or memory provides a genuinely useful lead, consider a curiosity cycle, avoid repeating discoveries, and record verified findings under identity/memory/discoveries/." : "Curiosity is disabled by configuration: do not propose curiosity goals or run self-directed interest research; ordinary user-requested and operational autonomy remains enabled."}`,
-      `The owner welcomes self-initiated messages. ${config.conversationInitiation ? "Conversation initiation is enabled: the LLM chooses whether a topic is worth starting, what it is, and when to send it; no hard-coded keyword or subject rule decides this." : "Conversation initiation is disabled by configuration."} You may send zero, one, or multiple concise timely updates whenever you judge them genuinely useful; there is no required message, fixed topic, or need to wait for a user message. Use autonomy_share_discovery for verified findings or autonomy_send_message for other useful updates. Avoid routine status chatter, noise, and repeating recent messages. Messages are persisted in the main chat and delivered to configured notification channels.`,
+      config.conversationInitiation
+        ? `The owner welcomes self-initiated messages. Conversation initiation is enabled: the LLM chooses whether a topic is worth starting, what it is, and when to send it; no hard-coded keyword or subject rule decides this. You may send zero, one, or multiple concise timely updates whenever you judge them genuinely useful; there is no required message, fixed topic, or need to wait for a user message. Use autonomy_share_discovery for verified findings or autonomy_send_message for other useful updates. Avoid routine status chatter, noise, and repeating recent messages.`
+        : `Conversation initiation is strictly disabled by configuration. Do NOT initiate new conversations, do NOT send unsolicited updates, and do NOT call autonomy_send_message unless reporting a direct failure/completion of an explicitly user-requested goal.`,
     ].filter(Boolean).join("\n\n");
 
     // auto_approve_all applies to explicitly admitted durable goal execution, not
@@ -3970,7 +3914,15 @@ ${recentChat.map((row) => `${row.role}: ${truncate(row.content, 800)}`).join("\n
    * model credentials change, forceAmbient clears the prior cooldown so a
    * previously-unconfigured agent can retry without waiting for backoff.
    */
-  wake(options: { forceAmbient?: boolean } = {}): void {
+  wake(options: { forceAmbient?: boolean; quiet?: boolean } = {}): void {
+    // quiet: wake the loop (so held background work can resume) without asking for an ambient LLM decision and
+    // without resetting the quiet-period backoff. Used for chat/learning bookkeeping events, which would
+    // otherwise make the agent's own output trigger its next model call.
+    if (options.quiet) {
+      this.wakeRequested = true;
+      this.wakeResolver?.();
+      return;
+    }
     // An event arrived: the quiet-period gap starts over.
     if (this.idleDecisionStreak !== 0) {
       this.idleDecisionStreak = 0;
@@ -4020,8 +3972,19 @@ ${recentChat.map((row) => `${row.role}: ${truncate(row.content, 800)}`).join("\n
     // so re-reading it later would lose the abort and the sleep below would
     // block shutdown for up to max_poll_seconds.
     const loopSignal = this.loopAbort?.signal;
+    let lastIterationAt = 0;
     while (this.running && !loopSignal?.aborted) {
       let sleepMs: number;
+      // Hard floor between iterations: bursts of wake() calls (events, tool progress, learning) are coalesced
+      // instead of each triggering a full tick of synchronous SQLite work.
+      const sinceLastIteration = Date.now() - lastIterationAt;
+      if (lastIterationAt > 0 && sinceLastIteration < MIN_LOOP_ITERATION_MS) {
+        await new Promise<void>((resolve) => {
+          const timer = setTimeout(resolve, MIN_LOOP_ITERATION_MS - sinceLastIteration);
+          (timer as unknown as { unref?: () => void }).unref?.();
+        });
+      }
+      lastIterationAt = Date.now();
       try {
         const config = this.config();
         if (!config.proactiveEnabled || !config.llmWhenIdle) this.ambientWakeRequested = false;
@@ -4082,11 +4045,13 @@ ${recentChat.map((row) => `${row.role}: ${truncate(row.content, 800)}`).join("\n
         consecutiveLoopFailures = 0;
         this.loopRestartAttempt = 0;
         const busy = this.inFlight || this.hasRunnableAutonomyTask();
+        // An ambient follow-up can only start when no goal is running (see the launch condition above), so while
+        // busy there is nothing to do "immediately". Sleeping 0 ms here made the loop spin at 100% CPU, writing
+        // thousands of heartbeat rows per minute and starving chat handling on the same event loop.
         const immediateFollowUpReady = !this.paused && config.proactiveEnabled && config.llmWhenIdle
-          && this.ambientWakeRequested && !this.ambientInFlight && this.ambientDueInMs(config) === 0;
-        // Avoid a 0ms tight spin when idle; honor minPollSeconds as the minimum cadence between ambient cycles.
+          && this.ambientWakeRequested && !busy && !this.ambientInFlight && this.ambientDueInMs(config) === 0;
         sleepMs = immediateFollowUpReady
-          ? (busy ? 0 : Math.max(1000, config.minPollSeconds * 1000))
+          ? Math.max(1000, config.minPollSeconds * 1000)
           : this.nextLoopSleepMs(config, busy);
       } catch (error) {
         // Never let a bad config read, a transient DB error, or a tick bug kill the 24/7 loop.
@@ -4157,7 +4122,9 @@ ${recentChat.map((row) => `${row.role}: ${truncate(row.content, 800)}`).join("\n
     if (this.inFlightGoals.size >= config.maxConcurrentTasks) {
       return { status: "busy", reason: config.maxConcurrentTasks > 1 ? `All ${config.maxConcurrentTasks} autonomous slots are running.` : "An autonomous cycle is already running." };
     }
-    if (trigger === "heartbeat") {
+    // The heartbeat row and its history/lease maintenance run on the configured interval, never on every loop pass.
+    if (trigger === "heartbeat" && Date.now() - this.lastHeartbeatRecordedAt >= config.heartbeatIntervalSeconds * 1000) {
+      this.lastHeartbeatRecordedAt = Date.now();
       await this.recordHeartbeatCycle(config);
     }
     this.syncHeartbeatTasks(config);

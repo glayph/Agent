@@ -914,8 +914,14 @@ export async function sendChatMessage({
   thinkingMode = "auto",
   allowCloudFallbackForRun = false,
 }: SendChatMessageInput): Promise<boolean> {
-  if (!wsRef || wsRef.readyState !== WebSocket.OPEN) {
-    console.warn("WebSocket not connected")
+  const isSocketOpen = Boolean(wsRef && wsRef.readyState === WebSocket.OPEN)
+  if (!isSocketOpen && appStore.get(gatewayAtom).status !== "running") {
+    notify.error(
+      i18n.t("chat.disabledShort.gatewayStopped", {
+        defaultValue: "Start gateway to chat",
+      }),
+      { id: "chat:gateway-not-running" },
+    )
     return false
   }
 
@@ -951,6 +957,18 @@ export async function sendChatMessage({
     activeSequence = -1
   }
   const id = `msg-${++msgIdCounter}-${Date.now()}`
+  const frame = sendmikiMessage(
+    id,
+    normalizedContent,
+    normalizedAttachments,
+    requestedModel,
+    requestedModelIndex,
+    voice,
+    audio,
+    thinkingMode,
+    allowCloudFallbackForRun,
+  )
+  pendingOutgoing.set(id, { sessionId: activeSessionIdRef, frame })
 
   updateChatStore((prev) => ({
     messages: [
@@ -963,25 +981,25 @@ export async function sendChatMessage({
           normalizedAttachments.length > 0 ? normalizedAttachments : undefined,
         voice: voice ? { ...voice, transcript: normalizedContent } : undefined,
         timestamp: Date.now(),
-        deliveryStatus: "sending",
+        deliveryStatus: isSocketOpen ? "sending" : "uncertain",
+        ...(isSocketOpen
+          ? {}
+          : {
+              deliveryDetail:
+                "Waiting for a chat connection to confirm delivery.",
+            }),
       },
     ],
     isTyping: true,
   }))
 
+  if (!isSocketOpen || !socket) {
+    desiredConnection = true
+    void connectWebSocket()
+    return true
+  }
+
   try {
-    const frame = sendmikiMessage(
-      id,
-      normalizedContent,
-      normalizedAttachments,
-      requestedModel,
-      requestedModelIndex,
-      voice,
-      audio,
-      thinkingMode,
-      allowCloudFallbackForRun,
-    )
-    pendingOutgoing.set(id, { sessionId: activeSessionIdRef, frame })
     socket.send(frame)
     return true
   } catch (error) {
@@ -1238,35 +1256,47 @@ export async function stopChatGeneration(): Promise<boolean> {
     return false
   }
 
-  const taskId = state.activeRunId
+  const runIds = Array.from(
+    new Set(
+      [state.activeRunId, ...state.runningRunIds].filter(
+        (id): id is string => Boolean(id),
+      ),
+    ),
+  )
   // Stop is terminal for the interactive turn. Do not let a reconnect replay
   // the old stream checkpoint while the server is still unwinding the abort.
   activeCheckpointId = null
   activeSequence = -1
   let cancelled = false
 
-  if (wsRef && wsRef.readyState === WebSocket.OPEN && taskId) {
-    try {
-      wsRef.send(
-        JSON.stringify({
-          type: "cancel_task",
-          task_id: taskId,
-        }),
-      )
-      cancelled = true
-    } catch (error) {
-      console.error("Failed to send cancel_task over WebSocket:", error)
+  if (wsRef && wsRef.readyState === WebSocket.OPEN) {
+    for (const id of runIds) {
+      try {
+        wsRef.send(
+          JSON.stringify({
+            type: "cancel_task",
+            task_id: id,
+          }),
+        )
+        cancelled = true
+      } catch (error) {
+        console.error("Failed to send cancel_task over WebSocket:", error)
+      }
     }
   }
 
-  if (taskId) {
+  if (runIds.length > 0) {
     try {
       const { launcherFetch } = await import("@/api/http")
-      const res = await launcherFetch(
-        `/api/tasks/${encodeURIComponent(taskId)}`,
-        { method: "DELETE", showErrorToast: false },
+      const results = await Promise.allSettled(
+        runIds.map((id) =>
+          launcherFetch(`/api/tasks/${encodeURIComponent(id)}`, {
+            method: "DELETE",
+            showErrorToast: false,
+          }),
+        ),
       )
-      if (res.ok) {
+      if (results.some((r) => r.status === "fulfilled" && r.value.ok)) {
         cancelled = true
       }
     } catch (error) {
@@ -1274,31 +1304,28 @@ export async function stopChatGeneration(): Promise<boolean> {
     }
   }
 
+  const cancelledSet = new Set(runIds)
   // Optimistically end the local typing/run state so the UI unblocks even if
   // the backend already finished or the task id was not yet assigned.
-  updateChatStore((prev) => ({
-    runningRunIds: taskId
-      ? prev.runningRunIds.filter((candidate) => candidate !== taskId)
-      : prev.runningRunIds,
-    isTyping: taskId
-      ? prev.runningRunIds.some((candidate) => candidate !== taskId)
-      : false,
-    runStatus:
-      taskId && prev.runningRunIds.some((candidate) => candidate !== taskId)
-        ? "running"
-        : prev.runStatus === "running" || prev.runStatus === "starting"
-          ? "cancelled"
-          : prev.runStatus,
-    ...(taskId && prev.activeRunId === taskId
-      ? {
-          activeRunId:
-            prev.runningRunIds.find((candidate) => candidate !== taskId) ??
-            undefined,
-        }
-      : {}),
-  }))
+  updateChatStore((prev) => {
+    const remaining = prev.runningRunIds.filter((id) => !cancelledSet.has(id))
+    return {
+      runningRunIds: remaining,
+      isTyping: remaining.length > 0,
+      runStatus:
+        remaining.length > 0
+          ? "running"
+          : prev.runStatus === "running" || prev.runStatus === "starting"
+            ? "cancelled"
+            : prev.runStatus,
+      activeRunId:
+        prev.activeRunId && !cancelledSet.has(prev.activeRunId)
+          ? prev.activeRunId
+          : remaining[0] ?? undefined,
+    }
+  })
 
-  return cancelled || !taskId
+  return cancelled || runIds.length === 0
 }
 
 export function initializeChatStore() {

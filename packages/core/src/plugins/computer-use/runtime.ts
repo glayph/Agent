@@ -710,7 +710,7 @@ function Invoke-MikiComputer {
               $rect.width = [int]$r.Width
               $rect.height = [int]$r.Height
             }
-          } catch {}
+          } catch { Write-Verbose ("Window bounds unavailable: " + $_.Exception.Message) }
           $windows += [ordered]@{
             title = $_.MainWindowTitle
             processName = $_.ProcessName
@@ -719,7 +719,7 @@ function Invoke-MikiComputer {
             bounds = $rect
           }
         }
-      } catch {}
+      } catch { Write-Verbose ("Window enumeration failed: " + $_.Exception.Message) }
       return New-MikiResult $true "list_windows" $windows "Found $($windows.Count) windows" $null
     }
 

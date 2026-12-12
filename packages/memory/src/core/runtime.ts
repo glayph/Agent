@@ -20,6 +20,7 @@ const loadModule = createRequire(__filename);
 let _integration: AgentMemoryIntegration | null = null;
 let _tkg: TemporalKnowledgeGraph | null = null;
 let _dataDir: string | null = null;
+let _unified: unknown = null;
 
 function tkgDbPath(dataDir: string): string {
   return path.join(dataDir, "memory", "tkg.db");
@@ -59,8 +60,20 @@ export function initMemory(dataDir: string): AgentMemoryIntegration {
       workspaceId: process.env.MIKI_WORKSPACE_ID || "default-workspace",
     },
   }) as AgentMemoryIntegration;
+  if (typeof (memoryModule as { createUnifiedMemory?: (p: string, o?: unknown) => unknown }).createUnifiedMemory === "function") {
+    _unified = (memoryModule as { createUnifiedMemory: (p: string, o?: unknown) => unknown }).createUnifiedMemory(
+      path.join(dataDir, "memory", "unified.db"),
+      {
+        scope: {
+          agentId: process.env.MIKI_AGENT_ID || "miki",
+          ownerId: process.env.MIKI_OWNER_ID || "default-owner",
+          workspaceId: process.env.MIKI_WORKSPACE_ID || "default-workspace",
+        },
+      },
+    );
+  }
   _dataDir = dataDir;
-  console.log(`[MemoryBridge] Local TKG memory initialized → ${dbPath}`);
+  console.log(`[MemoryBridge] Local TKG + Unified memory initialized → ${dbPath}`);
   return _integration;
 }
 
@@ -70,6 +83,10 @@ export function getMemory(): AgentMemoryIntegration | null {
 
 export function getTKG(): TemporalKnowledgeGraph | null {
   return _tkg;
+}
+
+export function getUnifiedMemory(): unknown | null {
+  return _unified;
 }
 
 export async function backupMemory(destinationPath: string): Promise<void> {
@@ -225,6 +242,8 @@ export function closeMemory(): void {
   } catch {
     // Shutdown must remain best-effort.
   }
+  try { (_unified as { close?: () => void } | null)?.close?.(); } catch {}
+  _unified = null;
   _integration = null;
   _tkg = null;
   _dataDir = null;

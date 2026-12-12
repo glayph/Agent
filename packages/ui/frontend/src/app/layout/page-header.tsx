@@ -16,7 +16,7 @@ interface PageHeaderProps {
 
 export function PageHeader({
   title,
-  titleLevel = 2,
+  titleLevel = 1,
   titleExtra,
   children,
   className,
@@ -25,18 +25,20 @@ export function PageHeader({
   titleClassName,
 }: PageHeaderProps) {
   const TitleTag = titleLevel === 1 ? "h1" : "h2"
+  const hasActions = Boolean(children)
 
   return (
-    <div
+    <header
       data-page-header="true"
       className={cn(
-        "sticky top-0 z-20 mb-3 flex min-h-10 shrink-0 flex-wrap items-center justify-between gap-2.5 rounded-full border border-[var(--topbar-border)] bg-[var(--topbar-bg)] px-3.5 py-1 text-[var(--topbar-text)] shadow-xs backdrop-blur-md",
+        "sticky top-0 z-20 mb-3 flex w-full shrink-0 items-center justify-between gap-3 bg-transparent select-none",
         className,
       )}
     >
       <div
+        data-page-header-left="true"
         className={cn(
-          "flex min-w-0 items-center gap-2.5",
+          "inline-flex h-10 min-w-0 max-w-full items-center gap-2.5 rounded-full border border-[var(--topbar-border)] bg-[var(--topbar-bg)] px-3.5 text-[var(--topbar-text)] shadow-xs backdrop-blur-md",
           leftClassName,
         )}
       >
@@ -44,7 +46,7 @@ export function PageHeader({
         <TitleTag
           data-page-title="true"
           className={cn(
-            "min-w-0 truncate text-base font-semibold tracking-tight text-[var(--topbar-text)]",
+            "min-w-0 truncate text-sm font-semibold tracking-tight text-[var(--topbar-text)] sm:text-base",
             titleClassName,
           )}
         >
@@ -52,17 +54,17 @@ export function PageHeader({
         </TitleTag>
         {titleExtra}
       </div>
-      {children ? (
+      {hasActions ? (
         <div
           data-page-actions="true"
           className={cn(
-            "flex min-w-0 flex-wrap items-center justify-end gap-1.5 whitespace-nowrap",
+            "inline-flex h-10 max-w-full shrink-0 items-center justify-end gap-1.5 overflow-x-auto rounded-full border border-[var(--topbar-border)] bg-[var(--topbar-bg)] p-1 text-xs whitespace-nowrap text-[var(--topbar-text)] shadow-xs backdrop-blur-md",
             rightClassName,
           )}
         >
           {children}
         </div>
       ) : null}
-    </div>
+    </header>
   )
 }

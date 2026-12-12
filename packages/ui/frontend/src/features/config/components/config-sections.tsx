@@ -1402,6 +1402,9 @@ export function LauncherSection({
   disabled,
 }: LauncherSectionProps) {
   const { t } = useTranslation()
+  // Keep password inputs read-only until focused so browser password managers
+  // do not autofill currentDashboardPassword and block saving unrelated settings.
+  const [passwordFieldsUnlocked, setPasswordFieldsUnlocked] = useState(false)
 
   return (
     <ConfigSectionCard
@@ -1415,10 +1418,15 @@ export function LauncherSection({
       >
         <Input
           type="password"
+          name="miki-current-dashboard-password"
           value={launcherForm.currentDashboardPassword}
           disabled={disabled}
-          autoComplete="current-password"
+          readOnly={!passwordFieldsUnlocked}
+          autoComplete="new-password"
+          data-lpignore="true"
+          data-1p-ignore="true"
           placeholder={t("pages.config.dashboard_current_password_placeholder")}
+          onFocus={() => setPasswordFieldsUnlocked(true)}
           onChange={(e) =>
             onFieldChange("currentDashboardPassword", e.target.value)
           }
@@ -1433,10 +1441,15 @@ export function LauncherSection({
       >
         <Input
           type="password"
+          name="miki-new-dashboard-password"
           value={launcherForm.dashboardPassword}
           disabled={disabled}
+          readOnly={!passwordFieldsUnlocked}
           autoComplete="new-password"
+          data-lpignore="true"
+          data-1p-ignore="true"
           placeholder={t("pages.config.dashboard_password_placeholder")}
+          onFocus={() => setPasswordFieldsUnlocked(true)}
           onChange={(e) => onFieldChange("dashboardPassword", e.target.value)}
         />
       </Field>

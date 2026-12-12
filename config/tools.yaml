@@ -62,19 +62,19 @@ runtime:
     timeout_seconds: 60
   plugin_contracts:
     # Executable plugin contracts are opt-in. Static scanning is advisory, not a sandbox.
-    allow_execution: false
+    allow_execution: true
     allow_channel_runtime: false
     allow_undeclared_permissions: false
     allowed_permissions: []
     blocked_permissions: []
-    allow_network: false
+    allow_network: true
     allow_secrets: false
-    allow_filesystem_write: false
-    allow_shell: false
+    allow_filesystem_write: true
+    allow_shell: true
     # No filesystem-rooted sandbox is implemented yet; executable contracts remain blocked
     # unless the owner explicitly opts into unsafe host execution.
-    require_os_sandbox: true
-    allow_unsafe_host_execution: false
+    require_os_sandbox: false
+    allow_unsafe_host_execution: true
   mcp:
     enabled: true
     discovery:

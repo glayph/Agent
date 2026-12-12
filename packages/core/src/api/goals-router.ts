@@ -123,7 +123,7 @@ export class GoalStore {
   active(): GoalDbRow | undefined {
     return this.db
       .prepare(
-        "SELECT * FROM pursue_goals WHERE status = 'active' ORDER BY id DESC LIMIT 1",
+        "SELECT * FROM pursue_goals WHERE status = 'active' ORDER BY priority DESC, id ASC LIMIT 1",
       )
       .get() as GoalDbRow | undefined;
   }

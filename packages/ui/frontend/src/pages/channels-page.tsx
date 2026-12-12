@@ -1,5 +1,6 @@
 import {
   IconAlertTriangle,
+  IconArrowLeft,
   IconLoader2,
 } from "@tabler/icons-react"
 import { useCallback, useEffect, useMemo, useRef, useState } from "react"
@@ -125,7 +126,7 @@ export function ChannelCatalogPage() {
       <PageHeader
         title={t("channels.title", { defaultValue: "Channels" })}
         titleExtra={
-          <Badge variant="outline" className="text-muted-foreground">
+          <Badge variant="outline" className="text-muted-foreground hidden sm:inline-flex">
             {t("channels.catalog.configuredCount", {
               count: configuredCount,
               total: channels.length,
@@ -826,7 +827,7 @@ export function ChannelConfigPage({ channelName }: ChannelConfigPageProps) {
               {channel.runtime_status && (
                 <Badge
                   variant="outline"
-                  className={runtimeStatusClass(channel.runtime_status)}
+                  className={`hidden sm:inline-flex ${runtimeStatusClass(channel.runtime_status)}`}
                   title={channel.runtime_note}
                 >
                   {t(runtimeStatusTranslationKey(channel.runtime_status))}
@@ -846,12 +847,21 @@ export function ChannelConfigPage({ channelName }: ChannelConfigPageProps) {
           )
         }
       >
-        <Link
-          to="/channels"
-          className="text-muted-foreground hover:text-foreground inline-flex h-8 items-center rounded-md px-2 text-xs font-medium transition-colors"
+        <Button
+          asChild
+          variant="outline"
+          size="sm"
+          className="max-sm:size-8 max-sm:gap-0 max-sm:rounded-full max-sm:px-0"
+          aria-label={t("common.back", { defaultValue: "Back" })}
+          title={t("common.back", { defaultValue: "Back" })}
         >
-          {t("common.back", { defaultValue: "Back" })}
-        </Link>
+          <Link to="/channels">
+            <IconArrowLeft className="size-4" />
+            <span className="max-sm:hidden">
+              {t("common.back", { defaultValue: "Back" })}
+            </span>
+          </Link>
+        </Button>
       </PageHeader>
 
       <div className="flex min-h-0 flex-1 justify-center overflow-y-auto px-4 pb-8 sm:px-6" data-miki-page-body="true">
@@ -908,23 +918,26 @@ export function ChannelConfigPage({ channelName }: ChannelConfigPageProps) {
               />
             )}
 
-            {isDirty && (
-              <div className="border-border/60 bg-background sticky bottom-0 flex justify-end gap-2 border-t py-3">
-                <Button
-                  variant="outline"
-                  onClick={handleReset}
-                  disabled={saving}
-                >
-                  {t("common.reset")}
-                </Button>
-                <Button onClick={handleSave} disabled={saving}>
-                  {saving ? t("common.saving") : t("common.save")}
-                </Button>
-              </div>
-            )}
           </div>
         )}
       </div>
+
+      {!loading && !fetchError && isDirty && (
+        <div className="border-[var(--topbar-border)] bg-[var(--topbar-bg)] text-[var(--topbar-text)] shrink-0 border-t px-4 py-3 shadow-[0_-12px_30px_rgba(15,23,42,0.10)] backdrop-blur-md sm:px-6">
+          <div className="mx-auto flex w-full max-w-4xl justify-end gap-2">
+            <Button
+              variant="outline"
+              onClick={handleReset}
+              disabled={saving}
+            >
+              {t("common.reset")}
+            </Button>
+            <Button onClick={handleSave} disabled={saving}>
+              {saving ? t("common.saving") : t("common.save")}
+            </Button>
+          </div>
+        </div>
+      )}
     </div>
   )
 }

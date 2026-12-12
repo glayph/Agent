@@ -150,24 +150,32 @@ export const UserMessage = memo(function UserMessage({
         </>
       )}
       {!hasText && attachments.length > 0 && actionBar}
-      {deliveryStatus && (
-        <div
-          role="status"
-          aria-live="polite"
-          data-delivery-status={deliveryStatus}
-          className={cn(
-            "max-w-[var(--chat-user-message-max)] px-1 text-right text-[11px] leading-4",
-            deliveryStatus === "failed" || deliveryStatus === "cancelled"
-              ? "text-destructive"
-              : "text-muted-foreground/80",
-          )}
-        >
-          <span>{deliveryText}</span>
-          {deliveryDetail && (
-            <span className="ml-1 [overflow-wrap:anywhere]">{deliveryDetail}</span>
-          )}
-        </div>
-      )}
+      {deliveryStatus && (() => {
+        const trimmedDetail = deliveryDetail?.trim()
+        const isRedundantCancelledDetail =
+          deliveryStatus === "cancelled" &&
+          trimmedDetail != null &&
+          /^run cancelled\.?$/i.test(trimmedDetail)
+        const showDetail = Boolean(trimmedDetail) && !isRedundantCancelledDetail
+        return (
+          <div
+            role="status"
+            aria-live="polite"
+            data-delivery-status={deliveryStatus}
+            className={cn(
+              "max-w-[var(--chat-user-message-max)] px-1 text-right text-[11px] leading-4",
+              deliveryStatus === "failed" || deliveryStatus === "cancelled"
+                ? "text-destructive"
+                : "text-muted-foreground/80",
+            )}
+          >
+            <span>{deliveryText}</span>
+            {showDetail && (
+              <span className="[overflow-wrap:anywhere]">{" · "}{trimmedDetail}</span>
+            )}
+          </div>
+        )
+      })()}
     </div>
   )
 })

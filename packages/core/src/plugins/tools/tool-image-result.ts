@@ -1,3 +1,4 @@
+import crypto from "node:crypto"
 import fs from "node:fs"
 import path from "node:path"
 import type { EngineToolResult } from "@miki/core/engine"
@@ -42,7 +43,7 @@ export function toPngToolResult(content: string, bytes: Buffer): EngineToolResul
 }
 
 /** Convert the ComputerAgent JSON screenshot into a bounded image attachment without leaking base64 into tool text. */
-export function computerScreenshotToolResult(raw: string): EngineToolResult | string {
+export function computerScreenshotToolResult(raw: string, screenshotDir?: string): EngineToolResult | string {
   let parsed: unknown
   try {
     parsed = JSON.parse(raw)
@@ -72,7 +73,21 @@ export function computerScreenshotToolResult(raw: string): EngineToolResult | st
   if (!hasPngHeader(bytes)) {
     return JSON.stringify({ ...safePayload, imageAttachment: "omitted_invalid_png" })
   }
-  const content = JSON.stringify({ ...safePayload, imageAttachment: "available_to_agent_engine" })
+  let savedPath: string | undefined
+  if (screenshotDir) {
+    try {
+      fs.mkdirSync(screenshotDir, { recursive: true })
+      savedPath = path.join(screenshotDir, `computer_${crypto.randomUUID().slice(0, 8)}.png`)
+      fs.writeFileSync(savedPath, bytes, { mode: 0o600 })
+    } catch {
+      savedPath = undefined
+    }
+  }
+  const content = JSON.stringify({
+    ...safePayload,
+    imageAttachment: "available_to_agent_engine",
+    ...(savedPath ? { filePath: savedPath } : {}),
+  })
   return {
     kind: "engine_tool_result",
     content,

@@ -1,6 +1,9 @@
 import * as https from "https";
 import * as http from "http";
 import * as fs from "fs";
+import { lookup as dnsLookup } from "node:dns/promises";
+import { isIP } from "node:net";
+import { isPrivateOrReservedIp } from "../../../../autonomy/network-security.js";
 
 const DEFAULT_TIMEOUT_MS = 30_000;
 const DEFAULT_MAX_REDIRECTS = 3;
@@ -47,6 +50,28 @@ function parseDownloadUrl(
   throw new Error(
     `Refusing non-HTTPS download URL "${parsedUrl.toString()}". Set allowHttp only for trusted local development.`,
   );
+}
+
+async function assertSafeDownloadUrl(
+  parsedUrl: URL,
+  options: ResolvedDownloadOptions,
+): Promise<void> {
+  if (options.allowHttp) return;
+  const host = parsedUrl.hostname.replace(/^\[|\]$/g, "").toLowerCase();
+  if (!host) throw new Error(`Invalid download URL host: "${parsedUrl.toString()}"`);
+  if (host === "localhost" || host.endsWith(".localhost")) {
+    throw new Error(`Refusing download from local host "${host}".`);
+  }
+  if (isIP(host)) {
+    if (isPrivateOrReservedIp(host)) {
+      throw new Error(`Refusing download from private or reserved IP "${host}".`);
+    }
+    return;
+  }
+  const records = await dnsLookup(host, { all: true });
+  if (!records.length || records.some((entry) => isPrivateOrReservedIp(entry.address))) {
+    throw new Error(`Refusing download from host resolving to private or reserved IP "${host}".`);
+  }
 }
 
 function requestLibrary(url: URL): typeof https | typeof http {
@@ -98,6 +123,7 @@ async function downloadFileOnce(
   options: ResolvedDownloadOptions,
   redirectsRemaining: number,
 ): Promise<string> {
+  await assertSafeDownloadUrl(sourceUrl, options);
   return await new Promise<string>((resolve, reject) => {
     const lib = requestLibrary(sourceUrl);
     const req = lib.get(
@@ -196,6 +222,7 @@ async function downloadTextOnce(
   options: ResolvedDownloadOptions,
   redirectsRemaining: number,
 ): Promise<string> {
+  await assertSafeDownloadUrl(sourceUrl, options);
   return await new Promise<string>((resolve, reject) => {
     const lib = requestLibrary(sourceUrl);
     const req = lib.get(

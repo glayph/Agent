@@ -245,7 +245,7 @@ export function RawConfigPage() {
       </PageHeader>
 
       <div className="flex min-h-0 flex-1 flex-col p-2 sm:p-3 lg:p-5" data-miki-page-body="true">
-        <div className="mx-auto flex h-full min-h-0 w-full max-w-[1000px] flex-col">
+        <div className="mx-auto flex h-full min-h-0 w-full max-w-5xl flex-col">
           {isLoading ? (
             <div className="flex flex-1 items-center justify-center">
               <p>{t("labels.loading")}</p>
@@ -294,7 +294,7 @@ export function RawConfigPage() {
                   placeholder={t("pages.config.json_placeholder")}
                 />
               </div>
-              <div className="flex shrink-0 justify-end gap-2">
+              <div className="flex shrink-0 flex-wrap justify-end gap-2">
                 <Button
                   variant="outline"
                   onClick={handleFormat}

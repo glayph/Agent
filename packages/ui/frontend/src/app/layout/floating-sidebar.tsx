@@ -213,6 +213,17 @@ export function FloatingSidebar({
   )
 
   return (
+    <>
+      {isMobile && mobileNavigationOpen && (
+        <div
+          className="fixed inset-0 z-30 bg-black/20 backdrop-blur-[1px] md:hidden"
+          aria-hidden="true"
+          onClick={() => {
+            setActiveFlyoutId(null)
+            setMobileNavigationOpen(false)
+          }}
+        />
+      )}
     <aside
       aria-label={ariaLabel}
       data-floating-sidebar="true"
@@ -333,7 +344,7 @@ export function FloatingSidebar({
                   <div
                     role="menu"
                     aria-label={item.subMenu.sectionLabel}
-                    className="absolute top-0 left-12 z-50 w-48 space-y-1 rounded-3xl border border-[var(--leftbar-border)] bg-[var(--leftbar-bg)] text-[var(--leftbar-text)] p-1.5 shadow-md backdrop-blur-md"
+                    className="absolute top-0 left-12 z-50 w-48 max-w-[calc(100vw-4.5rem)] space-y-1 rounded-3xl border border-[var(--leftbar-border)] bg-[var(--leftbar-bg)] text-[var(--leftbar-text)] p-1.5 shadow-md backdrop-blur-md"
                   >
                     <div className="text-muted-foreground px-2 py-1 font-mono text-[10px] tracking-wider uppercase">
                       {item.subMenu.sectionLabel}
@@ -379,5 +390,6 @@ export function FloatingSidebar({
         </ul>
       </nav>
     </aside>
+    </>
   )
 }

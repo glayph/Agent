@@ -9,7 +9,7 @@
     "packages/ui/frontend"
   ],
   "scripts": {
-    "lint": "eslint packages/gateway/src/security/ws-origin.ts",
+    "lint": "eslint \"packages/*/src/**/*.ts\"",
     "build": "npm run build:all",
     "test:recovery-chaos": "node scripts/recovery-chaos.mjs",
     "build:cli": "node scripts/build-cli.mjs",

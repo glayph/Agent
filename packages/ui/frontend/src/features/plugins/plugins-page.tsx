@@ -859,7 +859,7 @@ export function PluginsPage() {
             aria-label={t("pages.plugins.sectionNavigation", {
               defaultValue: "Plugin sections",
             })}
-            className="border-border flex flex-wrap gap-2 border-b pb-3"
+            className="inline-flex flex-wrap items-center gap-1 rounded-full border border-[var(--topbar-border)] bg-[var(--topbar-control-bg)] p-1"
           >
             {NAVIGATION.map((item) => {
               const NavIcon = item.icon
@@ -871,13 +871,13 @@ export function PluginsPage() {
                   aria-current={section === item.section ? "page" : undefined}
                   data-active={section === item.section ? "true" : "false"}
                   className={cn(
-                    "inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-sm transition-colors",
+                    "inline-flex h-8 items-center gap-1.5 rounded-full px-3 text-xs font-medium transition-all duration-200 ease-out active:scale-95",
                     section === item.section
-                      ? "bg-accent text-accent-foreground"
-                      : "text-muted-foreground hover:text-foreground hover:bg-muted",
+                      ? "bg-[var(--topbar-active-bg)] text-[var(--topbar-active-text)] shadow-xs"
+                      : "text-[var(--topbar-icon)] hover:text-[var(--topbar-icon-hover-text)]",
                   )}
                 >
-                  <NavIcon className="size-4 shrink-0" aria-hidden="true" />
+                  <NavIcon className="size-3.5 shrink-0" aria-hidden="true" />
                   <span>{t(item.labelKey, { defaultValue: item.labelKey })}</span>
                 </Link>
               )

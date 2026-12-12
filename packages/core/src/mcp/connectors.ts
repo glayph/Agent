@@ -331,6 +331,29 @@ export class ExternalMcpConnectorManager {
     });
   }
 
+  private async withMcpTimeout<T>(
+    promise: Promise<T>,
+    timeoutMs: number,
+    label: string,
+    onTimeout?: () => Promise<void> | void,
+  ): Promise<T> {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    try {
+      return await Promise.race([
+        promise,
+        new Promise<never>((_, reject) => {
+          timer = setTimeout(() => {
+            void Promise.resolve(onTimeout?.()).catch(() => undefined);
+            reject(new Error(`${label} timed out after ${timeoutMs}ms`));
+          }, timeoutMs);
+          timer.unref?.();
+        }),
+      ]);
+    } finally {
+      if (timer) clearTimeout(timer);
+    }
+  }
+
   private async getClient(config: McpServerConfig): Promise<Client> {
     const fingerprint = connectionFingerprint(config);
     const existing = this.clients.get(config.name);
@@ -346,7 +369,15 @@ export class ExternalMcpConnectorManager {
       version: "1.0.0",
     });
     const transport = this.createTransport(config);
-    await client.connect(transport);
+    await this.withMcpTimeout(
+      client.connect(transport),
+      10_000,
+      `MCP connect (${config.name})`,
+      async () => {
+        await client.close().catch(() => undefined);
+        await transport.close().catch(() => undefined);
+      },
+    );
     this.clients.set(config.name, { client, transport, fingerprint });
     return client;
   }
@@ -365,14 +396,19 @@ export class ExternalMcpConnectorManager {
       if (entry.serverName && !enabled.has(entry.serverName)) this.catalogEntries.delete(toolName);
     }
 
-    for (const server of enabledServers) {
-      if (server.deferred && !includeDeferred) continue;
+    await Promise.all(enabledServers.map(async (server) => {
+      if (server.deferred && !includeDeferred) return;
       try {
         const result = await executeMcpToolWithReconnect(
           "read_only",
           async () => {
             const client = await this.getClient(server);
-            return client.listTools();
+            return this.withMcpTimeout(
+              client.listTools(),
+              10_000,
+              `MCP listTools (${server.name})`,
+              () => this.closeClient(server.name),
+            );
           },
           () => this.closeClient(server.name),
         );
@@ -430,7 +466,7 @@ export class ExternalMcpConnectorManager {
           }
         }
       }
-    }
+    }));
 
     const visible = [...this.catalogEntries.values()].filter((entry) =>
       typeof entry.serverName === "string" && enabled.has(entry.serverName) && (includeDeferred || !entry.deferred),
@@ -466,10 +502,15 @@ export class ExternalMcpConnectorManager {
 
     const invoke = async () => {
       const client = await this.getClient(server);
-      return client.callTool({
-        name: ref.toolName,
-        arguments: args,
-      });
+      return this.withMcpTimeout(
+        client.callTool({
+          name: ref.toolName,
+          arguments: args,
+        }),
+        60_000,
+        `MCP callTool (${namespacedName})`,
+        () => this.closeClient(server.name),
+      );
     };
     return executeMcpToolWithReconnect(ref.safety, invoke, () =>
       this.closeClient(server.name),

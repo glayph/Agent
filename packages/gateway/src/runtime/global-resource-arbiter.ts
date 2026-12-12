@@ -55,7 +55,7 @@ export class GlobalResourceArbiter {
   ) {
     this.capacities = { shared_interactive: 1, ...(options.capacities ?? {}) };
     this.now = options.now ?? (() => new Date().toISOString());
-    this.defaultLeaseMs = clampInt(options.leaseMs ?? 60_000, 5_000, 15 * 60_000);
+    this.defaultLeaseMs = clampInt(options.leaseMs ?? 120_000, 5_000, 60 * 60_000);
     this.defaultPollMs = clampInt(options.pollMs ?? 150, 20, 2_000);
     this.db.pragma("busy_timeout = 5000");
     this.db.exec(`
@@ -127,7 +127,7 @@ export class GlobalResourceArbiter {
       : Number.isFinite(requestedTimeoutMs) && requestedTimeoutMs > 0
         ? Math.min(Number.MAX_SAFE_INTEGER, Math.floor(requestedTimeoutMs))
         : 0;
-    const leaseMs = clampInt(options.leaseMs ?? this.defaultLeaseMs, 5_000, 15 * 60_000);
+    const leaseMs = clampInt(options.leaseMs ?? this.defaultLeaseMs, 5_000, 60 * 60_000);
     // Waiters have a renewable liveness lease even when they have no overall
     // deadline. A crashed process must not leave a year-9999 queue row that
     // permanently blocks later owners.
@@ -145,7 +145,10 @@ export class GlobalResourceArbiter {
         if (timeoutMs > 0 && Date.now() >= deadline) throw new Error(`Timed out after ${timeoutMs}ms waiting for global resources: ${normalized.map((item) => item.resource).join(", ")}.`);
         const waiterExpiry = new Date(Date.parse(waiterNow) + waiterLeaseMs).toISOString();
         const renewedWaiter = this.db.prepare("UPDATE miki_global_resource_waiters SET expires_at=? WHERE waiter_id=? AND expires_at>?").run(waiterExpiry, waiterId, waiterNow);
-        if (renewedWaiter.changes !== 1) throw new Error(`Global resource waiter ${waiterId} lost its liveness lease before acquiring resources.`);
+        if (renewedWaiter.changes !== 1) {
+          this.db.prepare(`INSERT OR REPLACE INTO miki_global_resource_waiters(waiter_id,owner_id,resources_json,priority,requested_at,expires_at)
+            VALUES(?,?,?,?,?,?)`).run(waiterId, owner, JSON.stringify(normalized), priority, requestedAt, waiterExpiry);
+        }
         acquired = this.tryAcquire(waiterId, leaseId, owner, normalized, leaseMs);
         if (acquired) break;
         const pollMs = options.pollMs ?? this.defaultPollMs;

@@ -80,39 +80,57 @@ export function isWsOriginAllowed(
  * Dashboard and API origin check that supports reverse proxies (x-forwarded-host),
  * embedded iframe environments (null origin / Google AI Studio), and Cloud Run deployment domains.
  */
+function isLoopbackHost(hostHeader: string | undefined): boolean {
+  const raw = String(hostHeader ?? "").trim().toLowerCase();
+  if (!raw) return false;
+  const hostname = raw.startsWith("[")
+    ? raw.slice(1, raw.indexOf("]") > 0 ? raw.indexOf("]") : undefined)
+    : raw.split(":")[0];
+  return (
+    hostname === "localhost" ||
+    hostname.endsWith(".localhost") ||
+    hostname === "127.0.0.1" ||
+    hostname === "::1"
+  );
+}
+
 export function isDashboardOriginAllowed(
   origin: string | undefined,
   host: string | undefined,
   forwardedHost?: string | undefined,
   allowedOrigins: readonly string[] = [],
+  trustForwardedHost = process.env.MIKI_TRUST_PROXY === "1",
 ): boolean {
   if (origin === undefined) return true;
-  const value = origin.trim();
-  if (value.toLowerCase() === "null") return true;
-
   if (isWsOriginAllowed(origin, host, allowedOrigins)) return true;
-  if (forwardedHost) {
+
+  if (trustForwardedHost && forwardedHost) {
     const fwdHosts = forwardedHost.split(",").map((s) => s.trim());
     for (const fwd of fwdHosts) {
       if (isWsOriginAllowed(origin, fwd, allowedOrigins)) return true;
     }
   }
 
-  try {
-    const parsed = new URL(value);
-    const hostname = parsed.hostname.toLowerCase();
-    if (
-      hostname.endsWith(".run.app") ||
-      hostname.endsWith(".google.com") ||
-      hostname.endsWith(".googleusercontent.com") ||
-      hostname === "localhost" ||
-      hostname.endsWith(".localhost") ||
-      hostname === "127.0.0.1" ||
-      hostname === "::1"
-    ) {
-      return true;
+  // Allow local loopback dev servers only when the gateway itself is addressed via loopback.
+  if (isLoopbackHost(host)) {
+    try {
+      const parsed = new URL(origin.trim());
+      if (parsed.protocol === "http:" || parsed.protocol === "https:") {
+        const hostname = parsed.hostname.toLowerCase();
+        if (
+          hostname === "localhost" ||
+          hostname.endsWith(".localhost") ||
+          hostname === "127.0.0.1" ||
+          hostname === "::1" ||
+          hostname === "[::1]"
+        ) {
+          return true;
+        }
+      }
+    } catch {
+      return false;
     }
-  } catch {}
+  }
 
   return false;
 }
