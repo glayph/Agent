@@ -29,6 +29,9 @@ const packageNames = [
 // copied from src/ directly, plus their package.json.
 const sourceOnlyPackageNames = ["memory"];
 
+// Packages that ship as plain JS files at the package root (no src/, no dist/).
+const plainJsPackageNames = ["sqlite"];
+
 function copyRecursive(source, destination, options = {}) {
   if (
     options.excludeSecrets &&
@@ -281,6 +284,29 @@ for (const name of sourceOnlyPackageNames) {
   copyRecursive(path.join(runtimePackageDir, "src"), path.join(pkgNmDir, "src"));
   copyRecursive(path.join(runtimePackageDir, "dist"), path.join(pkgNmDir, "dist"));
   copyRecursive(path.join(runtimePackageDir, "package.json"), path.join(pkgNmDir, "package.json"));
+}
+
+// Plain-JS workspace packages with no build step and no src/ or dist/ folder
+// (e.g. @miki/sqlite, the node:sqlite adapter): copy their files as-is so the
+// runtime can resolve them from node_modules.
+for (const name of plainJsPackageNames) {
+  const packageDir = path.join(root, "packages", name);
+  const runtimePackageDir = path.join(stagingRoot, "packages", name);
+  const pkg = JSON.parse(fs.readFileSync(path.join(packageDir, "package.json"), "utf-8"));
+  const pkgNmDir = path.join(stagingRoot, "node_modules", pkg.name);
+  for (const entry of fs.readdirSync(packageDir, { withFileTypes: true })) {
+    if (entry.name === "node_modules" || entry.name === ".tsbuildinfo") continue;
+    copyRecursive(
+      path.join(packageDir, entry.name),
+      path.join(runtimePackageDir, entry.name),
+      { optional: true },
+    );
+    copyRecursive(
+      path.join(packageDir, entry.name),
+      path.join(pkgNmDir, entry.name),
+      { optional: true },
+    );
+  }
 }
 
 // @miki/cli: bundle agent.js (the Node-CLI fallback used when the compiled
