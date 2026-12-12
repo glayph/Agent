@@ -437,6 +437,8 @@ export interface RunRequest {
   maxTotalTokens?: number;
   /** Optional per-run wall-clock budget override in ms. Zero disables the deadline. */
   maxWallTimeMs?: number;
+  /** Optional per-request timeout in ms used to bound stream idle waits. */
+  timeoutMs?: number;
   /** Restore a previously saved turn-boundary checkpoint. System messages are rebuilt on resume. */
   resume?: EngineRunCheckpoint;
   /** Persist a safe checkpoint after prompt setup and every completed tool turn. */

@@ -2,6 +2,7 @@ import type { AgentMemoryIntegration, TemporalKnowledgeGraph } from "./types.js"
 export declare function initMemory(dataDir: string): AgentMemoryIntegration;
 export declare function getMemory(): AgentMemoryIntegration | null;
 export declare function getTKG(): TemporalKnowledgeGraph | null;
+export declare function getUnifiedMemory(): unknown | null;
 export declare function backupMemory(destinationPath: string): Promise<void>;
 export declare function restoreMemory(backupPath: string, dataDir: string): AgentMemoryIntegration;
 export declare function multiHopRetrieve(opts?: Record<string, unknown>): unknown;

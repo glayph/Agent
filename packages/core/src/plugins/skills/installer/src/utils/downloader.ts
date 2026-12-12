@@ -3,7 +3,7 @@ import * as http from "http";
 import * as fs from "fs";
 import { lookup as dnsLookup } from "node:dns/promises";
 import { isIP } from "node:net";
-import { isPrivateOrReservedIp } from "../../../../autonomy/network-security.js";
+import { isPrivateOrReservedIp } from "../../../../../autonomy/network-security.js";
 
 const DEFAULT_TIMEOUT_MS = 30_000;
 const DEFAULT_MAX_REDIRECTS = 3;

@@ -1246,9 +1246,14 @@ export function createChatTurnRunner(deps: ChatTurnRunnerDeps): ChatTurnRunner {
             }))
           : storedHistory
         const estimatedHistoryTokens = historyTokenEstimator.estimateMessagesTokens(storedHistory)
-        let compactedHistory = storedHistory
+        let compactedHistory: Array<{ role: "system" | "user" | "assistant"; content: string; image_urls?: string[] }> = storedHistory
+        let compacted: { compacted: boolean; messages: CompactedRow[]; archivedCount: number } = {
+          compacted: false,
+          messages: [],
+          archivedCount: 0,
+        }
         if (estimatedHistoryTokens > promptBudgetTokens) {
-          const compacted: { compacted: boolean; messages: CompactedRow[]; archivedCount: number } = await withDeadline(
+          compacted = await withDeadline(
             Promise.resolve(fileMemory.compaction.compact(contextId, storedHistory, {
               budgetChars: Math.floor(promptBudgetTokens * historyCharsPerToken * 0.65),
               triggerPercent: 1,

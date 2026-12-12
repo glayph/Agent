@@ -2,15 +2,16 @@
  * Where is each run right now, and for how long? Derived purely from the engine event stream (plus a few
  * explicit marks from the gateway), so a hung run can be named instead of just "retrying" or "working".
  *
- * Phases: waiting_slot | model_call | model_retry | tool:<name> | waiting_approval | idle
+ * Phases: waiting_slot | planning | model_call | model_retry | tool:<name> | waiting_approval | idle
  * Each phase has a budget; a run that stays longer is "stalled" and the report says why.
  */
 import type { EngineEvent } from "./types.js";
 
-export type RunPhaseName = "waiting_slot" | "model_call" | "model_retry" | "waiting_approval" | "idle" | `tool:${string}`;
+export type RunPhaseName = "waiting_slot" | "planning" | "model_call" | "model_retry" | "waiting_approval" | "idle" | `tool:${string}`;
 
 export interface RunPhaseBudgets {
   waiting_slot: number;
+  planning: number;
   model_call: number;
   model_retry: number;
   waiting_approval: number;
@@ -22,6 +23,7 @@ export interface RunPhaseBudgets {
 /** Milliseconds a run may stay in one phase before it is reported as stalled. */
 export const DEFAULT_PHASE_BUDGETS: Readonly<RunPhaseBudgets> = Object.freeze({
   waiting_slot: 120_000,
+  planning: 120_000,
   model_call: 900_000,
   model_retry: 1_800_000,
   waiting_approval: 3_600_000,
@@ -158,7 +160,8 @@ export class RunPhaseTracker {
 
   private budgetFor(phase: RunPhaseName, entry: Entry): number {
     if (entry.budgetMs) return entry.budgetMs;
-    return phase.startsWith("tool:") ? this.budgets.tool : this.budgets[phase as keyof Omit<RunPhaseBudgets, "tool">];
+    if (phase.startsWith("tool:")) return this.budgets.tool;
+    return this.budgets[phase as keyof Omit<RunPhaseBudgets, "tool">] ?? this.budgets.idle;
   }
 
   snapshot(): RunPhaseSnapshot[] {

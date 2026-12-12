@@ -25,11 +25,11 @@ assert.match(gateway, /compactedHistory/)
 assert.match(gateway, /summarize_token_percent/)
 assert.match(gateway, /summarize_message_threshold/)
 assert.match(gateway, /getLifecycleBus\(\)\.emit\("message:sent"/)
-assert.match(gateway, /surface: "webchat"/)
+assert.match(gateway, /surface: surfaceChannel === "web" \? "webchat" : surfaceChannel/)
 
 // System prompt OFF must remove generated system prompt, not merely blank its base.
 assert.match(engine, /const configuredSystemPrompt = typeof this\.systemPromptEnabled/)
-assert.match(engine, /configuredSystemPrompt && !restoredMessages/)
+assert.match(engine, /configuredSystemPrompt \? promptHistory\.filter\(\(message\) => message\.role === "system"\) : \[\]/)
 assert.match(read('packages/core/src/engine/agent-engine.test.ts'), /omits both generated and history system prompts when system prompts are disabled/)
 
 // Skills: off/custom must affect both prompt context and actual skill operations.

@@ -690,7 +690,7 @@ export class ChannelRuntimeManager {
         const field = isPhoto ? "photo" : "document"
         const form = new FormData()
         form.set("chat_id", String(chatId))
-        form.set(field, new Blob([bytes], { type: resolved.contentType }), resolved.filename || att.filename || "file")
+        form.set(field, new Blob([new Uint8Array(bytes)], { type: resolved.contentType }), resolved.filename || att.filename || "file")
         if (i === 0 && text.trim() && text.trim().length <= 1024) {
           form.set("caption", text.trim())
           captionSent = true
@@ -1024,7 +1024,7 @@ export class ChannelRuntimeManager {
         const form = new FormData()
         const content = text.trim().slice(0, 1900)
         form.set("payload_json", JSON.stringify({ ...(content ? { content } : {}), allowed_mentions: { parse: [] } }))
-        files.forEach((f, idx) => form.set(`files[${idx}]`, new Blob([f.bytes], { type: f.contentType }), f.filename))
+        files.forEach((f, idx) => form.set(`files[${idx}]`, new Blob([new Uint8Array(f.bytes)], { type: f.contentType }), f.filename))
         if (content && text.trim().length <= 1900) captionSent = true
         const response = await this.fetchImpl(`https://discord.com/api/v10/channels/${encodeURIComponent(channelId)}/messages`, {
           method: "POST", headers: { authorization: `Bot ${token}` }, body: form, signal: AbortSignal.timeout(30_000),
