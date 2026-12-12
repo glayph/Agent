@@ -915,7 +915,7 @@ export async function sendChatMessage({
   allowCloudFallbackForRun = false,
 }: SendChatMessageInput): Promise<boolean> {
   const isSocketOpen = Boolean(wsRef && wsRef.readyState === WebSocket.OPEN)
-  if (!isSocketOpen && appStore.get(gatewayAtom).status !== "running") {
+  if (!isSocketOpen && store.get(gatewayAtom).status !== "running") {
     notify.error(
       i18n.t("chat.disabledShort.gatewayStopped", {
         defaultValue: "Start gateway to chat",
@@ -994,8 +994,8 @@ export async function sendChatMessage({
   }))
 
   if (!isSocketOpen || !socket) {
-    desiredConnection = true
-    void connectWebSocket()
+    shouldMaintainConnection = true
+    void connectChat()
     return true
   }
 
