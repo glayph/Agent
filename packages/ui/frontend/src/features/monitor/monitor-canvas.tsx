@@ -66,7 +66,7 @@ type MonitorLayoutSnapshot = {
 const monitorLayoutAtom = selectAtom(
   monitorAtom,
   (state): MonitorLayoutSnapshot => {
-    const graph = withMikiAgentLayer(Object.values(state.nodes), Object.values(state.edges), Date.now(), true)
+    const graph = withMikiAgentLayer(Object.values(state.nodes), Object.values(state.edges), 0, false)
     const nodes = graph.nodes
     const edges = graph.edges
     const key = `${nodes

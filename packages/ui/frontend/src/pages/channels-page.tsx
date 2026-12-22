@@ -210,12 +210,6 @@ export function ChannelCatalogPage() {
               ))}
             </div>
           )}
-          {!loading && !error && channels.length > 0 && (
-            <div className="text-muted-foreground flex items-start gap-2 rounded-lg border border-dashed px-3 py-2.5 text-xs leading-5">
-              <IconAlertTriangle className="mt-0.5 size-4 shrink-0 text-amber-500" aria-hidden="true" />
-              <span>{t("channels.catalog.truthNotice")}</span>
-            </div>
-          )}
         </div>
       </div>
     </div>
@@ -914,8 +908,7 @@ export function ChannelConfigPage({ channelName }: ChannelConfigPageProps) {
               <ConfigChangeNotice
                 kind="save"
                 title={t("common.saveChangesTitle")}
-                description={t("channels.page.savePrompt")}
-              />
+                  />
             )}
 
           </div>

@@ -44,9 +44,15 @@ function resolveCollisions(
     const rect: LayoutRect = { ...position, ...size }
     if (!node.hasManualPosition) {
       let guard = 0
-      while (placed.some((other) => overlaps(rect, other)) && guard < nodes.length * 4 + 8) {
-        const blockers = placed.filter((other) => overlaps(rect, other))
-        const nextY = Math.max(...blockers.map((blocker) => blocker.y + blocker.height + NODE_COLLISION_GAP))
+      while (guard < nodes.length * 4 + 8) {
+        let nextY = -Infinity
+        for (const other of placed) {
+          if (overlaps(rect, other)) {
+            const candidateY = other.y + other.height + NODE_COLLISION_GAP
+            if (candidateY > nextY) nextY = candidateY
+          }
+        }
+        if (nextY === -Infinity) break
         rect.y = nextY
         guard += 1
       }

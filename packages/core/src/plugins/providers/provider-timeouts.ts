@@ -39,12 +39,12 @@ export interface ResolveProviderTimeoutsInput {
 }
 
 export const LOCAL_CONNECT_TIMEOUT_MS = 5_000;
-export const LOCAL_FIRST_TOKEN_TIMEOUT_MS = 1_800_000;
+export const LOCAL_FIRST_TOKEN_TIMEOUT_MS = 120_000;
 export const LOCAL_IDLE_TIMEOUT_MS = 60_000;
 /** Cap for a non-stream local request (only reached when a server rejects streaming). */
-export const LOCAL_NON_STREAM_TOTAL_MS = 1_800_000;
-export const REMOTE_CONNECT_TIMEOUT_MS = 30_000;
-export const REMOTE_TIMEOUT_MS = 120_000;
+export const LOCAL_NON_STREAM_TOTAL_MS = 180_000;
+export const REMOTE_CONNECT_TIMEOUT_MS = 10_000;
+export const REMOTE_TIMEOUT_MS = 45_000;
 /** Upper bounds: scaling and prefill estimates never make a wait unbounded. */
 export const MAX_FIRST_TOKEN_TIMEOUT_MS = 3_600_000;
 export const MAX_IDLE_TIMEOUT_MS = 300_000;

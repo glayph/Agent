@@ -1011,7 +1011,6 @@ export function ActivityView() {
       {(activeSection === "all" || activeSection === "automation") && (
       <>
       <Card title="Event triggers">
-        <p className="text-muted-foreground mb-3 text-xs">Create and manage event-driven tasks. The event name must match an event emitted by a connected integration or webhook.</p>
         {triggerError && <p role="alert" className="text-destructive mb-2 text-xs">{triggerError}</p>}
         <form className="mb-4 grid grid-cols-1 gap-2 md:grid-cols-2" onSubmit={handleCreateTrigger}>
           <label className="flex flex-col gap-1 text-xs">Event name<input required maxLength={180} value={triggerName} onChange={(event) => setTriggerName(event.target.value)} className="border-border bg-background rounded-md border px-2.5 py-2 text-sm" placeholder="webhook:deployment-finished" /></label>

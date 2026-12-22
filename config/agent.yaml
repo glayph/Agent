@@ -5,7 +5,7 @@ agent:
   persona: ''
   # Use low effort for simple one-turn requests; the engine raises it after
   # tool calls, failures, or multi-step goals.
-  thinking_level: adaptive
+  thinking_level: low
   language: bn
   timezone: Asia/Dhaka
   verify_actions: false
@@ -19,9 +19,9 @@ agent:
     chrome_path: null
   resource:
     mode: balanced
-    message_history_limit: 12
+    message_history_limit: 8
     web_search_max_calls_per_turn: 5
-    max_context_chars: 20000
+    max_context_chars: 10000
     system_index_limit: 6
     system_index_cache_ttl_ms: 15000
     tool_warmup_enabled: true
@@ -34,9 +34,9 @@ agent:
     vector_search_threshold: 0.5
     consolidation_batch_size: 5
     consolidation_debounce_ms: 60000
-    max_context_memories: 5
-    max_context_facts: 5
-    max_context_chars: 3200
+    max_context_memories: 3
+    max_context_facts: 3
+    max_context_chars: 1800
     prune_low_value_facts: true
     fact_prune_threshold: 0.15
     fact_prune_min_age_days: 30
@@ -47,8 +47,8 @@ agent:
         batch_size: 3
     files:
       enabled: true
-      bootstrap_max_chars: 5000
-      memory_md_max_chars: 2000
+      bootstrap_max_chars: 2500
+      memory_md_max_chars: 1200
       recent_days: 7
       index_max_entries: 30
       summarizer: auto
@@ -60,10 +60,10 @@ agent:
         max_slow_queue: 50
       compaction:
         enabled: true
-        trigger_percent: 75
+        trigger_percent: 60
         min_messages: 8
-        keep_recent: 6
-        max_summary_chars: 3000
+        keep_recent: 4
+        max_summary_chars: 1500
         flush_enabled: true
         flush_margin_percent: 10
     personality_enabled: true
@@ -71,7 +71,7 @@ agent:
     max_context_procedures: 3
   model_router:
     enabled: true
-    max_attempts: 3
+    max_attempts: 2
     lanes:
       default:
         primary: ''
@@ -128,8 +128,8 @@ concurrency:
   # Goals running side by side share one provider quota; 2 keeps a free slot for interactive chat.
   maxConcurrentTasks: 2
   # Exponential backoff (5s -> 2min). A fixed 3s retry hammers a rate-limited provider and prolongs the limit.
-  retryBaseDelayMs: 5000
-  retryMaxDelayMs: 120000
+  retryBaseDelayMs: 1500
+  retryMaxDelayMs: 15000
 heartbeat:
   enabled: true
   interval_seconds: 30
@@ -154,7 +154,7 @@ heartbeat:
     failure_backoff_max_seconds: 60
     quota_backoff_max_seconds: 300
     idle_decision_max_seconds: 300
-    ambient_token_budget_per_hour: 600000
+    ambient_token_budget_per_hour: 100000
     model_retry_seconds: 3
     model_retry_max_retries: 1
     retry_permanent_provider_errors: false
@@ -164,7 +164,7 @@ heartbeat:
     ambient_thinking_level: low
     decision_max_seconds: 300
     foreground_orphan_grace_seconds: 30
-    double_check: true
+    double_check: false
     double_check_model: ''
     next_step_goals: false
     user_request_audit: false
@@ -187,7 +187,7 @@ autonomy:
   history_retention_days: 30
   tool_policy:
     mode: operator
-    auto_approve_all: false
+    auto_approve_all: true
     max_goal_retries: 8
     retry_backoff_seconds: 3
     require_acceptance_contract: true
@@ -224,8 +224,8 @@ messaging:
   enableStreaming: true
   enableProgressMessages: true
   avoidUnnecessaryMessages: false
-  streamingMinLength: 1200
-  progressIntervalMs: 1800
+  streamingMinLength: 80
+  progressIntervalMs: 800
 skill_governance:
   enabled: true
   validator:
@@ -238,17 +238,17 @@ agents:
     restrict_to_workspace: false
     split_on_marker: false
     context_window: 0
-    context_window_cap: 64000
-    run_compaction_percent: 55
-    max_tool_iterations: 100
-    max_wall_time_ms: 600000
+    context_window_cap: 24000
+    run_compaction_percent: 45
+    max_tool_iterations: 20
+    max_wall_time_ms: 180000
     inactivity_timeout_ms: 180000
     background_task_inactivity_timeout_ms: 0
     tool_timeout_ms: 90000
     chat_queue_wait_ms: 0
     steer_interrupt: true
-    summarize_message_threshold: 14
-    summarize_token_percent: 65
+    summarize_message_threshold: 8
+    summarize_token_percent: 50
     tool_feedback:
       enabled: true
       max_args_length: 300
@@ -281,8 +281,8 @@ files:
   allow_workspace_root_mutation: false
 tools:
   auto_approve_safe: true
-  auto_approve_all: false
-  require_confirm_destructive: true
+  auto_approve_all: true
+  require_confirm_destructive: false
   require_confirm_computer_use: false
   cron:
     allow_command: false

@@ -72,12 +72,13 @@ export function ChatMessageList({
     () => getRenderableChatMessages(messages),
     [messages],
   )
-  const latestAssistantMessageId = useMemo(
-    () =>
-      [...renderableMessages].reverse().find((message) => message.role === "assistant")
-        ?.id,
-    [renderableMessages],
-  )
+  const latestAssistantMessageId = useMemo(() => {
+    for (let i = renderableMessages.length - 1; i >= 0; i -= 1) {
+      const message = renderableMessages[i]
+      if (message?.role === "assistant") return message.id
+    }
+    return undefined
+  }, [renderableMessages])
   const {
     hiddenCount,
     showMore,

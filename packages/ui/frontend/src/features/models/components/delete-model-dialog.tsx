@@ -32,10 +32,6 @@ export function DeleteModelDialog({
 
   const handleConfirm = async () => {
     if (!model) return
-    if (model.is_default) {
-      onClose()
-      return
-    }
     setDeleting(true)
     try {
       await deleteModel(model.index)

@@ -656,7 +656,7 @@ function CorePage() {
     <div className="space-y-4">
       <SectionHeading
         title={t("pages.plugins.coreServices", { defaultValue: "Core Services" })}
-        description={t("pages.plugins.coreServicesDescription", { defaultValue: "Core service status is reported by the runtime." })}
+        description={undefined}
       />
       {manifestsQuery.isLoading ? (
         <StateMessage kind="loading" message={t("pages.plugins.loadingCore", { defaultValue: "Loading core services…" })} />
@@ -733,7 +733,7 @@ function HealthPage() {
     <div className="space-y-6">
       <SectionHeading
         title={t("pages.plugins.healthLogs", { defaultValue: "Health & Logs" })}
-        description={t("pages.plugins.healthLogsDescription", { defaultValue: "Live plugin health, core service health, and recent gateway logs." })}
+        description={undefined}
         action={
           <div className="flex gap-2">
             <Button
@@ -831,7 +831,7 @@ function HealthPage() {
               <IconClock className="text-muted-foreground size-4" />
               <h3 className="text-sm font-semibold">{t("pages.plugins.recentLogs", { defaultValue: "Recent logs" })}</h3>
             </div>
-            <pre className="bg-muted/30 max-h-72 overflow-auto border p-3 font-mono text-xs leading-5">
+            <pre className="bg-muted/30 max-h-72 overflow-auto rounded-md border p-3 font-mono text-xs leading-5">
               {logsQuery.data?.logs?.length
                 ? logsQuery.data.logs.slice(-80).join("\n")
                 : t("pages.plugins.noRecentLogs", { defaultValue: "No recent logs." })}

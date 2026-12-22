@@ -31,7 +31,7 @@ export function withMikiAgentLayer(
     label: "Miki",
     iconKey: "agent",
     displayName: "Miki",
-    status: "running",
+    status: activeOnly.length > 0 ? "running" : "completed",
     level: 0,
     parallel: false,
     createdAt: now,

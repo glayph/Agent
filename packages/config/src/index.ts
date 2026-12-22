@@ -352,7 +352,6 @@ export function loadConfiguredSecretsIntoEnv(
 ): void {
   if (workspaceDir) {
     loadWorkspaceVaultSecretsIntoEnv({ workspaceDir });
-    return;
   }
   loadPersistentSecrets(undefined);
   for (const [k, v] of secretStore) {
@@ -367,7 +366,6 @@ export function loadVaultSecretsIntoEnv(
 ): void {
   if (workspaceDir) {
     loadWorkspaceVaultSecretsIntoEnv({ workspaceDir });
-    return;
   }
   loadConfiguredSecretsIntoEnv();
 }

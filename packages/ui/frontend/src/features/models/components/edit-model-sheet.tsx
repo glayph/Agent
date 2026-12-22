@@ -19,8 +19,10 @@ import { showSaveSuccessOrRestartToast } from "@/lib/restart-required"
 import {
   AdvancedSection,
   Field,
+  KeyInput,
   SwitchCardField,
 } from "@/shared/forms/shared-form"
+import { maskedSecretPlaceholder } from "@/shared/forms/secret-placeholder"
 import { Badge } from "@/shared/ui/badge"
 import { Button } from "@/shared/ui/button"
 import { Input } from "@/shared/ui/input"
@@ -344,7 +346,6 @@ export function EditModelSheet({
   )
     .trim()
     .toLowerCase()
-    "https://api.example.com/v1"
   const effectiveApiBase = getEffectiveAPIBase(
     form.provider,
     form.apiBase,
@@ -407,7 +408,7 @@ export function EditModelSheet({
         api_base: submittedApiBase,
         // Blank means “leave the existing secret unchanged”; a new value is
         // sent only when the user actually entered one.
-        ...(form.apiKey.trim() && form.apiKey.trim() !== savedApiKey
+        ...(form.apiKey.trim() && form.apiKey.trim() !== savedApiKey.trim()
           ? { api_key: form.apiKey.trim() }
           : model.api_key_set && savedApiKey && form.apiKey.trim() === ""
             ? { clear_api_key: true }
@@ -567,6 +568,44 @@ export function EditModelSheet({
                     </Button>
                   )}
                 </div>
+              </Field>
+
+              {effectiveAuthMethod !== "oauth" && (
+                <Field label={t("models.field.apiKey")}>
+                  <KeyInput
+                    name="api_key"
+                    value={form.apiKey}
+                    onChange={(value) => {
+                      if (error) setError("")
+                      setForm((f) => ({ ...f, apiKey: value }))
+                    }}
+                    placeholder={
+                      model?.api_key_set
+                        ? maskedSecretPlaceholder(
+                            "saved",
+                            t("models.field.apiKeyPlaceholder"),
+                          )
+                        : t("models.field.apiKeyPlaceholder")
+                    }
+                    autoComplete="off"
+                  />
+                </Field>
+              )}
+
+              <Field label={t("models.field.apiBase")}>
+                <Input
+                  name="api_base"
+                  value={form.apiBase}
+                  onChange={setField("apiBase")}
+                  placeholder={
+                    getProviderDefaultAPIBase(form.provider, providerOptions) ||
+                    "https://api.example.com/v1"
+                  }
+                  type="url"
+                  inputMode="url"
+                  autoComplete="off"
+                  disabled={effectiveAuthMethod === "oauth"}
+                />
               </Field>
 
               <AdvancedSection>

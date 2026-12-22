@@ -40,7 +40,7 @@ interface UseAddModelSubmitOptions {
 }
 
 function parseJsonField<T>(raw: string): T | undefined {
-  return raw.trim() ? (JSON.parse(raw.trim()) as T) : ({} as T)
+  return raw.trim() ? (JSON.parse(raw.trim()) as T) : undefined
 }
 
 /**

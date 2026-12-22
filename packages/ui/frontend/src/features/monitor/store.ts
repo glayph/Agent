@@ -262,6 +262,9 @@ function readMonitorHistory(): MonitorState {
 }
 
 function persistMonitorHistory(state: MonitorState) {
+  // Server-backed monitor history is authoritative; skip synchronous localStorage thrashing on every tick.
+  void state
+  return
   if (typeof window === "undefined") return
   try {
     window.localStorage.setItem(MONITOR_HISTORY_STORAGE_KEY, serializeMonitorHistory(state))
@@ -288,7 +291,14 @@ export function updateMonitorStore(
   const patch = typeof updater === "function" ? updater(prev) : updater
   const next: MonitorState = { ...prev, ...patch }
   store.set(monitorAtom, next)
-  persistMonitorHistory(next)
+  if (
+    next.runs !== prev.runs ||
+    next.nodes !== prev.nodes ||
+    next.edges !== prev.edges ||
+    next.nextCursor !== prev.nextCursor
+  ) {
+    persistMonitorHistory(next)
+  }
 }
 
 
@@ -418,7 +428,7 @@ export function removeMonitorNode(nodeId: string) {
       const child = remainingNodes[childEdge.target]
       if (!child || child.status === "completed" || child.status === "failed") continue
       for (const parentId of anchors) {
-        const id = `display:${parentId}->${child.id}`
+        const id = `${parentId}->${child.id}`
         remainingEdges[id] = { id, source: parentId, target: child.id, runId: node.runId, animated: child.status === "running" || child.status === "retrying", displayOnly: true }
       }
     }

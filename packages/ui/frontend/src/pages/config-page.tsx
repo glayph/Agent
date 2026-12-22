@@ -953,8 +953,7 @@ function ConfigFormView() {
               <ConfigChangeNotice
                 kind="save"
                 title={t("common.saveChangesTitle")}
-                description={t("pages.config.unsaved_changes")}
-              />
+                />
             </div>
             {actionButtons}
           </div>

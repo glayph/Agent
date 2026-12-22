@@ -76,7 +76,7 @@ export function DetailSheet({
       >
         <SheetHeader className="bg-muted/10 border-b px-6 py-6">
           <div className="flex items-center gap-3">
-            <div className="bg-primary/10 string-1 ring-primary/20 text-primary flex size-10 items-center justify-center rounded-xl">
+            <div className="bg-primary/10 ring-1 ring-primary/20 text-primary flex size-10 items-center justify-center rounded-xl">
               {activeSkillDetail?.origin_kind === "builtin" ? (
                 <IconSparkles className="size-5" />
               ) : activeSkillDetail?.registry_name ? (
@@ -98,7 +98,7 @@ export function DetailSheet({
           </div>
         </SheetHeader>
 
-        <div className="flex-1 overflow-x-hidden overflow-y-scroll px-6 py-6">
+        <div className="flex-1 overflow-x-hidden overflow-y-auto px-6 py-6">
           {isLoading ? (
             <div className="space-y-6">
               <Skeleton className="h-6 w-48" />
