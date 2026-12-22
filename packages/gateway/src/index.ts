@@ -858,7 +858,7 @@ app.get("/api/models", (_req, res) => {
 const providerModelIds = async (base: string, key: string, provider = "openai"): Promise<string[] | undefined> => {
   if (!base) return undefined
   try {
-    const response = await safeProviderFetch(`${base.replace(/\/+$/, "")}/models`, { headers: key ? { Authorization: `Bearer ${key}` } : {}, signal: AbortSignal.timeout(8_000) }, { allowPrivateNetwork: /^https?:\/\/(127\.0\.1|localhost|\[::1\])(?::|\/|$)/i.test(base), timeoutMs: 8_000 })
+    const response = await safeProviderFetch(`${base.replace(/\/+$/, "")}/models`, { headers: key ? { Authorization: `Bearer ${key}` } : {}, signal: AbortSignal.timeout(8_000) }, { allowPrivateNetwork: /^https?:\/\/(127\.0\.0\.1|localhost|\[::1\])(?::|\/|$)/i.test(base), timeoutMs: 8_000 })
     if (!response.ok) return undefined
     const body = await response.json().catch(() => ({})) as { data?: Array<{ id?: unknown }>; models?: Array<{ name?: unknown }> }
     const ids = [
@@ -994,13 +994,20 @@ app.get("/api/models/:index/secret", requireAuth, (req, res) => {
 })
 app.delete("/api/models/:index", (req, res) => {
   const id = Number(req.params.index)
-  const result = db.prepare("DELETE FROM model_configs WHERE id=?").run(id)
+  const result = db.transaction(() => {
+    const deleted = db.prepare("DELETE FROM model_configs WHERE id=?").run(id)
+    if (!deleted.changes) return deleted
+    const remaining = storedModels()
+    if (remaining.length && !remaining.some((row) => row.is_default)) {
+      db.prepare("UPDATE model_configs SET is_default=1,updated_at=? WHERE id=?").run(now(), remaining[0].id)
+    }
+    return deleted
+  })()
   if (!result.changes) return res.status(404).json({ error: "Model not found" })
   try { modelSecrets().delete(modelSecretRef(id)) } catch (error) {
     console.warn(`[miki] orphaned model secret cleanup deferred for model ${id}: ${error instanceof Error ? error.message : "vault error"}`)
   }
   modelConfigVersion += 1
-  const remaining = storedModels(); if (remaining.length && !remaining.some((row) => row.is_default)) db.prepare("UPDATE model_configs SET is_default=1 WHERE id=?").run(remaining[0].id)
   autonomy.wake({ forceAmbient: true })
   return res.json({ status: "deleted", index: id, ...modelMutationState() })
 })
@@ -1109,7 +1116,7 @@ app.post("/api/models/fetch", async (req, res) => {
   if (credentialError) return res.status(400).json({ error: credentialError, error_category: "provider_credential_origin", provider })
   if (!key && !keyOptional) return res.status(400).json({ error: `API key is required for provider '${provider}'.`, error_category: "provider_api_key", provider })
   try {
-    const response = await safeProviderFetch(`${base}/models`, { headers: key ? { Authorization: `Bearer ${key}` } : {}, signal: AbortSignal.timeout(30_000) }, { allowPrivateNetwork: /^https?:\/\/(127\.0\.1|localhost|\[::1\])(?::|\/|$)/i.test(base), timeoutMs: 30_000 })
+    const response = await safeProviderFetch(`${base}/models`, { headers: key ? { Authorization: `Bearer ${key}` } : {}, signal: AbortSignal.timeout(30_000) }, { allowPrivateNetwork: /^https?:\/\/(127\.0\.0\.1|localhost|\[::1\])(?::|\/|$)/i.test(base), timeoutMs: 30_000 })
     const body = await response.json().catch(() => ({})) as { data?: Array<{ id: string; owned_by?: string; [key: string]: unknown }>; error?: { message?: string } }
     if (!response.ok) throw new ProviderRequestError(body.error?.message || `Model provider returned HTTP ${response.status}`, "upstream_provider_error", provider, response.status)
     const models = Array.isArray(body.data) ? body.data : []
@@ -2781,7 +2788,7 @@ async function completeWithProviderResult(messages: { role: string; content: str
         ...(tools?.length ? { tools, tool_choice: "required" } : {}),
       }),
       signal: AbortSignal.timeout(30_000),
-    }, { allowPrivateNetwork: /^https?:\/\/(127\.0\.1|localhost|\[::1\])(?::|\/|$)/i.test(base), timeoutMs: 30_000 })
+    }, { allowPrivateNetwork: /^https?:\/\/(127\.0\.0\.1|localhost|\[::1\])(?::|\/|$)/i.test(base), timeoutMs: 30_000 })
   } catch (error) {
     throw new ProviderRequestError(`Unable to reach provider '${provider}': ${sanitizeProviderFailure(error instanceof Error ? error.message : String(error), [key, base])}`, "provider_network", provider, undefined, undefined, undefined, [key, base])
   }

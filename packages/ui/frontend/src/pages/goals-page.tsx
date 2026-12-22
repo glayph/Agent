@@ -23,6 +23,7 @@ export function GoalsPage() {
     queryKey: ["goals"],
     queryFn: fetchGoals,
     refetchInterval: 10_000,
+    refetchIntervalInBackground: false,
   })
 
   const createMutation = useMutation({
@@ -93,11 +94,6 @@ export function GoalsPage() {
                 <IconTarget className="size-4" />
                 {t("pages.goals.createTitle", { defaultValue: "Create Autonomous Goal" })}
               </CardTitle>
-              <CardDescription>
-                {t("pages.goals.description", {
-                  defaultValue: "Create and monitor persistent autonomous goals tracked by GoalStore and AutonomousSupervisor.",
-                })}
-              </CardDescription>
             </CardHeader>
             <CardContent>
               <form onSubmit={handleSubmit} className="space-y-4">

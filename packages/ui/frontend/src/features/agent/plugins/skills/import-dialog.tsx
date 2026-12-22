@@ -65,9 +65,6 @@ export function ImportDialog({
             <DialogTitle className="text-lg font-semibold tracking-tight">
               {t("pages.agent.skills.dropzone_title")}
             </DialogTitle>
-            <DialogDescription className="text-muted-foreground text-sm">
-              {t("pages.agent.skills.dropzone_description")}
-            </DialogDescription>
           </DialogHeader>
         </div>
 

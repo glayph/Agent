@@ -256,8 +256,7 @@ export function RawConfigPage() {
                 <ConfigChangeNotice
                   kind="save"
                   title={t("common.saveChangesTitle")}
-                  description={t("pages.config.unsaved_changes")}
-                  className="shrink-0"
+                        className="shrink-0"
                 />
               )}
               {statusMessage && (
@@ -290,7 +289,7 @@ export function RawConfigPage() {
                   autoComplete="off"
                   spellCheck={false}
                   wrap="off"
-                  className="h-full min-h-0 resize-none overflow-auto border-0 bg-transparent px-4 py-3 font-mono text-sm [overflow-wrap:normal] whitespace-pre shadow-none focus-visible:ring-0"
+                  className="h-full min-h-0 resize-none overflow-auto border-0 bg-transparent px-4 py-3 font-mono text-sm [overflow-wrap:normal] whitespace-pre shadow-none focus-visible:ring-1"
                   placeholder={t("pages.config.json_placeholder")}
                 />
               </div>

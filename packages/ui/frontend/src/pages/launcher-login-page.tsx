@@ -177,7 +177,7 @@ export function LauncherLoginPage() {
                   }
                   aria-pressed={showPassword}
                 >
-                  {showPassword ? <IconEyeOff /> : <IconEye />}
+                  {showPassword ? <IconEyeOff className="size-4" /> : <IconEye className="size-4" />}
                 </button>
               </div>
             </div>

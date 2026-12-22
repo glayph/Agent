@@ -416,23 +416,19 @@ export function MemoryPage() {
               <Metric
                 label={t("pages.memory.metrics.chunks", { defaultValue: "Chunks" })}
                 value={stats?.chunks ?? 0}
-                detail={t("pages.memory.metrics.chunks_detail", { defaultValue: "Active selective records" })}
-              />
+                    />
               <Metric
                 label={t("pages.memory.metrics.postings", { defaultValue: "Postings" })}
                 value={stats?.postings ?? 0}
-                detail={t("pages.memory.metrics.postings_detail", { defaultValue: "Inverted index entries" })}
-              />
+                    />
               <Metric
                 label={t("pages.memory.metrics.edges", { defaultValue: "Graph edges" })}
                 value={stats?.edges ?? 0}
-                detail={t("pages.memory.metrics.edges_detail", { defaultValue: "Bounded traversal links" })}
-              />
+                    />
               <Metric
                 label={t("pages.memory.metrics.retrievals", { defaultValue: "Retrievals" })}
                 value={stats?.retrievals ?? 0}
-                detail={t("pages.memory.metrics.retrievals_detail", { defaultValue: "Diagnostic traces" })}
-              />
+                    />
             </div>
 
             <div className="inline-flex flex-wrap items-center gap-1 rounded-full border border-[var(--topbar-border)] bg-[var(--topbar-control-bg)] p-1" role="tablist" aria-label={t("pages.memory.sectionsLabel", { defaultValue: "Memory sections" })}>

@@ -136,6 +136,10 @@ export function AddModelSheet({
     if (!open) return
     setForm(EMPTY_ADD_FORM)
     setSetAsDefault(false)
+    setMoreOpen(false)
+    setFetchOpen(false)
+    setTestOpen(false)
+    setFilePickerKind(null)
     resetValidation()
     resetSelectionAll()
     resetSubmit()

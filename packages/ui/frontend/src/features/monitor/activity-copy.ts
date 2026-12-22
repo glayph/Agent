@@ -11,7 +11,7 @@ const TYPE_LABEL: Record<MonitorNodeType, string> = {
   plugin: "Plugin",
   file: "File",
   command: "Command",
-  pattern: "Workflow",
+  pattern: "Working Pattern",
   system: "System",
   browser: "Browser",
   computer: "Computer",

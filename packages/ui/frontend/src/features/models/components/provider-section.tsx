@@ -44,18 +44,6 @@ export function ProviderSection({
           <span className="text-foreground truncate text-sm font-semibold">
             {provider.label}
           </span>
-          {provider.plugin && (
-            <span
-              className="text-muted-foreground bg-muted/45 hidden shrink-0 rounded px-1.5 py-0.5 text-[10px] leading-none sm:inline"
-              title={
-                provider.plugin.reason ||
-                `${provider.plugin.display_name} provider plugin`
-              }
-            >
-              {provider.plugin.id} v{provider.plugin.version} ·{" "}
-              {provider.plugin.readiness}
-            </span>
-          )}
           <span className="text-muted-foreground bg-muted/60 shrink-0 rounded px-1.5 py-0.5 text-[11px] leading-none">
             {models.length}
           </span>
@@ -76,7 +64,7 @@ export function ProviderSection({
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-3">
             {models.map((model) => (
               <ModelCard
-                key={model.model_name}
+                key={model.index}
                 model={model}
                 onEdit={onEdit}
                 onSetDefault={onSetDefault}

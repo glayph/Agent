@@ -92,6 +92,7 @@ function measureAudioDuration(file: Blob): Promise<number | undefined> {
       settled = true
       URL.revokeObjectURL(url)
       audio.remove()
+      window.clearTimeout(timeoutId)
       resolve(value)
     }
     audio.preload = "metadata"
@@ -102,7 +103,7 @@ function measureAudioDuration(file: Blob): Promise<number | undefined> {
       finish(duration)
     }
     audio.onerror = () => finish(undefined)
-    window.setTimeout(() => finish(undefined), 4000)
+    const timeoutId = window.setTimeout(() => finish(undefined), 4000)
     audio.src = url
   })
 }

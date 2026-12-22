@@ -1,36 +1,62 @@
 import {
   IconAlertTriangle,
   IconCheck,
+  IconClock,
+  IconEyeCheck,
   IconLoader2,
   IconRefresh,
 } from "@tabler/icons-react"
+import { memo } from "react"
 
-import { STATUS_COLOR } from "@/features/monitor/node-visuals.constants"
-import type { MonitorNodeStatus } from "@/features/monitor/store"
+import { NODE_ICON_REGISTRY, NODE_TYPE_ICON } from "./node-visuals.constants"
+import type { MonitorNodeStatus, MonitorNodeType } from "./store"
 
-export function StatusIcon({
+export const StatusIcon = memo(function StatusIcon({
   status,
-  size = 14,
+  className = "size-3.5",
 }: {
   status: MonitorNodeStatus
-  size?: number
+  className?: string
 }) {
-  const color = STATUS_COLOR[status]
-  if (status === "running") {
-    return (
-      <IconLoader2 size={size} className="animate-spin" style={{ color }} />
-    )
+  switch (status) {
+    case "running":
+      return (
+        <IconLoader2
+          className={`${className} motion-safe:animate-spin`}
+          aria-hidden="true"
+        />
+      )
+    case "retrying":
+      return (
+        <IconRefresh
+          className={`${className} motion-safe:animate-spin`}
+          aria-hidden="true"
+        />
+      )
+    case "completed":
+      return <IconCheck className={className} aria-hidden="true" />
+    case "failed":
+      return <IconAlertTriangle className={className} aria-hidden="true" />
+    case "needs_review":
+      return <IconEyeCheck className={className} aria-hidden="true" />
+    case "pending":
+    default:
+      return <IconClock className={className} aria-hidden="true" />
   }
-  if (status === "retrying") {
-    return (
-      <IconRefresh size={size} className="animate-spin" style={{ color }} />
-    )
-  }
-  if (status === "completed") {
-    return <IconCheck size={size} style={{ color }} />
-  }
-  if (status === "failed") {
-    return <IconAlertTriangle size={size} style={{ color }} />
-  }
-  return <span className="size-2 rounded-full" style={{ background: color }} />
-}
+})
+
+export const NodeTypeIcon = memo(function NodeTypeIcon({
+  type,
+  iconKey,
+  className = "size-4",
+}: {
+  type: MonitorNodeType
+  iconKey?: string
+  className?: string
+}) {
+  const Icon =
+    (iconKey && NODE_ICON_REGISTRY[iconKey]) ||
+    NODE_TYPE_ICON[type] ||
+    NODE_TYPE_ICON.tool
+  return <Icon className={className} aria-hidden="true" />
+})

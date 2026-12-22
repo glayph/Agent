@@ -1481,7 +1481,7 @@ function ImagePreview({ path }: { path: string }) {
       height={720}
       loading="lazy"
       decoding="async"
-      className="aspect-video max-h-full max-w-full object-contain"
+      className="max-h-full max-w-full object-contain"
     />
   )
 }
@@ -1578,7 +1578,10 @@ function FilePage({
 
   if (!file) return null
 
-  const richPreview = RichTextPreview({ path, content: draft, kind })
+  const supportsRichPreview = kind === "markdown" || kind === "csv" || kind === "json"
+  const richPreview = supportsRichPreview && viewMode === "preview"
+    ? <RichTextPreview path={path} content={draft} kind={kind} />
+    : null
   const showPreview = Boolean(richPreview && viewMode === "preview")
 
   return (
@@ -1586,10 +1589,10 @@ function FilePage({
       <div className="border-border text-muted-foreground flex h-10 shrink-0 items-center justify-between border-b px-4 text-xs">
         <span>
           {formatFileSize(file.sizeBytes)}
-          {richPreview ? ` / ${t("drive.preview.kind", { kind })}` : ""}
+          {supportsRichPreview ? ` / ${t("drive.preview.kind", { kind })}` : ""}
         </span>
         <div className="flex items-center gap-2">
-          {richPreview && (
+          {supportsRichPreview && (
             <div className="border-border bg-muted/40 flex h-8 overflow-hidden rounded-md border p-0.5">
               <button
                 type="button"
@@ -1773,6 +1776,7 @@ export function DrivePage() {
     if (page.kind !== "system") return
 
     const interval = window.setInterval(() => {
+      if (document.visibilityState !== "visible") return
       getFileRoots()
         .then((response) => setRoots(response.roots))
         .catch((err) => setError(errorMessage(err)))
@@ -2701,13 +2705,10 @@ export function DrivePage() {
           }
         }}
       >
-        <DialogContent>
+        <DialogContent aria-describedby={undefined}>
           <form onSubmit={submitTextDialog} className="flex flex-col gap-5">
             <DialogHeader>
               <DialogTitle>{textDialogCopy?.title}</DialogTitle>
-              <DialogDescription>
-                {textDialogCopy?.description}
-              </DialogDescription>
             </DialogHeader>
             <div className="flex flex-col gap-2">
               <label

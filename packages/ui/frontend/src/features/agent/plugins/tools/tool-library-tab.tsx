@@ -82,15 +82,9 @@ export function ToolLibraryTab({
     <div className="animate-in fade-in slide-in-from-bottom-2 space-y-12 duration-500">
       <div className="flex flex-col gap-6 pt-2 sm:flex-row sm:items-end sm:justify-between">
         <div className="hidden max-w-sm space-y-2 md:block">
-          <h1 className="text-foreground/90 text-2xl font-semibold tracking-tight">
+          <h2 className="text-foreground/90 text-2xl font-semibold tracking-tight">
             {t("pages.agent.tools.library_title", "Tool Library")}
-          </h1>
-          <p className="text-muted-foreground/80 text-[14px] leading-relaxed">
-            {t(
-              "pages.agent.tools.library_description",
-              "Browse and manage the toolset available to your AI agents.",
-            )}
-          </p>
+          </h2>
         </div>
 
         <div className="flex w-full flex-col gap-3 sm:flex-row sm:items-center md:w-auto">

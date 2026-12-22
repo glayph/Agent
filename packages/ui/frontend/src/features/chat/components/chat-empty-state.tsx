@@ -60,9 +60,6 @@ export function ChatEmptyState({
           <h3 className="text-foreground text-[14px] leading-5 font-semibold">
             {title}
           </h3>
-          <p className="text-muted-foreground mt-1 max-w-[30rem] text-[13px] leading-5 text-pretty">
-            {description}
-          </p>
         </div>
       </div>
       {action && <div className="pl-11 sm:pl-0">{action}</div>}

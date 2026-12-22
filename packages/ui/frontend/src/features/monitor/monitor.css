@@ -116,3 +116,23 @@
 .agent-monitor-flow .react-flow__attribution {
   display: none;
 }
+
+/* Optimized pure-CSS monitor animations (zero JS/SMIL overhead) */
+@keyframes monitor-edge-flow {
+  to {
+    stroke-dashoffset: -12;
+  }
+}
+
+.agent-monitor-flow .monitor-edge-active {
+  stroke-dasharray: 6 6;
+  animation: monitor-edge-flow 0.9s linear infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .agent-monitor-flow *,
+  .agent-monitor-flow .monitor-edge-active {
+    animation: none !important;
+    transition: none !important;
+  }
+}

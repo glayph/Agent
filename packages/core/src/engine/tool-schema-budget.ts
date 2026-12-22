@@ -3,7 +3,7 @@
  * while still giving enough detail for accurate tool selection.
  */
 export function resolveToolSchemaDescriptionLimit(contextWindowTokens?: number): number {
-  if (contextWindowTokens === undefined || !Number.isFinite(contextWindowTokens)) return 800;
+  if (contextWindowTokens === undefined || !Number.isFinite(contextWindowTokens)) return 400;
   const normalized = Math.max(128, Math.floor(contextWindowTokens));
   return Math.max(240, Math.min(800, Math.floor(normalized * 0.04)));
 }

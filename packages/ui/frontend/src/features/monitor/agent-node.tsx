@@ -66,8 +66,8 @@ function AgentNodeInner({ data }: NodeProps) {
         transition={{ type: "spring", stiffness: 540, damping: 34, mass: 0.45 }}
         animate={monitorNodeMotionTarget(node.status, accent)}
         className={cn(
-          "monitor-node-surface will-change-transform overflow-hidden rounded-xl border select-none",
-          "font-mono",
+          "monitor-node-surface overflow-hidden rounded-xl border select-none",
+          "font-sans",
         )}
         style={{
           width:

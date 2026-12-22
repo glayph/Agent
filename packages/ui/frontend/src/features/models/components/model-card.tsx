@@ -55,12 +55,10 @@ export function ModelCard({
   const editLabel = t("models.action.edit")
   const deleteLabel = t("models.action.delete")
   const editDisabled = Boolean(model.is_virtual)
-  const deleteDisabledReason = model.is_default
-    ? t("models.action.deleteDisabled.isDefault")
-    : model.is_virtual
-      ? t("models.action.deleteDisabled.isVirtual")
-      : deleteLabel
-  const deleteDisabled = model.is_default || Boolean(model.is_virtual)
+  const deleteDisabledReason = model.is_virtual
+    ? t("models.action.deleteDisabled.isVirtual")
+    : deleteLabel
+  const deleteDisabled = Boolean(model.is_virtual)
   const statusDotClass = (() => {
     if (model.is_default && model.available) {
       return "bg-[#FFB45C] shadow-[0_0_0_2px_rgba(255,180,92,0.28)]"

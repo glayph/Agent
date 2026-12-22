@@ -368,7 +368,6 @@ export function HealthPage() {
 
             <SectionPanel
               title={t("pages.health.actions.title")}
-              description={t("pages.health.actions.description")}
             >
               <CompactActionRow className="justify-start border-t-0 bg-transparent p-0">
                 <Button
@@ -519,7 +518,7 @@ export function HealthPage() {
               </SectionPanel>
             </div>
 
-            <div className="grid gap-4 xl:grid-cols-3">
+            <div className="grid gap-4 xl:grid-cols-2">
               <SectionPanel
                 title={t("pages.health.sections.backups")}
               >

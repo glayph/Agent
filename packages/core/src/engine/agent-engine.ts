@@ -1634,7 +1634,7 @@ export class AgentEngine {
           const abortModelCall = () => activeCall.controller.abort();
           if (signal.aborted) abortModelCall();
           else signal.addEventListener("abort", abortModelCall, { once: true });
-          const streamIdleMs = Math.max(600_000, Number(request.timeoutMs ?? 0) || 600_000) * timeoutScale;
+          const streamIdleMs = Math.max(15_000, Number(request.timeoutMs ?? 0) || 120_000) * timeoutScale;
           const armIdleTimer = () => {
             if (idleTimer) clearTimeout(idleTimer);
             idleTimer = setTimeout(() => {

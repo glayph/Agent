@@ -355,12 +355,6 @@ export function PluginReadinessPanel({
               defaultValue: "Plugin Marketplace Readiness",
             })}
           </h2>
-          <p className="text-muted-foreground text-sm">
-            {t("pages.agent.skills.plugin_readiness.description", {
-              defaultValue:
-                "Verify installed plugin contracts, metadata, runtime policy, and onboarding gaps before publishing.",
-            })}
-          </p>
         </div>
         {generatedAt ? (
           <div className="text-muted-foreground text-xs">

@@ -103,7 +103,7 @@ export function FlowStatusPanel() {
       }
     >
       {loading && !flow ? (
-        <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-4">
+        <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-2">
           {Array.from({ length: 4 }).map((_, index) => (
             <Skeleton key={index} className="h-24 rounded-md" />
           ))}

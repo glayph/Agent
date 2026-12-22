@@ -164,7 +164,7 @@ export function LauncherSetupPage() {
                   aria-label={revealLabel}
                   aria-pressed={showPasswords}
                 >
-                  {showPasswords ? <IconEyeOff /> : <IconEye />}
+                  {showPasswords ? <IconEyeOff className="size-4" /> : <IconEye className="size-4" />}
                 </button>
               </div>
             </div>
@@ -192,7 +192,7 @@ export function LauncherSetupPage() {
                   aria-label={revealLabel}
                   aria-pressed={showPasswords}
                 >
-                  {showPasswords ? <IconEyeOff /> : <IconEye />}
+                  {showPasswords ? <IconEyeOff className="size-4" /> : <IconEye className="size-4" />}
                 </button>
               </div>
             </div>

@@ -220,7 +220,7 @@ function mapThinkingToReasoningEffort(level: unknown): string | undefined {
   const normalized = level.trim().toLowerCase();
   if (!normalized) return undefined;
   if (normalized === "off" || normalized === "none") return "none";
-  if (normalized === "adaptive" || normalized === "auto") return "medium";
+  if (normalized === "adaptive" || normalized === "auto") return "low";
   if (["minimal", "low", "medium", "high", "xhigh", "max"].includes(normalized)) return normalized;
   return undefined;
 }

@@ -25,9 +25,6 @@ export function ChannelSection({
   const heading = (
     <div className="space-y-1">
       <h2 className="text-sm font-semibold tracking-tight">{title}</h2>
-      {description && (
-        <p className="text-muted-foreground text-xs leading-5">{description}</p>
-      )}
     </div>
   )
 

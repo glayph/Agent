@@ -16,6 +16,8 @@ const NODE_EXIT_TRANSITION_MS = 800
 // look like active work for a minute.
 const RUN_EXIT_TRANSITION_MS = NODE_EXIT_TRANSITION_MS
 const cleanupTimers = new Map<string, ReturnType<typeof setTimeout>>()
+const VALID_NODE_STATUSES: MonitorNodeStatus[] = ["pending", "running", "retrying", "completed", "failed", "needs_review"]
+
 const terminalRunIds = new Set<string>()
 const terminalRunOrder: string[] = []
 const prunedNodeParents = new Map<string, { runId: string; parentIds: string[] }>()
@@ -145,8 +147,12 @@ function scheduleNodeCleanup(runId: string, nodeId: string) {
     if (!node || node.runId !== runId) return
     // A retry/recovery may re-emit the same logical node before this timer
     // fires. Never remove a node that has become active again.
-    if (node.status !== "completed" && node.status !== "failed") return
+    if (node.status !== "completed" && node.status !== "failed" && node.status !== "needs_review") return
     prunedNodeParents.set(nodeId, { runId, parentIds: node.parentNodeIds?.length ? [...node.parentNodeIds] : [`${runId}:root`] })
+    if (prunedNodeParents.size > 500) {
+      const oldest = prunedNodeParents.keys().next().value
+      if (oldest !== undefined) prunedNodeParents.delete(oldest)
+    }
     removeMonitorNode(nodeId)
     updateMonitorStore((prev) => ({ edges: rebuildRunEdges(runId, prev.nodes) }))
   }, NODE_EXIT_TRANSITION_MS)
@@ -230,8 +236,7 @@ export function handleMonitorMessage(message: mikiMessage) {
       const label = str(payload.label, "unknown")
       const level = num(payload.level, 0)
       const requestedStatus = str(payload.status)
-      const validStatuses: MonitorNodeStatus[] = ["pending", "running", "retrying", "completed", "failed", "needs_review"]
-      const status: MonitorNodeStatus = validStatuses.includes(requestedStatus as MonitorNodeStatus)
+      const status: MonitorNodeStatus = VALID_NODE_STATUSES.includes(requestedStatus as MonitorNodeStatus)
         ? requestedStatus as MonitorNodeStatus
         : "running"
       const explicitParents = safeParentIds(runId, nodeId, payload.parent_node_ids ?? payload.depends_on)
@@ -278,7 +283,7 @@ export function handleMonitorMessage(message: mikiMessage) {
           edges: nextEdges,
         }
       })
-      if (status === "completed" || status === "failed") scheduleNodeCleanup(runId, nodeId)
+      if (status === "completed" || status === "failed" || status === "needs_review") scheduleNodeCleanup(runId, nodeId)
       break
     }
 
@@ -286,7 +291,10 @@ export function handleMonitorMessage(message: mikiMessage) {
       const runId = str(payload.run_id)
       const nodeId = str(payload.node_id)
       if (!nodeId || (runId && terminalRunIds.has(runId))) break
-      const status = str(payload.status) as MonitorNodeStatus
+      const requestedStatus = str(payload.status)
+      const status: MonitorNodeStatus | undefined = VALID_NODE_STATUSES.includes(requestedStatus as MonitorNodeStatus)
+        ? requestedStatus as MonitorNodeStatus
+        : undefined
       if (status === "pending" || status === "running" || status === "retrying") {
         const existing = getMonitorState().nodes[nodeId]
         if (existing) clearNodeCleanup(existing.runId, nodeId)
@@ -314,7 +322,7 @@ export function handleMonitorMessage(message: mikiMessage) {
           edges: nextEdges,
         }
       })
-      if (status === "completed" || status === "failed") {
+      if (status === "completed" || status === "failed" || status === "needs_review") {
         const node = getMonitorState().nodes[nodeId]
         if (node) scheduleNodeCleanup(node.runId, nodeId)
       }

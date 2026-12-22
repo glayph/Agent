@@ -141,9 +141,6 @@ export function AgentDefaultsSection({
         <p className="text-[12px] leading-none font-semibold">{label}</p>
       </div>
       {select}
-      <p className="text-muted-foreground mt-1.5 text-[11px] leading-4">
-        {description}
-      </p>
       {allowList && <div className="mt-2">{allowList}</div>}
     </div>
   )
@@ -152,7 +149,6 @@ export function AgentDefaultsSection({
     <ConfigSectionCard title={t("pages.config.sections.agent")}>
       <Field
         label={t("pages.config.workspace")}
-        hint={t("pages.config.workspace_hint")}
         layout="setting-row"
       >
         <Input
@@ -164,7 +160,6 @@ export function AgentDefaultsSection({
 
       <SwitchCardField
         label={t("pages.config.restrict_workspace")}
-        hint={t("pages.config.restrict_workspace_hint")}
         layout="setting-row"
         checked={form.restrictToWorkspace}
         onCheckedChange={(checked) =>
@@ -174,7 +169,6 @@ export function AgentDefaultsSection({
 
       <SwitchCardField
         label={t("pages.config.bypass_restrictions")}
-        hint={t("pages.config.bypass_restrictions_hint")}
         layout="setting-row"
         checked={form.bypassRestrictions}
         onCheckedChange={(checked) => {
@@ -187,7 +181,7 @@ export function AgentDefaultsSection({
       />
 
       {form.bypassRestrictions && (
-        <div className="space-y-3 rounded-lg border border-amber-500/30 bg-amber-500/5 p-3">
+        <div className="space-y-3 rounded-lg border border-[var(--warning)]/30 bg-[var(--warning)]/5 p-3">
           <SwitchCardField
             label={t("pages.config.security_risk_acceptance", {
               defaultValue: "Acknowledge unrestricted access risk",
@@ -251,7 +245,6 @@ export function AgentDefaultsSection({
 
       <SwitchCardField
         label={t("pages.config.split_on_marker")}
-        hint={t("pages.config.split_on_marker_hint")}
         layout="setting-row"
         checked={form.splitOnMarker}
         onCheckedChange={(checked) => onFieldChange("splitOnMarker", checked)}
@@ -259,7 +252,6 @@ export function AgentDefaultsSection({
 
       <SwitchCardField
         label={t("pages.config.tool_feedback_enabled")}
-        hint={t("pages.config.tool_feedback_enabled_hint")}
         layout="setting-row"
         checked={form.toolFeedbackEnabled}
         onCheckedChange={(checked) =>
@@ -270,7 +262,6 @@ export function AgentDefaultsSection({
       {form.toolFeedbackEnabled && (
         <SwitchCardField
           label={t("pages.config.tool_feedback_separate_messages")}
-          hint={t("pages.config.tool_feedback_separate_messages_hint")}
           layout="setting-row"
           checked={form.toolFeedbackSeparateMessages}
           onCheckedChange={(checked) =>
@@ -282,7 +273,6 @@ export function AgentDefaultsSection({
       {form.toolFeedbackEnabled && (
         <Field
           label={t("pages.config.tool_feedback_max_args_length")}
-          hint={t("pages.config.tool_feedback_max_args_length_hint")}
           layout="setting-row"
         >
           <Input
@@ -298,7 +288,6 @@ export function AgentDefaultsSection({
 
       <Field
         label={t("pages.config.max_completion_tokens")}
-        hint={t("pages.config.max_completion_tokens_hint")}
         layout="setting-row"
       >
         <Input
@@ -311,7 +300,6 @@ export function AgentDefaultsSection({
 
       <Field
         label={t("pages.config.context_window")}
-        hint={t("pages.config.context_window_hint")}
         layout="setting-row"
       >
         <Input
@@ -325,7 +313,6 @@ export function AgentDefaultsSection({
 
       <Field
         label={t("pages.config.max_tool_iterations")}
-        hint={t("pages.config.max_tool_iterations_hint")}
         layout="setting-row"
       >
         <p className="text-muted-foreground py-2 text-sm">
@@ -335,7 +322,6 @@ export function AgentDefaultsSection({
 
       <Field
         label={t("pages.config.summarize_threshold")}
-        hint={t("pages.config.summarize_threshold_hint")}
         layout="setting-row"
       >
         <Input
@@ -350,7 +336,6 @@ export function AgentDefaultsSection({
 
       <Field
         label={t("pages.config.summarize_token_percent")}
-        hint={t("pages.config.summarize_token_percent_hint")}
         layout="setting-row"
       >
         <Input
@@ -589,7 +574,6 @@ export function EvolutionSection({
       </Field>
       <SwitchCardField
         label={t("pages.config.evolution_enabled")}
-        hint={t("pages.config.evolution_enabled_hint")}
         layout="setting-row"
         checked={form.evolutionEnabled}
         onCheckedChange={(checked) =>
@@ -599,7 +583,6 @@ export function EvolutionSection({
 
       <Field
         label={t("pages.config.evolution_mode")}
-        hint={t("pages.config.evolution_mode_hint")}
         layout="setting-row"
       >
         <Select
@@ -625,7 +608,6 @@ export function EvolutionSection({
 
       <Field
         label={t("pages.config.evolution_state_dir")}
-        hint={t("pages.config.evolution_state_dir_hint")}
         layout="setting-row"
       >
         <Input
@@ -637,7 +619,6 @@ export function EvolutionSection({
 
       <Field
         label={t("pages.config.evolution_min_task_count")}
-        hint={t("pages.config.evolution_min_task_count_hint")}
         layout="setting-row"
       >
         <Input
@@ -652,7 +633,6 @@ export function EvolutionSection({
 
       <Field
         label={t("pages.config.evolution_min_success_ratio")}
-        hint={t("pages.config.evolution_min_success_ratio_hint")}
         layout="setting-row"
       >
         <Input
@@ -669,7 +649,6 @@ export function EvolutionSection({
 
       <Field
         label={t("pages.config.evolution_cold_path_trigger")}
-        hint={t("pages.config.evolution_cold_path_trigger_hint")}
         layout="setting-row"
       >
         <Select
@@ -700,7 +679,6 @@ export function EvolutionSection({
       {form.evolutionColdPathTrigger === "scheduled" && (
         <Field
           label={t("pages.config.evolution_cold_path_times")}
-          hint={t("pages.config.evolution_cold_path_times_hint")}
           layout="setting-row"
         >
           <Textarea
@@ -777,7 +755,6 @@ export function MCPSection({
     >
       <SwitchCardField
         label={t("pages.config.mcp_enabled")}
-        hint={t("pages.config.mcp_enabled_hint")}
         layout="setting-row"
         checked={form.mcpEnabled}
         onCheckedChange={(checked) => onFieldChange("mcpEnabled", checked)}
@@ -787,7 +764,6 @@ export function MCPSection({
         <>
           <SwitchCardField
             label={t("pages.config.mcp_discovery_enabled")}
-            hint={t("pages.config.mcp_discovery_enabled_hint")}
             layout="setting-row"
             checked={form.mcpDiscoveryEnabled}
             onCheckedChange={(checked) =>
@@ -799,7 +775,6 @@ export function MCPSection({
             <>
               <Field
                 label={t("pages.config.mcp_discovery_ttl")}
-                hint={t("pages.config.mcp_discovery_ttl_hint")}
                 layout="setting-row"
               >
                 <Input
@@ -814,7 +789,6 @@ export function MCPSection({
 
               <Field
                 label={t("pages.config.mcp_discovery_max_results")}
-                hint={t("pages.config.mcp_discovery_max_results_hint")}
                 layout="setting-row"
               >
                 <Input
@@ -832,7 +806,6 @@ export function MCPSection({
 
               <SwitchCardField
                 label={t("pages.config.mcp_discovery_use_bm25")}
-                hint={t("pages.config.mcp_discovery_use_bm25_hint")}
                 layout="setting-row"
                 checked={form.mcpDiscoveryUseBM25}
                 disabled={
@@ -845,7 +818,6 @@ export function MCPSection({
 
               <SwitchCardField
                 label={t("pages.config.mcp_discovery_use_regex")}
-                hint={t("pages.config.mcp_discovery_use_regex_hint")}
                 layout="setting-row"
                 checked={form.mcpDiscoveryUseRegex}
                 disabled={
@@ -860,7 +832,6 @@ export function MCPSection({
 
           <Field
             label={t("pages.config.mcp_servers")}
-            hint={t("pages.config.mcp_servers_hint")}
             layout="setting-row"
             controlClassName="md:max-w-2xl"
           >
@@ -1158,7 +1129,6 @@ export function ExecSection({ form, onFieldChange }: ExecSectionProps) {
     <ConfigSectionCard title={t("pages.config.sections.exec")}>
       <SwitchCardField
         label={t("pages.config.exec_enabled")}
-        hint={t("pages.config.exec_enabled_hint")}
         layout="setting-row"
         checked={form.execEnabled}
         onCheckedChange={(checked) => onFieldChange("execEnabled", checked)}
@@ -1168,7 +1138,6 @@ export function ExecSection({ form, onFieldChange }: ExecSectionProps) {
         <>
           <SwitchCardField
             label={t("pages.config.allow_remote")}
-            hint={t("pages.config.allow_remote_hint")}
             layout="setting-row"
             checked={form.allowRemote}
             onCheckedChange={(checked) => onFieldChange("allowRemote", checked)}
@@ -1176,7 +1145,6 @@ export function ExecSection({ form, onFieldChange }: ExecSectionProps) {
 
           <SwitchCardField
             label={t("pages.config.enable_deny_patterns")}
-            hint={t("pages.config.enable_deny_patterns_hint")}
             layout="setting-row"
             checked={form.enableDenyPatterns}
             onCheckedChange={(checked) =>
@@ -1187,7 +1155,6 @@ export function ExecSection({ form, onFieldChange }: ExecSectionProps) {
           {form.enableDenyPatterns && (
             <Field
               label={t("pages.config.custom_deny_patterns")}
-              hint={t("pages.config.custom_deny_patterns_hint")}
               layout="setting-row"
               controlClassName="md:max-w-md"
             >
@@ -1204,7 +1171,6 @@ export function ExecSection({ form, onFieldChange }: ExecSectionProps) {
 
           <Field
             label={t("pages.config.custom_allow_patterns")}
-            hint={t("pages.config.custom_allow_patterns_hint")}
             layout="setting-row"
             controlClassName="md:max-w-md"
           >
@@ -1220,7 +1186,6 @@ export function ExecSection({ form, onFieldChange }: ExecSectionProps) {
 
           <Field
             label={t("pages.config.pattern_detector_title")}
-            hint={t("pages.config.pattern_detector_hint")}
             layout="setting-row"
             controlClassName="md:max-w-md"
           >
@@ -1264,7 +1229,6 @@ export function ExecSection({ form, onFieldChange }: ExecSectionProps) {
 
           <Field
             label={t("pages.config.exec_timeout_seconds")}
-            hint={t("pages.config.exec_timeout_seconds_hint")}
             layout="setting-row"
           >
             <Input
@@ -1305,7 +1269,6 @@ export function RuntimeSection({ form, onFieldChange }: RuntimeSectionProps) {
 
       <Field
         label={t("pages.config.session_scope")}
-        hint={t("pages.config.session_scope_hint")}
         layout="setting-row"
       >
         <Select
@@ -1339,7 +1302,6 @@ export function RuntimeSection({ form, onFieldChange }: RuntimeSectionProps) {
 
       <SwitchCardField
         label={t("pages.config.heartbeat_enabled")}
-        hint={t("pages.config.heartbeat_enabled_hint")}
         layout="setting-row"
         checked={form.heartbeatEnabled}
         onCheckedChange={(checked) =>
@@ -1350,7 +1312,6 @@ export function RuntimeSection({ form, onFieldChange }: RuntimeSectionProps) {
       {form.heartbeatEnabled && (
         <Field
           label={t("pages.config.heartbeat_interval")}
-          hint={t("pages.config.heartbeat_interval_hint")}
           layout="setting-row"
         >
           <Input
@@ -1412,7 +1373,6 @@ export function LauncherSection({
     >
       <Field
         label={t("pages.config.dashboard_current_password")}
-        hint={t("pages.config.dashboard_current_password_hint")}
         layout="setting-row"
         controlClassName="md:max-w-md"
       >
@@ -1435,7 +1395,6 @@ export function LauncherSection({
 
       <Field
         label={t("pages.config.dashboard_password")}
-        hint={t("pages.config.dashboard_password_hint")}
         layout="setting-row"
         controlClassName="md:max-w-md"
       >
@@ -1489,7 +1448,6 @@ export function LauncherSection({
       {launcherForm.dashboardPassword.trim() !== "" && (
         <Field
           label={t("pages.config.dashboard_password_confirm")}
-          hint={t("pages.config.dashboard_password_confirm_hint")}
           layout="setting-row"
           controlClassName="md:max-w-md"
         >
@@ -1510,7 +1468,6 @@ export function LauncherSection({
 
       <SwitchCardField
         label={t("pages.config.lan_access")}
-        hint={t("pages.config.lan_access_hint")}
         layout="setting-row"
         checked={launcherForm.publicAccess}
         disabled={disabled}
@@ -1519,7 +1476,6 @@ export function LauncherSection({
 
       <Field
         label={t("pages.config.server_port")}
-        hint={t("pages.config.server_port_hint")}
         layout="setting-row"
       >
         <Input
@@ -1534,7 +1490,6 @@ export function LauncherSection({
 
       <Field
         label={t("pages.config.allowed_cidrs")}
-        hint={t("pages.config.allowed_cidrs_hint")}
         layout="setting-row"
         controlClassName="md:max-w-md"
       >
