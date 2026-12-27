@@ -167,7 +167,7 @@ function packageSourcePath(name, fromDir = root) {
 }
 
 function localPackageNames() {
-  return ["config", "installer", "skills", "memory", "core", "gateway"].map(
+  return ["config", "memory", "core", "gateway"].map(
     (name) => `@miki/${name}`,
   );
 }
@@ -274,14 +274,7 @@ function stageProductionNodeModules() {
 }
 
 function stageRuntimeTree() {
-  const packageNames = [
-    "config",
-    "installer",
-    "skills",
-    "memory",
-    "core",
-    "gateway",
-  ];
+  const packageNames = ["config", "memory", "core", "gateway"];
   for (const name of packageNames) {
     const source = path.join(root, "packages", name);
     const destination = path.join(runtimeDir, "packages", name);
@@ -296,9 +289,18 @@ function stageRuntimeTree() {
           file.endsWith(".js") && !file.includes(`${path.sep}test${path.sep}`),
         "memory runtime JS",
       );
+      // The gateway imports the compiled file-memory service from the
+      // "./file-memory" subpath (built by packages/memory/scripts/build.mjs).
+      copyRequired(
+        path.join(source, "dist", "file-memory"),
+        path.join(destination, "dist", "file-memory"),
+        "memory file-memory build",
+      );
       manifest.main = "dist/index.js";
       manifest.exports = {
         ".": "./dist/index.js",
+        "./file-memory": "./dist/file-memory/index.js",
+        "./core": "./dist/core/index.js",
         "./*": "./dist/*.js",
       };
     } else {
@@ -331,16 +333,24 @@ function stageRuntimeTree() {
       `${name} template`,
     );
   }
-  copyRequired(
+  // The safe environment template lives at the repository root; older trees
+  // kept it under config/. Accept either location.
+  const envTemplate = [
     path.join(root, "config", ".env.example"),
+    path.join(root, ".env.example"),
+  ].find((candidate) => fs.existsSync(candidate));
+  if (!envTemplate) fail("Missing safe environment template (.env.example).");
+  copyRequired(
+    envTemplate,
     path.join(runtimeDir, "config", ".env.example"),
     "safe environment template",
   );
-  copyRequired(
-    path.join(root, "LICENSE"),
-    path.join(stageDir, "LICENSE"),
-    "Agent Miki license",
-  );
+  const licenseFile = path.join(root, "LICENSE");
+  if (fs.existsSync(licenseFile)) {
+    copyRequired(licenseFile, path.join(stageDir, "LICENSE"), "Agent Miki license");
+  } else {
+    log("WARNING: no LICENSE file in the repository root; the package is built without one.");
+  }
 
   // Compiled Go TUI dashboard binary. Optional: only present if the release
   // build ran on a machine/CI runner with Go available. When absent,
@@ -483,14 +493,7 @@ function assertAnswerModelNotBundled() {
 }
 
 function assertCompiledRuntimeOnly() {
-  const localPackageNames = [
-    "config",
-    "installer",
-    "skills",
-    "memory",
-    "core",
-    "gateway",
-  ];
+  const localPackageNames = ["config", "memory", "core", "gateway"];
   const sourceTrees = localPackageNames
     .map((name) => path.join(runtimeDir, "packages", name, "src"))
     .filter((directory) => fs.existsSync(directory));
