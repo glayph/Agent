@@ -1361,7 +1361,7 @@ app.post("/api/config/test-command-patterns", requireAuth, (req, res) => {
     matched_blacklist: result.matchedBlacklist,
   })
 })
-app.get("/api/system/version", (_req, res) => res.json({ version: "1.3.17", go_version: "not used by Node backend" }))
+app.get("/api/system/version", (_req, res) => res.json({ version: "1.3.18", go_version: "not used by Node backend" }))
 /** Script execution is opt-in. Both the environment and persisted config must not deny it. */
 const fileExecutionEnabled = () => {
   if (String(process.env.MIKI_FILE_EXECUTION ?? "").toLowerCase() === "false") return false

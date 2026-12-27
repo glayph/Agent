@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       release_tag:
-        description: "New GitHub Release tag, for example v1.3.10-offline"
+        description: "New GitHub Release tag, for example v1.3.10"
         required: true
         type: string
       source_ref:
@@ -15,7 +15,7 @@ on:
   workflow_call:
     inputs:
       release_tag:
-        description: "GitHub Release tag, for example v1.3.10-offline"
+        description: "GitHub Release tag, for example v1.3.10"
         required: true
         type: string
       source_ref:
@@ -259,7 +259,7 @@ jobs:
         run: |
           set -euo pipefail
           mapfile -t assets < <(find release-assets -type f \( -name 'SHA256SUMS-*' -o -name '*.tar.gz' -o -name '*.tgz' -o -name '*.zip' \) -print | sort)
-          title="Agent Miki ${RELEASE_TAG} — Windows x64 + Linux x64 + Linux ARM64 offline"
+          title="Agent Miki ${RELEASE_TAG}"
           notes="This release contains separate Windows x64, Linux x64, and Linux ARM64 offline packages. The embedded Node.js runtime, dashboard, gateway, core, memory, skills, llama.cpp server executable, and production dependencies are included for each platform. No answer-model GGUF or voice-to-text runtime/model is bundled; configure user-provided local assets or use an approved audio-capable cloud model. Each platform has its own SHA256 manifest."
           if gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
             echo "Release exists; replacing its allow-listed assets: $RELEASE_TAG"

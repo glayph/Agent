@@ -105,3 +105,4 @@ identity/learned-rules.json
 # Local secret vault (never commit)
 config/data/secret-vault.json
 config/data/secret-vault.key
+chat.txt

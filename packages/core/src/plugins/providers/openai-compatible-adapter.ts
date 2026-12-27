@@ -380,7 +380,9 @@ function reportsUnsupportedStreaming(error: unknown): boolean {
 
 function providerResponseMessage(raw: string, status: number): { message: string; payload?: unknown } {
   try {
-    const payload = JSON.parse(raw) as unknown;
+    const body = JSON.parse(raw) as unknown;
+    // Gemini wraps its error object in an array.
+    const payload = Array.isArray(body) ? body[0] : body;
     const record = payload && typeof payload === "object" ? payload as Record<string, unknown> : {};
     const nested = record.error && typeof record.error === "object" ? record.error as Record<string, unknown> : {};
     const detail = nested.message ?? record.message ?? record.error;

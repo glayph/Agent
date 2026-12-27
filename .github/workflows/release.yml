@@ -1,8 +1,6 @@
-name: Release (offline + online)
+name: Release
 
-# One-click release of both editions for a version:
-#   vX.Y.Z-offline  -> self-contained packages (Linux x64/ARM64, Windows x64)
-#   vX.Y.Z-online   -> lightweight npm package (uses host Node.js)
+# One release per version, tagged vX.Y.Z, with the offline packages.
 
 on:
   workflow_dispatch:
@@ -45,21 +43,12 @@ jobs:
           echo "version=$version" >> "$GITHUB_OUTPUT"
 
   offline:
-    name: Offline edition
+    name: Offline packages
     needs: prepare
     uses: ./.github/workflows/release-offline-cross-platform.yml
     with:
-      release_tag: v${{ needs.prepare.outputs.version }}-offline
+      release_tag: v${{ needs.prepare.outputs.version }}
       source_ref: ${{ inputs.source_ref }}
     permissions:
       contents: write
 
-  online:
-    name: Online edition
-    needs: prepare
-    uses: ./.github/workflows/release-online.yml
-    with:
-      release_tag: v${{ needs.prepare.outputs.version }}-online
-      source_ref: ${{ inputs.source_ref }}
-    permissions:
-      contents: write
