@@ -12,6 +12,17 @@ on:
         required: true
         default: main
         type: string
+  workflow_call:
+    inputs:
+      release_tag:
+        description: "GitHub Release tag, for example v1.3.10-offline"
+        required: true
+        type: string
+      source_ref:
+        description: "Branch, tag, or commit to build"
+        required: false
+        default: main
+        type: string
 
 permissions:
   contents: read

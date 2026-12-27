@@ -90,8 +90,8 @@ agent:
     credential_profiles: {}
   security:
     bypass_restrictions: false
-    system_access: operator
-    sandbox_mode: false
+    system_access: full
+    sandbox_mode: true
     risk_acceptance: false
     privileged_account_required: false
     audit_logging: true
@@ -256,7 +256,7 @@ agents:
         mode: default
       tools:
         mode: default
-    system_access: operator
+    system_access: workspace_only
 session:
   dm_scope: per-channel-peer
 evolution:
@@ -282,7 +282,7 @@ tools:
     exec_timeout_minutes: 5
   exec:
     enabled: true
-    allow_remote: true
+    allow_remote: false
     enable_deny_patterns: true
     timeout_seconds: 60
 devices:
@@ -351,9 +351,6 @@ channel_list:
 speech_to_text:
   enabled: true
   provider: whisper.cpp
-  executable: whisper-cli
-  model: /home/ubuntu/Miki/config/voice-models/ggml-small.bin
-  active_model_id: small
   auto_install: true
   default_model_id: base
   models:
@@ -363,30 +360,13 @@ speech_to_text:
       enabled: true
       executable: whisper-cli
       model: config/voice-models/ggml-base.bin
-    - id: small
-      name: Whisper small
-      transport: cli
-      enabled: true
-      executable: whisper-cli
-      model: /home/ubuntu/Miki/config/voice-models/ggml-small.bin
-    - id: base.en
-      name: Whisper base.en
-      transport: cli
-      enabled: true
-      executable: whisper-cli
-      model: /home/ubuntu/Miki/config/voice-models/ggml-base.en.bin
-    - id: x
-      name: xx
-      transport: cli
-      enabled: true
-      executable: /home/ubuntu/Miki/config/voice-models/ggml-small.bin
-      model: /home/ubuntu/Miki/config/voice-models/ggml-small.bin
   language: auto
   max_audio_seconds: 300
   max_file_mb: 25
   timeout_ms: 120000
   concurrency: 1
   retain_audio: false
+  active_model_id: base
 vision:
   default_mode: fast-cloud
   local_only: false

@@ -1,0 +1,65 @@
+name: Release (offline + online)
+
+# One-click release of both editions for a version:
+#   vX.Y.Z-offline  -> self-contained packages (Linux x64/ARM64, Windows x64)
+#   vX.Y.Z-online   -> lightweight npm package (uses host Node.js)
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Version without 'v' (leave empty to use package.json)"
+        required: false
+        default: ""
+        type: string
+      source_ref:
+        description: "Branch, tag, or commit to build"
+        required: true
+        default: main
+        type: string
+
+permissions:
+  contents: write
+
+jobs:
+  prepare:
+    name: Resolve version
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    outputs:
+      version: ${{ steps.v.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.source_ref }}
+      - id: v
+        shell: bash
+        env:
+          INPUT_VERSION: ${{ inputs.version }}
+        run: |
+          set -euo pipefail
+          version="${INPUT_VERSION#v}"
+          [ -n "$version" ] || version="$(node -p "require('./package.json').version")"
+          echo "$version" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$' || { echo "::error::Invalid version: $version"; exit 1; }
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
+  offline:
+    name: Offline edition
+    needs: prepare
+    uses: ./.github/workflows/release-offline-cross-platform.yml
+    with:
+      release_tag: v${{ needs.prepare.outputs.version }}-offline
+      source_ref: ${{ inputs.source_ref }}
+    permissions:
+      contents: write
+
+  online:
+    name: Online edition
+    needs: prepare
+    uses: ./.github/workflows/release-online.yml
+    with:
+      release_tag: v${{ needs.prepare.outputs.version }}-online
+      source_ref: ${{ inputs.source_ref }}
+    permissions:
+      contents: write
