@@ -1449,7 +1449,9 @@ export class AgentEngine {
         const uniqueReadEvidence = new Set(sameToolReads.map((record) => record.resultPreview)).size;
         const stagnantReadEvidence = sameToolReads.length >= 4 && uniqueReadEvidence <= Math.max(1, Math.floor(sameToolReads.length / 3));
         if (!progress.productive || stagnantReadEvidence) {
-          state.stagnantStreak += 1;
+          // Distinct successful calls can legitimately return identical text
+          // (for example many "ok" reads), so that alone only earns a nudge.
+          if (!progress.productive) state.stagnantStreak += 1;
           state.messages.push({
             role: "system",
             content: `[MIKI NO-PROGRESS SIGNAL] Recent tool activity shows ${progress.successRate.toFixed(2)} success rate and ${progress.distinctRate.toFixed(2)} distinct-call rate across ${progress.considered} calls${stagnantReadEvidence ? `; ${sameToolReads.length} successful reads from ${dominantReadTool?.[0]} produced only ${uniqueReadEvidence} distinct evidence previews` : ""}. Reassess the objective, compare new evidence with prior results, and choose a materially different next step. This is guidance, not a task limit; do not repeat unsafe side effects.`,
@@ -1460,6 +1462,8 @@ export class AgentEngine {
           }
         } else {
           state.stagnantStreak = 0;
+          // The recovery limit bounds consecutive loops, not loops over a long run.
+          loopRecoveries = 0;
         }
         lastNoProgressNudgeAt = nonPollingRecords.length;
       }
