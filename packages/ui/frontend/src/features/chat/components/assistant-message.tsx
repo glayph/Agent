@@ -191,7 +191,7 @@ export const AssistantMessage = memo(function AssistantMessage({
   const visibleContent =
     isError && errorCode ? translatedSystemError : trimmedContent
   return (
-    <div className="group/message flex w-full max-w-[var(--chat-message-max)] flex-col gap-1 px-0">
+    <div className="group/message relative flex w-full max-w-[var(--chat-message-max)] flex-col gap-1 px-0">
       {hasText && (
         <>
           <div
@@ -375,8 +375,8 @@ export const AssistantMessage = memo(function AssistantMessage({
               modelName={modelName?.trim() || undefined}
               timestamp={formattedTimestamp || undefined}
               align="start"
-              placement="inline"
-              className="mt-1"
+              placement="floating"
+              className="left-0"
               visible={selected || subtleActions}
               subtle={subtleActions && !selected}
               canRetry={canRetry}

@@ -67,14 +67,19 @@ if (process.platform === "win32") {
     computerStatus = "READY_FOR_TARGET_TEST";
     computerDetail = "Linux X11 display and helper prerequisites are present; Miki action and screenshot-to-model tests are still required.";
   } else if (process.env.WAYLAND_DISPLAY && !hasDisplay) {
-    const python = commandExists("python3");
-    const atspi = python && spawnSync("python3", ["-c", "import pyatspi"], { stdio: "ignore" }).status === 0;
-    computerStatus = atspi ? "READY_FOR_TARGET_TEST" : "PARTIAL";
-    computerDetail = atspi
-      ? "Wayland session has AT-SPI bindings for semantic application controls; X11 coordinate input/screenshots are unavailable without XWayland. Live application tests are still required."
-      : "Wayland-only session can use semantic controls after python3-pyatspi and at-spi2-core are installed; coordinate input and screenshots need a supported XWayland/session backend.";
+    const deskBin = process.env.MIKI_DESK_BIN || path.join(root, "packages", "desk-rs", "target", "release", "miki-desk");
+    const deskReady = fs.existsSync(deskBin) && spawnSync(deskBin, ["--health"], { stdio: "ignore" }).status === 0;
+    computerStatus = deskReady ? "READY_FOR_TARGET_TEST" : "PARTIAL";
+    computerDetail = deskReady
+      ? "Wayland session detected with native Rust miki-desk binary ready; XDG ScreenCast/RemoteDesktop portal consent required on first session."
+      : "Wayland-only session requires building the native Rust miki-desk binary (packages/desk-rs: cargo build --release). Zero Python/Playwright needed.";
   } else {
-    computerDetail = `Linux X11 prerequisites incomplete (DISPLAY=${hasDisplay ? "set" : "unset"}, X11 probe=${displayConnected ? "connected" : "unavailable"}, xdotool=${xdotool}, xclip=${xclip}). AT-SPI semantic controls may still work when the accessibility bus is available.`;
+    const deskBin = process.env.MIKI_DESK_BIN || path.join(root, "packages", "desk-rs", "target", "release", "miki-desk");
+    const deskReady = fs.existsSync(deskBin);
+    computerStatus = deskReady ? "READY_FOR_TARGET_TEST" : "PARTIAL";
+    computerDetail = deskReady
+      ? "Native Rust miki-desk binary present; live OS capture and input tests still required."
+      : `Linux prerequisites incomplete (miki-desk built=${deskReady}, DISPLAY=${hasDisplay ? "set" : "unset"}, X11 probe=${displayConnected ? "connected" : "unavailable"}). Build packages/desk-rs with cargo build --release.`;
   }
 } else if (process.platform === "darwin") {
   computerStatus = "READY_FOR_TARGET_TEST";

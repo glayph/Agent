@@ -1,0 +1,54 @@
+name: Build miki-desk Native Binaries
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            target: x86_64-pc-windows-msvc
+            artifact: miki-desk-windows-x64.exe
+            bin: miki-desk.exe
+          - os: macos-latest
+            target: aarch64-apple-darwin
+            artifact: miki-desk-macos-arm64
+            bin: miki-desk
+          - os: ubuntu-24.04
+            target: x86_64-unknown-linux-gnu
+            artifact: miki-desk-linux-x64
+            bin: miki-desk
+
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        working-directory: packages/desk-rs
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Linux native build dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y pkg-config libpipewire-0.3-dev clang libclang-dev libdbus-1-dev
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+
+      - name: Build release binary
+        run: cargo build --release --target ${{ matrix.target }}
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.artifact }}
+          path: packages/desk-rs/target/${{ matrix.target }}/release/${{ matrix.bin }}

@@ -101,7 +101,7 @@ function AgentNodeInner({ data }: NodeProps) {
                   {activityTitle(node)}
                 </span>
                 <span className="ml-auto shrink-0">
-                  <StatusIcon status={node.status} size={13} />
+                  <StatusIcon status={node.status} className="size-[13px]" />
                 </span>
               </div>
 
@@ -171,7 +171,7 @@ function AgentNodeInner({ data }: NodeProps) {
             >
               <Icon size={20} style={{ color: accent }} />
               <span className="absolute right-0.5 bottom-0.5">
-                <StatusIcon status={node.status} size={11} />
+                <StatusIcon status={node.status} className="size-[11px]" />
               </span>
               {isActive && (
                 <motion.div

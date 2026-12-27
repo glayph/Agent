@@ -43,7 +43,7 @@ $DataDir = Join-Path $WorkspaceDir "data"
 $LogFile = Join-Path $DataDir "supervisor.log"
 $StopFile = Join-Path $DataDir "SUPERVISOR_STOP"
 $ExhaustedFile = Join-Path $DataDir "RESTART_EXHAUSTED"
-$GatewayPort = [int]($env:GATEWAY_PORT ?? "18800")
+$GatewayPort = if ($env:GATEWAY_PORT) { [int]$env:GATEWAY_PORT } else { 3000 }
 if (-not $NodeExecutable) { $NodeExecutable = $env:MIKI_NODE }
 if (-not $NodeExecutable) {
     $nodeCommand = Get-Command node.exe -ErrorAction SilentlyContinue
@@ -58,19 +58,19 @@ if (-not $GatewayEntry) {
 }
 
 if ($MaxRestarts -eq -1) {
-    $MaxRestarts = [int]($env:SUPERVISOR_MAX_RESTARTS ?? "5")
+    $MaxRestarts = if ($env:SUPERVISOR_MAX_RESTARTS) { [int]$env:SUPERVISOR_MAX_RESTARTS } else { 5 }
 }
 if ($ReadyTimeoutSec -eq -1) {
-    $ReadyTimeoutSec = [int]($env:SUPERVISOR_READY_TIMEOUT_SEC ?? "45")
+    $ReadyTimeoutSec = if ($env:SUPERVISOR_READY_TIMEOUT_SEC) { [int]$env:SUPERVISOR_READY_TIMEOUT_SEC } else { 45 }
 }
 if ($RestartDelayMs -eq -1) {
-    $RestartDelayMs = [int]($env:SUPERVISOR_RESTART_DELAY_MS ?? "5000")
+    $RestartDelayMs = if ($env:SUPERVISOR_RESTART_DELAY_MS) { [int]$env:SUPERVISOR_RESTART_DELAY_MS } else { 5000 }
 }
 if ($RestartResetAfterSec -eq -1) {
-    $RestartResetAfterSec = [int]($env:SUPERVISOR_RESTART_RESET_AFTER_SEC ?? "300")
+    $RestartResetAfterSec = if ($env:SUPERVISOR_RESTART_RESET_AFTER_SEC) { [int]$env:SUPERVISOR_RESTART_RESET_AFTER_SEC } else { 300 }
 }
 
-$AllowUnlimited = (($env:SUPERVISOR_ALLOW_UNLIMITED_RESTARTS ?? "false") -eq "true")
+$AllowUnlimited = ((if ($env:SUPERVISOR_ALLOW_UNLIMITED_RESTARTS) { $env:SUPERVISOR_ALLOW_UNLIMITED_RESTARTS } else { "false" }) -eq "true")
 if ($MaxRestarts -le 0 -and -not $AllowUnlimited) { $MaxRestarts = 5 }
 if ($ReadyTimeoutSec -lt 5) { $ReadyTimeoutSec = 45 }
 if ($RestartDelayMs -lt 1000) { $RestartDelayMs = 5000 }

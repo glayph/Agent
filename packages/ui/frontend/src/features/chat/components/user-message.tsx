@@ -71,8 +71,8 @@ export const UserMessage = memo(function UserMessage({
       labels={actionLabels}
       timestamp={formattedTimestamp || undefined}
       align="end"
-      placement="inline"
-      className="self-end"
+      placement="floating"
+      className="right-0"
       visible={selected}
       canRetry={canRetry}
       onEdit={onEdit}
@@ -82,7 +82,7 @@ export const UserMessage = memo(function UserMessage({
     />
   )
   return (
-    <div className="group/message flex w-full flex-col items-end gap-0.5">
+    <div className="group/message relative flex w-full flex-col items-end gap-0.5">
       {imageAttachments.length > 0 && (
         <div
           data-chat-bubble={!hasText ? "user" : undefined}

@@ -165,7 +165,7 @@ export const EMPTY_FORM: CoreConfigForm = {
 }
 
 export const EMPTY_LAUNCHER_FORM: LauncherForm = {
-  port: "18800",
+  port: "3000",
   publicAccess: false,
   allowedCIDRsText: "",
   sessionTimeoutMinutes: "1440",

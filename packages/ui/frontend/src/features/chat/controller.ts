@@ -219,7 +219,7 @@ export async function connectChat() {
     const host =
       typeof window !== "undefined" && window.location?.host
         ? window.location.host
-        : "localhost:18800"
+        : "localhost:3000"
     const wsScheme = isHttps ? "wss:" : "ws:"
     const wsUrl = `${wsScheme}//${host}/miki/ws`
     const url = `${wsUrl}?session_id=${encodeURIComponent(sessionId)}`
@@ -575,10 +575,6 @@ export async function connectChat() {
           activeSequence = Math.max(activeSequence, message.sequence)
         }
         if (message.type === "stream_done") {
-          activeSequence =
-            typeof message.sequence === "number"
-              ? message.sequence
-              : activeSequence
           activeCheckpointId = null
           activeSequence = -1
           const payload = message.payload ?? {}

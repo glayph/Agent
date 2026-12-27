@@ -90,6 +90,24 @@ interface ConfigActionResponse {
 
 const BASE_URL = ""
 
+function formatApiError(value: unknown): string {
+  if (typeof value === "string") return value
+  if (value && typeof value === "object") {
+    const record = value as Record<string, unknown>
+    for (const key of ["message", "detail", "error", "reason"]) {
+      if (typeof record[key] === "string" && record[key].trim()) {
+        return record[key] as string
+      }
+    }
+    try {
+      return JSON.stringify(value)
+    } catch {
+      return "Request validation failed"
+    }
+  }
+  return String(value ?? "Request failed")
+}
+
 async function request<T>(path: string, options?: RequestInit): Promise<T> {
   const res = await launcherFetch(`${BASE_URL}${path}`, options)
   if (!res.ok) {
@@ -101,7 +119,7 @@ async function request<T>(path: string, options?: RequestInit): Promise<T> {
         status?: string
       }
       if (Array.isArray(body.errors) && body.errors.length > 0) {
-        message = body.errors.join("; ")
+        message = body.errors.map(formatApiError).join("; ")
       } else if (typeof body.error === "string" && body.error.trim() !== "") {
         message = body.error
       }

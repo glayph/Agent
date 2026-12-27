@@ -31,6 +31,7 @@ export function useChatModels({ isConnected }: UseChatModelsOptions) {
   const [defaultModelName, setDefaultModelName] = useState("")
   const [defaultModelIndex, setDefaultModelIndex] = useState("")
   const [defaultModelId, setDefaultModelId] = useState("")
+  const [defaultModelSupportsAudio, setDefaultModelSupportsAudio] = useState(false)
   const [resolution, setResolution] = useState<ModelResolution | null>(null)
   const [loadFailed, setLoadFailed] = useState(false)
   const setDefaultRequestIdRef = useRef(0)
@@ -54,6 +55,7 @@ export function useChatModels({ isConnected }: UseChatModelsOptions) {
         setDefaultModelId(
           selected.runtime_model || selected.model || selected.model_name,
         )
+        setDefaultModelSupportsAudio(selected.supports_audio === true)
         return
       }
       // Environment-only setups have no stored row; trust the backend's live resolution.
@@ -61,11 +63,13 @@ export function useChatModels({ isConnected }: UseChatModelsOptions) {
         setDefaultModelName(resolved.model_name || resolved.model)
         setDefaultModelIndex("")
         setDefaultModelId(resolved.model)
+        setDefaultModelSupportsAudio(["gemini", "google"].includes((resolved.provider || "").toLowerCase()))
         return
       }
       setDefaultModelName("")
       setDefaultModelIndex("")
       setDefaultModelId("")
+      setDefaultModelSupportsAudio(false)
     },
     [],
   )
@@ -201,6 +205,7 @@ export function useChatModels({ isConnected }: UseChatModelsOptions) {
     defaultModelName,
     defaultModelIndex,
     defaultModelId,
+    defaultModelSupportsAudio,
     hasAvailableModels,
     hasAnyModels: defaultSelectableModels.length > 0,
     unavailableModels,

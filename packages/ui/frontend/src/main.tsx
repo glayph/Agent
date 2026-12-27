@@ -38,6 +38,13 @@ declare module "@tanstack/react-router" {
 }
 
 const rootElement = document.getElementById("root")!
+
+if ("serviceWorker" in navigator) {
+  window.addEventListener("load", () => {
+    void navigator.serviceWorker.register("/sw.js")
+  })
+}
+
 if (!rootElement.innerHTML) {
   const root = ReactDOM.createRoot(rootElement)
   root.render(

@@ -32,9 +32,13 @@ function isActivePath(pathname: string, url: string): boolean {
 export function AppSidebar({
   mobileNavigationOpen,
   onMobileNavigationOpenChange,
+  desktopSidebarOpen,
+  onDesktopSidebarOpenChange,
 }: {
   mobileNavigationOpen: boolean
   onMobileNavigationOpenChange: (open: boolean) => void
+  desktopSidebarOpen: boolean
+  onDesktopSidebarOpenChange: (open: boolean) => void
 }) {
   const { t } = useTranslation()
   const { state: gwState } = useGateway()
@@ -259,7 +263,8 @@ export function AppSidebar({
       }}
       mobileNavigationOpen={mobileNavigationOpen}
       onMobileNavigationOpenChange={onMobileNavigationOpenChange}
-      hideMobileBrand
+      desktopSidebarOpen={desktopSidebarOpen}
+      onDesktopSidebarOpenChange={onDesktopSidebarOpenChange}
       ariaLabel={t("navigation.control", {
         defaultValue: "Primary navigation",
       })}

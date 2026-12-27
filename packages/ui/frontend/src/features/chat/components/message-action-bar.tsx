@@ -115,7 +115,7 @@ export const MessageActionBar = memo(function MessageActionBar({
       className={cn(
         "flex w-max max-w-[min(18rem,calc(100vw-2rem))] items-center transition-[height,opacity] duration-150",
         placement === "floating"
-          ? "pointer-events-none absolute top-full z-20 mt-0.5 h-7 opacity-0 group-focus-within:pointer-events-auto group-focus-within:opacity-100 group-hover:pointer-events-auto group-hover:opacity-100 group-hover/message-bubble:pointer-events-auto group-hover/message-bubble:opacity-100"
+          ? "pointer-events-none absolute top-full z-20 mt-0.5 h-7 opacity-0 group-focus-within/message:pointer-events-auto group-focus-within/message:opacity-100 group-hover/message:pointer-events-auto group-hover/message:opacity-100 group-hover/message-bubble:pointer-events-auto group-hover/message-bubble:opacity-100"
           : "pointer-events-none h-0 overflow-hidden opacity-0 group-focus-within/message:pointer-events-auto group-focus-within/message:h-7 group-focus-within/message:overflow-visible group-focus-within/message:opacity-100 group-hover/message:pointer-events-auto group-hover/message:h-7 group-hover/message:overflow-visible group-hover/message:opacity-100",
         visible && "pointer-events-auto h-7 overflow-visible opacity-100",
         subtle && "opacity-60 hover:opacity-100",

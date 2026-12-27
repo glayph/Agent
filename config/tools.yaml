@@ -53,9 +53,9 @@ runtime:
     allow_command: false
     exec_timeout_minutes: 5
   exec:
-    # Legacy mirror: keep identical to tools.exec in agent.yaml.
+    # Legacy mirror aligned with permissions.shell_execute.
     enabled: true
-    allow_remote: false
+    allow_remote: true
     enable_deny_patterns: true
     custom_allow_patterns: []
     custom_deny_patterns: []

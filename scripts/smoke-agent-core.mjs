@@ -35,6 +35,7 @@ const llm = http.createServer((req, res) => {
     llmRequests.push(payload)
     const messages = payload.messages
     const last = messages[messages.length - 1]
+    const lastTool = [...messages].reverse().find((message) => message.role === "tool")
     const system = String(messages[0]?.content ?? "")
     const reply = (message) =>
       res.writeHead(200, { "Content-Type": "application/json" }).end(
@@ -48,15 +49,15 @@ const llm = http.createServer((req, res) => {
     if (String(last.content).includes("[system notice]") && last.role === "user")
       return reply({ role: "assistant", content: `NOTICE SEEN: ${String(last.content).includes("finished successfully") ? "command finished successfully" : "other"}` })
     if (asked("LONGCMD")) {
-      if (last.role === "tool") {
-        const out = String(last.content)
+      if (lastTool) {
+        const out = String(lastTool.content)
         if (out.includes('"status":"running"')) return call("terminal_status", { process_id: /"process_id":"([^"]+)"/.exec(out)[1], wait_seconds: 30 })
         if (out.includes("finished-ok")) return reply({ role: "assistant", content: "LONG DONE: the command finished and I verified its output" })
       } else return call("terminal_run", { command: "echo begin; sleep 7; echo finished-ok", wait_seconds: 1 })
     }
-    if (asked("LONGBG") && last.role === "tool") return reply({ role: "assistant", content: "BG STARTED: it keeps running in the background" })
+    if (asked("LONGBG") && lastTool) return reply({ role: "assistant", content: "BG STARTED: it keeps running in the background" })
     if (asked("LONGBG") && !asked("any news")) return call("terminal_run", { command: "sleep 2; echo bg-ok", background: true })
-    if (last.role === "tool") return reply({ role: "assistant", content: `TOOL RESULT SEEN: ${last.content}` })
+    if (lastTool) return reply({ role: "assistant", content: `TOOL RESULT SEEN: ${lastTool.content}` })
     const text = String(last.content)
     // Webchat runs ask the model for a short user-facing update before the first action (preActionUpdates).
     if (last.role === "user" && text.startsWith("Before the first action, write one concise, user-facing update"))

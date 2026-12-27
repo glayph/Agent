@@ -1,7 +1,7 @@
 import { normalizeGeminiExtra, normalizeGeminiMessages, normalizeGeminiSchema } from "./compat.js";
 
 describe("normalizeGeminiExtra", () => {
-  it("removes OpenAI-only automatic tool_choice while preserving tools", () => {
+  it("removes OpenAI-only tool_choice while preserving tools", () => {
     const result = normalizeGeminiExtra({
       tools: [
         {
@@ -24,6 +24,10 @@ describe("normalizeGeminiExtra", () => {
     expect(result.tool_choice).toBeUndefined();
     expect(Array.isArray(result.tools)).toBe(true);
     expect(result.max_tokens).toBe(256);
+  });
+
+  it("removes forced tool selection as well", () => {
+    expect(normalizeGeminiExtra({ tool_choice: "required" }).tool_choice).toBeUndefined();
   });
 
   it("preserves the assistant function call, thought signature, and paired tool result", () => {

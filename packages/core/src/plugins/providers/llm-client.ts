@@ -271,8 +271,9 @@ export function createFetchLLMClient(options: FetchLLMClientOptions): EngineLLMC
       if (typeof callOptions.temperature === "number") body.temperature = callOptions.temperature;
       if (typeof callOptions.maxCompletionTokens === "number") body.max_completion_tokens = callOptions.maxCompletionTokens;
       const mappedEffort = mapThinkingToReasoningEffort(callOptions.thinkingLevel ?? body.thinking_level);
+      const thinkingLevel = callOptions.thinkingLevel ?? body.thinking_level;
+      if (typeof thinkingLevel === "string" && body.thinking_level === undefined) body.thinking_level = thinkingLevel;
       if (mappedEffort && body.reasoning_effort === undefined) body.reasoning_effort = mappedEffort;
-      delete body.thinking_level;
       // Real-time streaming: for plain-text turns the caller wants to watch, and always for local servers,
       // where idle detection replaces a total timeout that would cut off long generations.
       const local = isLocalBaseUrl(base);
@@ -306,7 +307,7 @@ export function createFetchLLMClient(options: FetchLLMClientOptions): EngineLLMC
           "TimeoutError",
         )), waitMs) : undefined;
         const startedAt = Date.now();
-        if (local) {
+        if (local && !options.fetchImpl) {
           try { await probeConnect(base, profile.connectMs, callOptions.signal); }
           catch (error) {
             if (requestTimer) clearTimeout(requestTimer);
@@ -457,8 +458,9 @@ export function createRegistryLLMClient(
       if (typeof callOptions.temperature === "number") extra.temperature = callOptions.temperature;
       if (typeof callOptions.maxCompletionTokens === "number") extra.max_completion_tokens = callOptions.maxCompletionTokens;
       const mappedEffort = mapThinkingToReasoningEffort(callOptions.thinkingLevel ?? extra.thinking_level);
+      const thinkingLevel = callOptions.thinkingLevel ?? extra.thinking_level;
+      if (typeof thinkingLevel === "string" && extra.thinking_level === undefined) extra.thinking_level = thinkingLevel;
       if (mappedEffort && extra.reasoning_effort === undefined) extra.reasoning_effort = mappedEffort;
-      delete extra.thinking_level;
       return registry.complete(model, messages, {
         extra,
         timeoutMs: callOptions.timeoutMs ?? options.timeoutMs,

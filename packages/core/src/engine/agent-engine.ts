@@ -97,8 +97,9 @@ const CORE_TOOL_NAMES: readonly string[] = [
   // Screen/browser observation and delivery. Without these a small model never calls miki_find_tools and answers
   // "I cannot take a screenshot" although the tools are registered.
   "computer_screenshot", "browser_screenshot", "chat_send_file",
+  "computer_list_browser_profiles", "computer_list_windows", "computer_observe",
   "computer_invoke", "computer_set_text", "computer_type", "computer_hotkey", "computer_launch",
-  "computer_click_at", "computer_scroll", "computer_list_processes", "computer_get_system_info",
+  "computer_click_at", "computer_scroll",
   "browser_click", "browser_type", "delegate_coding_agent",
 ];
 
@@ -2207,7 +2208,7 @@ export class AgentEngine {
     if (tool.approval === "required") return false;
     const settings = this.options.approvalSettings?.() ?? {};
     if (settings.autoApproveSafe === false && tool.risk === "read") return false;
-    if (settings.requireConfirmComputerUse && tool.name.startsWith("computer_")) return false;
+    if (settings.requireConfirmComputerUse && tool.name.startsWith("computer_") && tool.risk !== "read") return false;
     if (settings.requireConfirmDestructive && ["destructive", "install", "service"].includes(tool.risk)) return false;
     if (settings.unrestrictedMode && settings.securityAcknowledged !== true) return false;
     if (decision?.mode === "auto" || tool.approval === "auto") return true;
@@ -2316,6 +2317,29 @@ export class AgentEngine {
       content,
     });
     if (imageUrls.length > 0) {
+      // Prune older visual evidence messages to keep only the 2 most recent screenshots
+      // in context (prevents runaway vision token inflation across multi-step GUI runs).
+      const maxRetainedImages = 2;
+      const priorImageIndices: number[] = [];
+      for (let i = 0; i < state.messages.length; i++) {
+        const msg = state.messages[i];
+        if (
+          msg.role === "user"
+          && Array.isArray(msg.image_urls)
+          && msg.image_urls.length > 0
+          && typeof msg.content === "string"
+          && msg.content.startsWith("Visual evidence returned by ")
+        ) {
+          priorImageIndices.push(i);
+        }
+      }
+      while (priorImageIndices.length >= maxRetainedImages) {
+        const oldestIdx = priorImageIndices.shift()!;
+        state.messages[oldestIdx] = {
+          role: "user",
+          content: "[Earlier screenshot pruned to save vision tokens.]",
+        };
+      }
       // Keep the OpenAI tool-call protocol intact: media is carried as a separate
       // user evidence message because several providers reject image parts on
       // role=tool messages. Tool/page content is explicitly untrusted evidence.

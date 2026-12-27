@@ -1101,7 +1101,7 @@ export function ExecSection({ form, onFieldChange }: ExecSectionProps) {
 
     setIsLoading(true)
     try {
-      const res = await fetch("/api/config/test-command-patterns", {
+      const res = await launcherFetch("/api/config/test-command-patterns", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -1287,7 +1287,11 @@ export function RuntimeSection({ form, onFieldChange }: RuntimeSectionProps) {
           </SelectTrigger>
           <SelectContent>
             {DM_SCOPE_OPTIONS.map((scope) => (
-              <SelectItem key={scope.value} value={scope.value}>
+              <SelectItem
+                key={scope.value}
+                value={scope.value}
+                textValue={`${t(scope.labelKey)} ${t(scope.descKey)}`}
+              >
                 <div className="flex flex-col gap-0.5">
                   <span className="font-medium">{t(scope.labelKey)}</span>
                   <span className="text-muted-foreground text-xs">

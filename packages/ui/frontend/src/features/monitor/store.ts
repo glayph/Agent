@@ -294,8 +294,7 @@ export function updateMonitorStore(
   if (
     next.runs !== prev.runs ||
     next.nodes !== prev.nodes ||
-    next.edges !== prev.edges ||
-    next.nextCursor !== prev.nextCursor
+    next.edges !== prev.edges
   ) {
     persistMonitorHistory(next)
   }

@@ -153,11 +153,6 @@ export class StreamHub {
     run.sequence += 1
     const timestamp = this.clock()
     const eventPayload = { ...payload, run_id: run.runId, ...(run.replyToMessageId ? { reply_to_message_id: run.replyToMessageId } : {}) }
-    try {
-      this.onEvent?.({ runId: run.runId, sessionId: run.sessionId, sequence: run.sequence, type, payload: eventPayload, timestamp })
-    } catch {
-      // Durable observability is best-effort and must never stop the user-facing stream.
-    }
     const message = JSON.stringify({
       type,
       session_id: run.sessionId,
@@ -168,7 +163,17 @@ export class StreamHub {
     })
     run.events.push(message)
     if (run.events.length > this.maxBufferedEvents) run.events.splice(0, run.events.length - this.maxBufferedEvents)
+    // Deliver live frames to subscribers immediately before any durable SQLite work.
     for (const socket of run.subscribers) this.sendSafely(socket, message)
+    if (this.onEvent && type !== "message.delta") {
+      const onEvent = this.onEvent
+      const event = { runId: run.runId, sessionId: run.sessionId, sequence: run.sequence, type, payload: structuredClone(eventPayload), timestamp }
+      queueMicrotask(() => {
+        try { onEvent(event) } catch {
+          // Durable observability is best-effort and must never stop the user-facing stream.
+        }
+      })
+    }
   }
 
   /** Live-only event (heartbeats): sent to open subscribers, never buffered or sequenced. */

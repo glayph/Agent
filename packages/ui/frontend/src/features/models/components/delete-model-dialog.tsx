@@ -43,16 +43,16 @@ export function DeleteModelDialog({
         gateway?.restartRequired === true,
       )
       onDeleted()
-    } catch {
-      // ignore, user can retry from list
+      onClose()
+    } catch (error) {
+      console.error("Failed to delete model:", error)
     } finally {
       setDeleting(false)
-      onClose()
     }
   }
 
   return (
-    <AlertDialog open={model !== null} onOpenChange={(v) => !v && onClose()}>
+    <AlertDialog open={model !== null} onOpenChange={(v) => !v && !deleting && onClose()}>
       <AlertDialogContent size="sm">
         <AlertDialogHeader>
           <AlertDialogTitle>{t("models.delete.title")}</AlertDialogTitle>

@@ -1,0 +1,56 @@
+[package]
+name = "miki-desk"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.89"
+description = "Zero-Python, zero-Playwright cross-platform native desktop control daemon for Miki v7"
+license = "MIT"
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 1
+strip = true
+panic = "abort"
+
+[dependencies]
+tokio = { version = "1.54", features = ["rt-multi-thread", "io-std", "io-util", "sync", "time", "macros"] }
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+thiserror = "2.0"
+anyhow = "1.0"
+base64 = "0.22"
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+fast_image_resize = "6.2"
+image = { version = "0.25", default-features = false, features = ["jpeg"] }
+image-webp = "0.2"
+
+[target.'cfg(windows)'.dependencies]
+windows = { version = "0.101", features = [
+    "Foundation",
+    "Graphics_Capture",
+    "Graphics_DirectX",
+    "Graphics_DirectX_Direct3D11",
+    "Win32_Foundation",
+    "Win32_Graphics_Direct3D",
+    "Win32_Graphics_Direct3D11",
+    "Win32_Graphics_Dxgi",
+    "Win32_Graphics_Dxgi_Common",
+    "Win32_Graphics_Gdi",
+    "Win32_UI_Input_KeyboardAndMouse",
+    "Win32_UI_WindowsAndMessaging",
+] }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+screencapturekit = "12.0"
+objc2 = "0.6"
+objc2-core-foundation = "0.3"
+objc2-core-graphics = "0.3"
+
+[target.'cfg(target_os = "linux")'.dependencies]
+x11rb = { version = "0.14", default-features = false, features = ["std", "shm", "randr", "xtest", "xinput"] }
+ashpd = { version = "0.14", default-features = false, features = ["tokio"] }
+pipewire = "0.10"
+reis = { version = "0.7", features = ["tokio"] }
+evdev = "0.13"

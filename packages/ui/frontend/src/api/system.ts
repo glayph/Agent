@@ -7,6 +7,24 @@ export interface AutoStartStatus {
   message?: string
 }
 
+function formatApiError(value: unknown): string {
+  if (typeof value === "string") return value
+  if (value && typeof value === "object") {
+    const record = value as Record<string, unknown>
+    for (const key of ["message", "detail", "error", "reason"]) {
+      if (typeof record[key] === "string" && record[key].trim()) {
+        return record[key] as string
+      }
+    }
+    try {
+      return JSON.stringify(value)
+    } catch {
+      return "Request validation failed"
+    }
+  }
+  return String(value ?? "Request failed")
+}
+
 export interface LauncherConfig {
   port: number
   public: boolean
@@ -62,7 +80,7 @@ async function request<T>(path: string, options?: RequestInit): Promise<T> {
         errors?: string[]
       }
       if (Array.isArray(body.errors) && body.errors.length > 0) {
-        message = body.errors.join("; ")
+        message = body.errors.map(formatApiError).join("; ")
       } else if (typeof body.error === "string" && body.error.trim() !== "") {
         message = body.error
       }

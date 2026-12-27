@@ -615,6 +615,10 @@ function ConfigFormView() {
             pre_action_double_check: form.preActionDoubleCheck,
             security: {
               bypass_restrictions: form.bypassRestrictions,
+              // Repair legacy configs such as system_access="operator" while
+              // keeping ordinary settings saves in the safe sandboxed mode.
+              system_access: "full",
+              sandbox_mode: !form.bypassRestrictions,
               ...(form.bypassRestrictions
                 ? {
                     risk_acceptance: form.securityRiskAcceptance,

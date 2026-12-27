@@ -687,18 +687,31 @@ select:focus-visible {
    TOAST / SONNER
    ============================================================================= */
 [data-sonner-toaster] [data-sonner-toast] {
-  animation-duration: var(--motion-duration-base) !important;
-  animation-timing-function: var(--motion-ease-emphasized) !important;
-  border: 1px solid var(--border) !important;
-  box-shadow:
-    0 4px 16px rgba(0, 0, 0, 0.08),
-    0 1px 4px rgba(0, 0, 0, 0.04) !important;
+  animation-duration: 140ms !important;
+  animation-timing-function: var(--motion-ease-standard) !important;
+  contain: layout paint style;
+  min-height: 0 !important;
+  border: 1px solid rgba(255, 255, 255, 0.16) !important;
+  border-radius: 16px !important;
+  background: rgba(12, 18, 30, 0.92) !important;
+  color: rgba(255, 255, 255, 0.94) !important;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.24) !important;
+  transition: opacity 140ms var(--motion-ease-standard), transform 140ms var(--motion-ease-standard) !important;
 }
 
-.dark [data-sonner-toaster] [data-sonner-toast] {
-  box-shadow:
-    0 4px 20px rgba(0, 0, 0, 0.4),
-    0 1px 6px rgba(0, 0, 0, 0.24) !important;
+[data-sonner-toaster] [data-sonner-toast] [data-close-button] {
+  border-color: rgba(255, 255, 255, 0.18) !important;
+  background: transparent !important;
+  color: rgba(255, 255, 255, 0.72) !important;
+}
+
+[data-sonner-toaster] [data-sonner-toast] [data-title],
+[data-sonner-toaster] [data-sonner-toast] [data-description] {
+  color: inherit !important;
+}
+
+[data-sonner-toaster] [data-sonner-toast] [data-icon] {
+  filter: none !important;
 }
 
 /* =============================================================================
@@ -2453,16 +2466,35 @@ body {
 }
 
 .chat-composer-surface {
-  background: var(--topbar-bg);
+  background: transparent;
   border-color: var(--topbar-border);
   color: var(--topbar-text);
-  box-shadow: var(--shadow-xs);
-  -webkit-backdrop-filter: blur(12px);
-  backdrop-filter: blur(12px);
+  box-shadow: none;
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
   transition:
     border-color 200ms cubic-bezier(0.2, 0, 0, 1),
     box-shadow 200ms cubic-bezier(0.2, 0, 0, 1),
     transform 200ms cubic-bezier(0.2, 0, 0, 1);
+}
+
+/* Keep the shared chat chrome transparent so it reveals the page canvas. */
+[data-floating-topbar="true"] {
+  background: transparent !important;
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+}
+
+[data-floating-topbar="true"] > div {
+  background: transparent !important;
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+}
+
+.chat-composer-surface {
+  background: transparent !important;
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
 }
 
 .chat-composer-surface:focus-within {
@@ -3447,6 +3479,273 @@ pre {
 }
 
 /* =============================================================================
+   AUTH CANVAS — transparent glassmorphism refresh
+   Keep the artwork present behind the interface instead of burying it under
+   opaque page/card surfaces. The controls remain readable through contrast,
+   borders, and blur rather than a solid panel.
+   ============================================================================= */
+.launcher-auth-shell {
+  isolation: isolate;
+  overflow: hidden;
+  background:
+    radial-gradient(circle at 18% 18%, rgb(91 147 255 / 0.16), transparent 30%),
+    radial-gradient(circle at 84% 76%, rgb(215 132 255 / 0.14), transparent 32%),
+    rgb(7 10 18 / 0.18) !important;
+}
+
+.launcher-auth-wallpaper {
+  z-index: -3;
+}
+
+.launcher-auth-wallpaper img {
+  opacity: 0.42 !important;
+  filter: saturate(0.82) brightness(0.82) contrast(1.04) !important;
+  transform: scale(1.025);
+}
+
+.launcher-auth-backdrop {
+  z-index: -2;
+  background:
+    linear-gradient(115deg, rgb(5 8 16 / 0.22), transparent 48%, rgb(19 8 32 / 0.2)),
+    linear-gradient(180deg, rgb(4 7 14 / 0.12), transparent 42%, rgb(5 7 14 / 0.24)) !important;
+  backdrop-filter: blur(1px);
+  -webkit-backdrop-filter: blur(1px);
+}
+
+.launcher-auth-frame {
+  position: relative;
+}
+
+.launcher-auth-frame::before,
+.launcher-auth-frame::after {
+  position: fixed;
+  z-index: -1;
+  width: 28rem;
+  height: 28rem;
+  border-radius: 999px;
+  background: rgb(111 165 255 / 0.12);
+  content: "";
+  filter: blur(70px);
+  pointer-events: none;
+}
+
+.launcher-auth-frame::before {
+  top: 10%;
+  left: -12rem;
+}
+
+.launcher-auth-frame::after {
+  right: -13rem;
+  bottom: 2%;
+  background: rgb(213 117 255 / 0.11);
+}
+
+.launcher-auth-header {
+  min-height: 76px;
+}
+
+.launcher-auth-brand,
+.launcher-auth-language,
+.launcher-auth-card[data-launcher-auth-card="true"],
+[data-launcher-auth-card="true"] {
+  position: relative;
+}
+
+.launcher-auth-card[data-launcher-auth-card="true"],
+[data-launcher-auth-card="true"] {
+  border: 1px solid rgb(255 255 255 / 0.2) !important;
+  background: linear-gradient(145deg, rgb(255 255 255 / 0.16), rgb(255 255 255 / 0.055)) !important;
+  box-shadow:
+    0 26px 80px rgb(0 0 0 / 0.24),
+    inset 0 1px 0 rgb(255 255 255 / 0.24),
+    inset 0 -1px 0 rgb(255 255 255 / 0.045) !important;
+  backdrop-filter: blur(18px) saturate(1.22) !important;
+  -webkit-backdrop-filter: blur(18px) saturate(1.22) !important;
+}
+
+[data-launcher-auth-card="true"]::before {
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  background: linear-gradient(120deg, rgb(255 255 255 / 0.1), transparent 42%);
+  content: "";
+  pointer-events: none;
+}
+
+.launcher-auth-card-header,
+.launcher-auth-card-content {
+  position: relative;
+  z-index: 1;
+}
+
+.launcher-auth-input,
+[data-launcher-auth-card="true"] [data-slot="input"] {
+  border-color: rgb(255 255 255 / 0.2) !important;
+  background: rgb(8 12 24 / 0.2) !important;
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.08) !important;
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+}
+
+.launcher-auth-input:hover,
+[data-launcher-auth-card="true"] [data-slot="input"]:hover,
+.launcher-auth-input:focus-visible,
+[data-launcher-auth-card="true"] [data-slot="input"]:focus-visible {
+  background: rgb(255 255 255 / 0.12) !important;
+}
+
+.launcher-auth-language {
+  background: rgb(255 255 255 / 0.1) !important;
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.16) !important;
+}
+
+@media (max-width: 720px) {
+  .launcher-auth-frame {
+    padding-inline: 14px;
+  }
+
+  .launcher-auth-header {
+    min-height: 68px;
+  }
+
+  .launcher-auth-main {
+    padding-top: 16px;
+    padding-bottom: 28px;
+  }
+
+  .launcher-auth-card[data-launcher-auth-card="true"],
+  [data-launcher-auth-card="true"] {
+    border-radius: 22px !important;
+    backdrop-filter: blur(14px) saturate(1.16) !important;
+    -webkit-backdrop-filter: blur(14px) saturate(1.16) !important;
+  }
+
+  .launcher-auth-card-header {
+    padding: 28px 24px 15px !important;
+  }
+
+  .launcher-auth-card-content {
+    padding: 0 24px 26px !important;
+  }
+}
+
+/* The legacy light-theme selectors are more specific than the shared glass
+   rules above, so keep their surfaces translucent as well. */
+html:not(.dark) .launcher-auth-shell {
+  background:
+    radial-gradient(circle at 18% 18%, rgb(91 147 255 / 0.13), transparent 30%),
+    radial-gradient(circle at 84% 76%, rgb(161 95 220 / 0.12), transparent 32%),
+    rgb(241 245 249 / 0.16) !important;
+}
+
+html:not(.dark) .launcher-auth-wallpaper img {
+  opacity: 0.46 !important;
+  filter: saturate(0.86) brightness(0.92) contrast(1.02) !important;
+}
+
+html:not(.dark) .launcher-auth-backdrop {
+  background:
+    linear-gradient(115deg, rgb(255 255 255 / 0.12), transparent 48%, rgb(255 255 255 / 0.1)),
+    linear-gradient(180deg, rgb(255 255 255 / 0.08), transparent 42%, rgb(219 228 241 / 0.14)) !important;
+}
+
+html:not(.dark) .launcher-auth-card[data-launcher-auth-card="true"],
+html:not(.dark) [data-launcher-auth-card="true"] {
+  border-color: rgb(255 255 255 / 0.62) !important;
+  background: linear-gradient(145deg, rgb(255 255 255 / 0.34), rgb(255 255 255 / 0.12)) !important;
+  color: #172033 !important;
+  box-shadow:
+    0 26px 80px rgb(47 65 92 / 0.2),
+    inset 0 1px 0 rgb(255 255 255 / 0.72),
+    inset 0 -1px 0 rgb(255 255 255 / 0.18) !important;
+  backdrop-filter: blur(18px) saturate(1.2) !important;
+  -webkit-backdrop-filter: blur(18px) saturate(1.2) !important;
+}
+
+html:not(.dark) [data-launcher-auth-card="true"]:hover {
+  background: linear-gradient(145deg, rgb(255 255 255 / 0.4), rgb(255 255 255 / 0.15)) !important;
+}
+
+html:not(.dark) .launcher-auth-input,
+html:not(.dark) [data-launcher-auth-card="true"] [data-slot="input"] {
+  border-color: rgb(255 255 255 / 0.72) !important;
+  background: rgb(255 255 255 / 0.2) !important;
+  color: #172033 !important;
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.5) !important;
+}
+
+html:not(.dark) .launcher-auth-input:hover,
+html:not(.dark) [data-launcher-auth-card="true"] [data-slot="input"]:hover,
+html:not(.dark) .launcher-auth-input:focus-visible,
+html:not(.dark) [data-launcher-auth-card="true"] [data-slot="input"]:focus-visible {
+  background: rgb(255 255 255 / 0.3) !important;
+}
+
+/* Keep the auth canvas dark in both appearance modes. The dark layer is
+   intentionally translucent so the wallpaper remains visible underneath. */
+html:not(.dark) .launcher-auth-shell {
+  background:
+    radial-gradient(circle at 18% 18%, rgb(76 132 235 / 0.14), transparent 30%),
+    radial-gradient(circle at 84% 76%, rgb(170 86 224 / 0.13), transparent 32%),
+    rgb(4 8 17 / 0.34) !important;
+  color: #f5f7ff !important;
+}
+
+html:not(.dark) .launcher-auth-backdrop {
+  background:
+    linear-gradient(115deg, rgb(2 5 12 / 0.32), transparent 48%, rgb(12 5 25 / 0.28)),
+    linear-gradient(180deg, rgb(3 6 14 / 0.2), transparent 42%, rgb(2 5 12 / 0.34)) !important;
+}
+
+html:not(.dark) .launcher-auth-brand,
+html:not(.dark) .launcher-auth-title,
+html:not(.dark) .launcher-auth-label {
+  color: #f5f7ff !important;
+}
+
+html:not(.dark) .launcher-auth-language {
+  border-color: rgb(255 255 255 / 0.2) !important;
+  background: rgb(7 12 24 / 0.28) !important;
+  color: rgb(245 247 255 / 0.86) !important;
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.14) !important;
+}
+
+html:not(.dark) .launcher-auth-card[data-launcher-auth-card="true"],
+html:not(.dark) [data-launcher-auth-card="true"] {
+  border-color: rgb(255 255 255 / 0.22) !important;
+  background: linear-gradient(145deg, rgb(12 20 38 / 0.3), rgb(5 9 19 / 0.16)) !important;
+  color: #f5f7ff !important;
+  box-shadow:
+    0 26px 80px rgb(0 0 0 / 0.3),
+    inset 0 1px 0 rgb(255 255 255 / 0.2),
+    inset 0 -1px 0 rgb(255 255 255 / 0.04) !important;
+}
+
+html:not(.dark) [data-launcher-auth-card="true"]:hover {
+  background: linear-gradient(145deg, rgb(15 25 46 / 0.36), rgb(5 9 19 / 0.2)) !important;
+}
+
+html:not(.dark) .launcher-auth-input,
+html:not(.dark) [data-launcher-auth-card="true"] [data-slot="input"] {
+  border-color: rgb(255 255 255 / 0.22) !important;
+  background: rgb(3 8 18 / 0.3) !important;
+  color: #f5f7ff !important;
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.1) !important;
+}
+
+html:not(.dark) .launcher-auth-input::placeholder,
+html:not(.dark) [data-launcher-auth-card="true"] [data-slot="input"]::placeholder {
+  color: rgb(245 247 255 / 0.48) !important;
+}
+
+html:not(.dark) .launcher-auth-input:hover,
+html:not(.dark) [data-launcher-auth-card="true"] [data-slot="input"]:hover,
+html:not(.dark) .launcher-auth-input:focus-visible,
+html:not(.dark) [data-launcher-auth-card="true"] [data-slot="input"]:focus-visible {
+  background: rgb(17 29 52 / 0.38) !important;
+}
+
+/* =============================================================================
    MIKI WORKSPACE REFRESH — quiet professional surfaces, low-cost motion
    ============================================================================= */
 :root {
@@ -4352,10 +4651,10 @@ main[data-motion-surface="route"] > * {
 }
 
 @media (max-width: 767px) {
-  /* The shared top bar owns the mobile menu/status toggle on every route. */
+  /* The drawer must be flush with the viewport; the top bar owns its trigger. */
   [data-floating-sidebar="true"] {
-    top: max(0.75rem, env(safe-area-inset-top));
-    left: max(0.75rem, env(safe-area-inset-left));
+    top: 0;
+    left: 0;
   }
 
   [data-floating-sidebar="true"][data-mobile-brand-hidden="true"] {
@@ -4576,4 +4875,27 @@ main[data-motion-surface="route"] > * {
 
 [data-chat-composer-toolbar="true"] > div:last-child {
   min-height: 2.25rem;
+}
+
+@media (max-width: 767px) {
+  [data-floating-topbar="true"] {
+    min-height: 3rem;
+  }
+
+  [data-chat-composer-toolbar="true"] > button,
+  [data-chat-composer-toolbar="true"] [data-slot="button"] {
+    min-width: 2.25rem;
+    min-height: 2.25rem;
+  }
+
+  [data-chat-composer-input="true"] {
+    min-height: 2.25rem;
+    padding-block: 0.375rem;
+    font-size: 0.8125rem;
+    line-height: 1.25rem;
+  }
+
+  .chat-jump-to-latest {
+    bottom: 4.75rem;
+  }
 }

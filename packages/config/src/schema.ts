@@ -589,11 +589,42 @@ function issue(
   return { path, message, code };
 }
 
+/** Remove values written by older config editors for optional current fields. */
+function removeLegacyEmptyStrings(config: Record<string, unknown>): void {
+  const removeIfEmpty = (parent: Record<string, unknown>, key: string) => {
+    if (parent[key] === "") delete parent[key];
+  };
+  const agent = isRecord(config.agent) ? config.agent : undefined;
+  if (agent) {
+    removeIfEmpty(agent, "persona");
+    const router = isRecord(agent.model_router) ? agent.model_router : undefined;
+    const lanes = router && isRecord(router.lanes) ? router.lanes : undefined;
+    const defaultLane = lanes && isRecord(lanes.default) ? lanes.default : undefined;
+    if (defaultLane) removeIfEmpty(defaultLane, "primary");
+  }
+  const heartbeat = isRecord(config.heartbeat) ? config.heartbeat : undefined;
+  const proactive = heartbeat && isRecord(heartbeat.proactive) ? heartbeat.proactive : undefined;
+  if (proactive) removeIfEmpty(proactive, "double_check_model");
+  const webSearch = isRecord(config.web_search) ? config.web_search : undefined;
+  if (webSearch) {
+    removeIfEmpty(webSearch, "provider");
+    removeIfEmpty(webSearch, "current_service");
+  }
+}
+
+function normalizeLegacySecurity(config: Record<string, unknown>): void {
+  const agent = isRecord(config.agent) ? config.agent : undefined;
+  const security = agent && isRecord(agent.security) ? agent.security : undefined;
+  if (security?.system_access === "operator") security.system_access = "full";
+}
+
 export function migrateRuntimeConfig(
   input: Record<string, unknown>,
 ): RuntimeConfig {
   const migrated = cloneRecord(input);
   migrated.schema_version = CURRENT_CONFIG_SCHEMA_VERSION;
+  removeLegacyEmptyStrings(migrated);
+  normalizeLegacySecurity(migrated);
 
   // `channel_list` is the canonical dashboard/runtime map. Merge legacy
   // `channels` underneath it so explicit modern settings win, then remove the

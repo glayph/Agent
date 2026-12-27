@@ -302,12 +302,13 @@ const NO_AUTH_EXPIRY = "9999-12-31T23:59:59.999Z"
 const authSessionConfig = () => {
   try {
     const raw = db.prepare("SELECT value FROM settings WHERE key='launcher_config'").get() as { value?: string } | undefined
-    const value = raw?.value ? JSON.parse(raw.value) : {}
+    if (!raw?.value) return 0
+    const value = JSON.parse(raw.value)
     if (value?.session_no_expiry === true) return 0
     const minutes = Number(value?.session_timeout_minutes || 0)
     return Number.isFinite(minutes) && minutes > 0 ? Math.min(Math.floor(minutes), 31 * 24 * 60) : 24 * 60
   } catch {
-    return 24 * 60
+    return 0
   }
 }
 const issueAuth = (req: express.Request, res: express.Response) => {
@@ -332,11 +333,18 @@ function requireAuth(req: express.Request, res: express.Response, next: express.
   if (authenticated(req)) return next()
   return next(Object.assign(new Error("Authentication required."), { status: 401 }))
 }
-// Upgrade existing long-lived sessions to the finite default without logging owners out mid-upgrade.
-// Explicit session_no_expiry=true is the only setting that keeps the sentinel expiry value.
+// Preserve active sessions when the default non-expiring policy is in effect, while still
+// allowing an explicitly configured finite timeout to migrate legacy sentinel sessions.
 const migrateLegacyUnexpiredSessions = () => {
   const timeoutMinutes = authSessionConfig()
-  if (timeoutMinutes <= 0) return
+  if (timeoutMinutes <= 0) {
+    try {
+      db.prepare("UPDATE auth_sessions SET expires_at=? WHERE expires_at>? AND expires_at<>?").run(NO_AUTH_EXPIRY, now(), NO_AUTH_EXPIRY)
+    } catch (error) {
+      console.warn(`[miki] could not preserve active sessions: ${error instanceof Error ? error.message : "database error"}`)
+    }
+    return
+  }
   const expiry = new Date(Date.now() + timeoutMinutes * 60_000).toISOString()
   try {
     db.prepare("UPDATE auth_sessions SET expires_at=? WHERE expires_at=?").run(expiry, NO_AUTH_EXPIRY)
@@ -670,6 +678,11 @@ const modelSecretRef = (id: number) => `model/${id}/api_key`
 // Keep model secrets in the same encrypted vault used by web-search secrets.
 const modelSecrets = () => createWorkspaceSecretVault(configDir)
 const storedModels = () => db.prepare("SELECT id,payload,is_default FROM model_configs ORDER BY id").all() as { id: number; payload: string; is_default: number }[]
+const modelSupportsAudio = (model: Record<string, unknown>): boolean => {
+  if (model.supports_audio === true) return true
+  const provider = String(model.provider || "").trim().toLowerCase()
+  return provider === "gemini" || provider === "google"
+}
 const hydrateStoredModel = (id: number, source: Record<string, unknown>): Record<string, unknown> => {
   const hydrated = { ...source }
   delete hydrated.api_key_ref
@@ -702,6 +715,7 @@ const modelPayload = (row: { id: number; payload: string; is_default: number }) 
     enabled: raw.enabled !== false, available: configured,
     status: configured ? (keySet ? "available" : "configured") : "unconfigured",
     is_default: row.is_default === 1, is_virtual: false,
+    supports_audio: modelSupportsAudio(raw),
   }
 }
 const migrateLegacyModelKeys = async (): Promise<void> => {
@@ -745,6 +759,7 @@ const envModel = () => {
     api_base: providerDefaultApiBase(provider) || process.env.OPENAI_API_BASE || "https://api.openai.com/v1",
     api_key_set: Boolean(providerEnvironmentApiKey(provider)),
     enabled: true,
+    supports_audio: provider === "gemini" || provider === "google",
   }
 }
 const providerOptions = () => [
@@ -1822,6 +1837,15 @@ app.get("/api/autonomy/screenshot", requireAuth, async (_req, res) => {
   if (!tool) return res.status(404).json({ error: "Computer screenshots are not available." })
   try {
     const raw = await tool.execute({}, { runId: "activity-view", callId: `activity-${randomUUID()}`, signal: AbortSignal.timeout(20_000) })
+    if (isRecord(raw) && raw.kind === "engine_tool_result" && Array.isArray(raw.imageUrls) && typeof raw.imageUrls[0] === "string") {
+      let meta: unknown = {}
+      if (typeof raw.content === "string") {
+        try { meta = JSON.parse(raw.content) } catch { meta = {} }
+      }
+      const data = isRecord(meta) && isRecord(meta.data) ? meta.data : {}
+      const pngBase64 = raw.imageUrls[0].replace(/^data:image\/png;base64,/, "")
+      return res.json({ png_base64: pngBase64, width: data.width ?? null, height: data.height ?? null, captured_at: now() })
+    }
     const parsed = typeof raw === "string" ? JSON.parse(raw) : raw
     const data = isRecord(parsed) && isRecord(parsed.data) ? parsed.data : undefined
     if (!data || typeof data.screenshot !== "string") return res.status(502).json({ error: typeof (parsed as Record<string, unknown>)?.message === "string" ? String((parsed as Record<string, unknown>).message) : "Screenshot failed." })
@@ -3300,7 +3324,13 @@ const sendEvent = (ws: WebSocket, type: string, sessionId: string, payload: Reco
 const reportedForeignOrigins = new Set<string>()
 let warnedRemoteWithoutPassword = false
 server.on("upgrade", (request, socket, head) => {
-  const url = new URL(request.url || "/", `http://${request.headers.host || "localhost"}`)
+  let url: URL
+  try {
+    url = new URL(request.url || "/", `http://${request.headers.host || "localhost"}`)
+  } catch {
+    socket.write("HTTP/1.1 400 Bad Request\r\nConnection: close\r\n\r\n")
+    return socket.destroy()
+  }
   if (url.pathname !== "/miki/ws") return socket.destroy()
   // The launcher CIDR policy applies to the agent socket too; Express middleware never sees upgrades.
   if (!allowedAddress(wsClientIp(request))) {
@@ -3366,6 +3396,8 @@ wss.on("connection", (ws: WebSocket, _request: http.IncomingMessage, url: URL) =
       last_sequence?: number
       payload?: {
         content?: string
+        audio?: { data?: string; mimeType?: string; filename?: string }
+        voice?: unknown
         requested_model?: string
         requested_model_index?: number
         message_id?: string
@@ -3381,7 +3413,7 @@ wss.on("connection", (ws: WebSocket, _request: http.IncomingMessage, url: URL) =
       sendEvent(ws, "error", sessionId, {
         code: validation.code,
         message: validation.message,
-        ...((message.type === "message.send" || message.type === "message.retry") && typeof message.id === "string"
+        ...(message && typeof message === "object" && (message.type === "message.send" || message.type === "message.retry") && typeof message.id === "string"
           ? { request_id: message.id }
           : {}),
       })
@@ -3457,6 +3489,7 @@ wss.on("connection", (ws: WebSocket, _request: http.IncomingMessage, url: URL) =
         mode: isRetry ? "retry" : "send",
         content: message.payload?.content ?? "",
         attachments: Array.isArray(message.payload?.attachments) ? message.payload.attachments : [],
+        ...(message.payload?.audio && typeof message.payload.audio === "object" ? { audio: message.payload.audio as { data: string; mimeType: string; filename?: string } } : {}),
         clientMessageId: typeof message.id === "string" ? message.id : undefined,
         targetMessageId: isRetry ? String(message.payload?.message_id || "") : undefined,
         recoveryMessageId: isRetry ? String(message.payload?.prompt_message_id || message.payload?.message_id || "") : undefined,

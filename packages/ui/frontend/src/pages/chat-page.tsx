@@ -12,7 +12,6 @@ import {
 import { useTranslation } from "react-i18next"
 import { useNavigate } from "@tanstack/react-router"
 import { uploadChatAttachment } from "@/api/chat-attachments"
-import { type VoiceCloudAudioResult, transcribeVoiceAudio } from "@/api/voice"
 import { getAutonomyStatus, type AutonomyStatus } from "@/features/activity/activity-api"
 import type { ChatInputDisabledReason } from "@/features/chat/components/chat-composer"
 import { ChatInspector } from "@/features/chat/components/chat-inspector"
@@ -105,6 +104,18 @@ function measureAudioDuration(file: Blob): Promise<number | undefined> {
     audio.onerror = () => finish(undefined)
     const timeoutId = window.setTimeout(() => finish(undefined), 4000)
     audio.src = url
+  })
+}
+
+function blobToBase64(blob: Blob): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader()
+    reader.onload = () => {
+      const result = typeof reader.result === "string" ? reader.result : ""
+      resolve(result.includes(",") ? result.slice(result.indexOf(",") + 1) : result)
+    }
+    reader.onerror = () => reject(reader.error ?? new Error("Could not read audio."))
+    reader.readAsDataURL(blob)
   })
 }
 
@@ -518,6 +529,7 @@ export function ChatPage() {
     defaultModelName,
     defaultModelIndex,
     defaultModelId,
+    defaultModelSupportsAudio,
     hasAvailableModels,
     hasAnyModels,
     unavailableModels,
@@ -539,73 +551,21 @@ export function ChatPage() {
     async (
       blob: Blob,
       filename: string,
-      source: "microphone" | "upload",
       durationMs?: number,
     ) => {
+      if (!defaultModelSupportsAudio) {
+        notify.error("The selected model does not support audio input.", { id: "chat:voice-model-unsupported" })
+        return
+      }
       setVoiceState("transcribing")
-      // First use may download the local voice model (~142 MB); tell the user
-      // why transcription is taking longer than usual.
-      const prepareToastId = "chat:voice-preparing-local-model"
-      const prepareTimer = window.setTimeout(() => {
-        notify.loading(
-          t("chat.voicePreparingLocalModel", {
-            defaultValue:
-              "Preparing the local voice model (first use downloads it automatically)…",
-          }),
-          { id: prepareToastId },
-        )
-      }, 4000)
       try {
-        const result = await transcribeVoiceAudio(
-          blob,
-          filename,
-          durationMs,
-          defaultModelId,
-        )
-        let sent: boolean
-        if (result.mode === "local") {
-          const transcript = result.transcript.trim()
-          if (!transcript) {
-            throw new Error("No speech was detected in the recording.")
-          }
-          sent = await sendMessage({
-            content: transcript,
-            requestedModel: defaultModelId,
-            requestedModelIndex: defaultModelIndex ? Number(defaultModelIndex) : undefined,
-            allowCloudFallbackForRun,
-            voice: {
-              source,
-              provider: result.provider,
-              language: result.language,
-              transcript,
-              durationMs: result.duration_ms ?? durationMs,
-              latencyMs: result.latency_ms,
-              transport: result.transport,
-            },
-          })
-        } else {
-          const cloudResult = result as VoiceCloudAudioResult
-          sent = await sendMessage({
-            content: "",
-            requestedModel: defaultModelId,
-            requestedModelIndex: defaultModelIndex ? Number(defaultModelIndex) : undefined,
-            allowCloudFallbackForRun,
-            voice: {
-              source,
-              provider: "cloud",
-              language: cloudResult.voice.language,
-              transcript: "",
-              durationMs: cloudResult.voice.durationMs ?? durationMs,
-              model: cloudResult.model,
-              transport: "cloud",
-            },
-            audio: {
-              data: cloudResult.audio.data,
-              mimeType: cloudResult.audio.mimeType,
-              filename: cloudResult.audio.filename,
-            },
-          })
-        }
+        const sent = await sendMessage({
+          content: "",
+          requestedModel: defaultModelId,
+          requestedModelIndex: defaultModelIndex ? Number(defaultModelIndex) : undefined,
+          allowCloudFallbackForRun,
+          audio: { data: await blobToBase64(blob), mimeType: blob.type || "audio/webm", filename },
+        })
         if (!sent) {
           throw new Error("The voice message could not be sent to Agent Miki.")
         }
@@ -620,13 +580,11 @@ export function ChatPage() {
           { id: "chat:voice-send-failed" },
         )
       } finally {
-        window.clearTimeout(prepareTimer)
-        notify.dismiss(prepareToastId)
         setVoiceState("idle")
         setVoiceElapsedMs(0)
       }
     },
-    [allowCloudFallbackForRun, defaultModelId, defaultModelIndex, sendMessage, t],
+    [allowCloudFallbackForRun, defaultModelId, defaultModelIndex, defaultModelSupportsAudio, sendMessage, t],
   )
 
   const handleStopVoice = useCallback(() => {
@@ -637,7 +595,10 @@ export function ChatPage() {
   }, [])
 
   const handleStartVoice = useCallback(async () => {
-    if (!canInput || voiceState !== "idle" || isEditingMessage) return
+    if (!canInput || !defaultModelSupportsAudio || voiceState !== "idle" || isEditingMessage) {
+      if (canInput && !defaultModelSupportsAudio) notify.error("The selected model does not support audio input.", { id: "chat:voice-model-unsupported" })
+      return
+    }
     if (
       typeof navigator.mediaDevices?.getUserMedia !== "function" ||
       typeof MediaRecorder === "undefined"
@@ -704,7 +665,6 @@ export function ChatPage() {
           void sendVoiceBlob(
             blob,
             `voice-${Date.now()}.${audioExtensionForMimeType(actualMimeType)}`,
-            "microphone",
             elapsedMs,
           )
         }
@@ -727,12 +687,16 @@ export function ChatPage() {
         { id: "chat:voice-permission-denied" },
       )
     }
-  }, [canInput, isEditingMessage, sendVoiceBlob, t, voiceState])
+  }, [canInput, defaultModelSupportsAudio, isEditingMessage, sendVoiceBlob, t, voiceState])
 
   const handleAddAudio = useCallback(() => {
+    if (!defaultModelSupportsAudio) {
+      notify.error("The selected model does not support audio input.", { id: "chat:voice-model-unsupported" })
+      return
+    }
     if (!canInput || isEditingMessage || voiceState !== "idle") return
     audioInputRef.current?.click()
-  }, [canInput, isEditingMessage, voiceState])
+  }, [canInput, defaultModelSupportsAudio, isEditingMessage, voiceState])
 
   const handleAudioSelection = useCallback(
     async (event: ChangeEvent<HTMLInputElement>) => {
@@ -774,9 +738,9 @@ export function ChatPage() {
         )
         return
       }
-      await sendVoiceBlob(file, file.name, "upload", durationMs)
+      await sendVoiceBlob(file, file.name, durationMs)
     },
-    [sendVoiceBlob, t],
+    [defaultModelSupportsAudio, sendVoiceBlob, t],
   )
 
   useEffect(() => {
@@ -1193,6 +1157,7 @@ export function ChatPage() {
             onStartVoice={handleStartVoice}
             onStopVoice={handleStopVoice}
             voiceState={voiceState}
+            audioSupported={defaultModelSupportsAudio}
             voiceElapsedMs={voiceElapsedMs}
             onModeClick={handleModeClick}
             onRemoveAttachment={handleRemoveAttachment}

@@ -129,10 +129,10 @@ export function normalizeGeminiExtra(
   const normalized: Record<string, unknown> = { ...extra };
   if (Array.isArray(extra.tools))
     normalized.tools = normalizeGeminiTools(extra.tools);
-  // Gemini's OpenAI-compatible endpoint infers automatic tool selection from
-  // the presence of `tools`; it rejects the OpenAI-only `tool_choice: auto`
-  // field on some model versions with a generic HTTP 400.
-  if (normalized.tool_choice === "auto") delete normalized.tool_choice;
+  // Gemini's OpenAI-compatible endpoint infers tool selection from the
+  // presence of `tools`; OpenAI tool_choice values are rejected by some
+  // Gemini model versions with a generic HTTP 400.
+  delete normalized.tool_choice;
   for (const key of Object.keys(normalized)) {
     if (normalized[key] === undefined) delete normalized[key];
   }

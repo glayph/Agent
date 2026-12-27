@@ -36,7 +36,7 @@ export function WorkspaceHeader({
   return (
     <div
       data-workspace-subbar="true"
-      className="relative z-10 mb-2 flex shrink-0 items-center justify-between gap-2 rounded-xl border border-zinc-200/90 bg-white/90 px-3.5 py-2 shadow-xs backdrop-blur-md dark:border-zinc-800/90 dark:bg-zinc-900/90"
+      className="relative z-10 mb-2 flex shrink-0 items-center justify-between gap-2 rounded-xl border border-zinc-200/90 bg-transparent px-3.5 py-2 dark:border-zinc-800/90"
     >
       <div className="flex min-w-0 flex-1 items-center gap-2.5 overflow-hidden">
         <span className="min-w-0 shrink truncate text-sm font-semibold tracking-tight text-zinc-900 dark:text-zinc-100">

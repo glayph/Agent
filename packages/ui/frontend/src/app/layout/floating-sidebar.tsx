@@ -1,4 +1,4 @@
-import { IconSparkles } from "@tabler/icons-react"
+import { IconChevronDown, IconX } from "@tabler/icons-react"
 import { Link } from "@tanstack/react-router"
 import * as React from "react"
 
@@ -43,6 +43,8 @@ export interface FloatingSidebarProps {
   brandStatus?: FloatingSidebarBrandStatus
   mobileNavigationOpen?: boolean
   onMobileNavigationOpenChange?: (open: boolean) => void
+  desktopSidebarOpen?: boolean
+  onDesktopSidebarOpenChange?: (open: boolean) => void
   hideMobileBrand?: boolean
   activeFlyoutId?: string | null
   onFlyoutChange?: (id: string | null) => void
@@ -50,346 +52,168 @@ export interface FloatingSidebarProps {
   ariaLabel?: string
 }
 
-// Same surface as the top bar: a unified themed pill with circular controls.
-const PILL_SURFACE_CLASS =
-  "rounded-full border border-[var(--leftbar-border)] bg-[var(--leftbar-bg)] text-[var(--leftbar-text)] shadow-xs backdrop-blur-md"
-
-const MICRO_INTERACTION_CLASS =
-  "transition-all duration-200 ease-out active:scale-95"
-
 const FOCUS_RING_CLASS =
   "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background"
-
-const INACTIVE_CARD_CLASS =
-  "text-[var(--leftbar-item-text)] hover:text-[var(--leftbar-item-hover-text)] hover:bg-[var(--leftbar-item-hover-bg)]"
-
-const ACTIVE_CARD_CLASS =
-  "!bg-[var(--leftbar-item-active-bg)] !text-[var(--leftbar-item-active-text)] shadow-xs hover:opacity-90"
-
-const STATUS_DOT_TONE_CLASS: Record<
-  NonNullable<FloatingSidebarBrandStatus["tone"]>,
-  string
-> = {
-  live: "bg-emerald-500 animate-pulse",
-  starting: "bg-amber-500 animate-pulse",
-  stopped: "bg-emerald-500/80 animate-pulse",
-  error: "bg-rose-500 animate-pulse",
-}
 
 export function FloatingSidebar({
   items,
   brandStatus = { label: "Gateway Live", href: "/", tone: "live" },
   mobileNavigationOpen: controlledMobileNavigationOpen,
   onMobileNavigationOpenChange,
+  desktopSidebarOpen = true,
+  onDesktopSidebarOpenChange,
   hideMobileBrand = false,
   activeFlyoutId: controlledFlyoutId,
   onFlyoutChange,
   className,
   ariaLabel = "Primary navigation",
 }: FloatingSidebarProps) {
-  const [uncontrolledFlyoutId, setUncontrolledFlyoutId] = React.useState<
-    string | null
-  >(null)
-  const [
-    uncontrolledMobileNavigationOpen,
-    setUncontrolledMobileNavigationOpen,
-  ] = React.useState(false)
+  const [uncontrolledFlyoutId, setUncontrolledFlyoutId] = React.useState<string | null>(null)
+  const [uncontrolledMobileNavigationOpen, setUncontrolledMobileNavigationOpen] = React.useState(false)
   const isMobile = useIsMobile()
   const mobileNavId = React.useId()
-  const isControlled = controlledFlyoutId !== undefined
-  const activeFlyoutId = isControlled
-    ? controlledFlyoutId
-    : uncontrolledFlyoutId
-  const isMobileNavigationControlled =
-    controlledMobileNavigationOpen !== undefined &&
-    onMobileNavigationOpenChange !== undefined
-  const mobileNavigationOpen = isMobileNavigationControlled
-    ? controlledMobileNavigationOpen
-    : uncontrolledMobileNavigationOpen
-
+  const isFlyoutControlled = controlledFlyoutId !== undefined
+  const activeFlyoutId = isFlyoutControlled ? controlledFlyoutId : uncontrolledFlyoutId
+  const isMobileControlled = controlledMobileNavigationOpen !== undefined && onMobileNavigationOpenChange !== undefined
+  const mobileNavigationOpen = isMobileControlled ? controlledMobileNavigationOpen : uncontrolledMobileNavigationOpen
   const setMobileNavigationOpen = React.useCallback(
     (open: boolean) => {
-      if (isMobileNavigationControlled) {
-        onMobileNavigationOpenChange?.(open)
-      } else {
-        setUncontrolledMobileNavigationOpen(open)
-      }
+      if (isMobileControlled) onMobileNavigationOpenChange?.(open)
+      else setUncontrolledMobileNavigationOpen(open)
     },
-    [isMobileNavigationControlled, onMobileNavigationOpenChange],
+    [isMobileControlled, onMobileNavigationOpenChange],
   )
 
   const setActiveFlyoutId = React.useCallback(
     (next: string | null) => {
-      if (!isControlled) {
-        setUncontrolledFlyoutId(next)
-      }
+      if (!isFlyoutControlled) setUncontrolledFlyoutId(next)
       onFlyoutChange?.(next)
     },
-    [isControlled, onFlyoutChange],
+    [isFlyoutControlled, onFlyoutChange],
   )
 
   React.useEffect(() => {
     if (!activeFlyoutId) return
-    const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape") {
-        setActiveFlyoutId(null)
-      }
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") setActiveFlyoutId(null)
     }
-    window.addEventListener("keydown", handleKeyDown)
-    return () => window.removeEventListener("keydown", handleKeyDown)
+    window.addEventListener("keydown", onKeyDown)
+    return () => window.removeEventListener("keydown", onKeyDown)
   }, [activeFlyoutId, setActiveFlyoutId])
 
-  const tone = brandStatus.tone ?? "live"
-  const statusDot = (
-    <span
-      className={cn(
-        "floating-status-dot h-2.5 w-2.5 rounded-full transition-transform duration-200 ease-out group-hover:scale-125",
-        STATUS_DOT_TONE_CLASS[tone],
-      )}
-      aria-hidden="true"
-    />
-  )
+  const renderItem = (item: FloatingNavItem) => {
+    const Icon = item.icon
+    const hasSubMenu = Boolean(item.subMenu?.items.length)
+    const isOpen = hasSubMenu && activeFlyoutId === item.id
+    const itemClass = cn(
+      "group flex min-h-9 w-full items-center gap-2.5 rounded-lg px-2.5 text-[13px] font-medium transition-colors",
+      FOCUS_RING_CLASS,
+      item.isActive
+        ? "bg-foreground text-background shadow-sm"
+        : "text-muted-foreground hover:bg-muted/75 hover:text-foreground",
+    )
+    const icon = <Icon className="size-[17px] shrink-0" aria-hidden="true" />
+    const content = hasSubMenu ? (
+      <button
+        type="button"
+        onClick={() => setActiveFlyoutId(isOpen ? null : item.id)}
+        aria-expanded={isOpen}
+        aria-haspopup="menu"
+        aria-current={item.isActive ? "page" : undefined}
+        className={itemClass}
+      >
+        {icon}
+        <span className="min-w-0 flex-1 truncate text-left">{item.label}</span>
+        <IconChevronDown className={cn("size-3.5 transition-transform", isOpen && "rotate-180")} aria-hidden="true" />
+      </button>
+    ) : (
+      <Link
+        to={item.url ?? "/"}
+        onClick={() => {
+          setActiveFlyoutId(null)
+          if (isMobile) setMobileNavigationOpen(false)
+        }}
+        aria-current={item.isActive ? "page" : undefined}
+        className={itemClass}
+      >
+        {icon}
+        <span className="min-w-0 flex-1 truncate text-left">{item.label}</span>
+      </Link>
+    )
 
-  const brandCardClasses = cn(
-    "group relative flex size-8 items-center justify-center rounded-full",
-    "floating-sidebar__brand-toggle",
-    MICRO_INTERACTION_CLASS,
-    FOCUS_RING_CLASS,
-    INACTIVE_CARD_CLASS,
-  )
-
-  const brandContents = (
-    <>
-      <span className="floating-sidebar__logo-mark" aria-hidden="true">
-        <IconSparkles className="size-5" stroke={1.8} />
-      </span>
-      <span className="floating-sidebar__status-corner" aria-hidden="true">
-        {statusDot}
-      </span>
-    </>
-  )
-
-  const brandCard = isMobile ? (
-    <button
-      type="button"
-      onClick={() => {
-        setActiveFlyoutId(null)
-        setMobileNavigationOpen(!mobileNavigationOpen)
-      }}
-      className={brandCardClasses}
-      aria-label={brandStatus.label}
-      title={brandStatus.label}
-      aria-expanded={mobileNavigationOpen}
-      aria-controls={mobileNavId}
-      data-floating-brand="true"
-    >
-      {brandContents}
-    </button>
-  ) : brandStatus.onClick ? (
-    <button
-      type="button"
-      onClick={() => {
-        setActiveFlyoutId(null)
-        brandStatus.onClick?.()
-      }}
-      className={brandCardClasses}
-      aria-label={brandStatus.label}
-      title={brandStatus.label}
-      data-floating-brand="true"
-    >
-      {brandContents}
-    </button>
-  ) : (
-    <Link
-      to={brandStatus.href ?? "/"}
-      onClick={() => setActiveFlyoutId(null)}
-      className={brandCardClasses}
-      aria-label={brandStatus.label}
-      title={brandStatus.label}
-      data-floating-brand="true"
-    >
-      {brandContents}
-    </Link>
-  )
+    return (
+      <li key={item.id} className="w-full">
+        {isMobile ? content : <Tooltip delayDuration={250}><TooltipTrigger asChild>{content}</TooltipTrigger><TooltipContent side="right">{item.label}</TooltipContent></Tooltip>}
+        {isOpen && item.subMenu && (
+          <div role="menu" aria-label={item.subMenu.sectionLabel} className="mt-1 ml-4 space-y-0.5 border-l border-border/70 pl-3">
+            {item.subMenu.items.map((subItem) => {
+              const SubIcon = subItem.icon
+              return (
+                <Link
+                  key={subItem.id}
+                  to={subItem.url}
+                  search={subItem.search}
+                  role="menuitem"
+                  onClick={() => {
+                    setActiveFlyoutId(null)
+                    if (isMobile) setMobileNavigationOpen(false)
+                  }}
+                  aria-current={subItem.isActive ? "page" : undefined}
+                  className={cn("flex min-h-9 items-center gap-2 rounded-lg px-2.5 text-xs transition-colors", FOCUS_RING_CLASS, subItem.isActive ? "bg-muted text-foreground" : "text-muted-foreground hover:bg-muted/60 hover:text-foreground")}
+                >
+                  {SubIcon && <SubIcon className="size-3.5 shrink-0" aria-hidden="true" />}
+                  <span className="truncate">{subItem.label}</span>
+                </Link>
+              )
+            })}
+          </div>
+        )}
+      </li>
+    )
+  }
 
   return (
     <>
-      {isMobile && mobileNavigationOpen && (
-        <div
-          className="fixed inset-0 z-30 bg-black/20 backdrop-blur-[1px] md:hidden"
-          aria-hidden="true"
-          onClick={() => {
-            setActiveFlyoutId(null)
-            setMobileNavigationOpen(false)
-          }}
-        />
-      )}
-    <aside
-      aria-label={ariaLabel}
-      data-floating-sidebar="true"
-      data-mobile-collapsed={
-        isMobile && !mobileNavigationOpen ? "true" : "false"
-      }
-      data-mobile-brand-hidden={isMobile && hideMobileBrand ? "true" : "false"}
-      className={cn(
-        "pointer-events-auto fixed top-3 left-3 z-40 flex flex-col items-center p-1 select-none sm:left-6",
-        PILL_SURFACE_CLASS,
-        className,
-      )}
-    >
-      {activeFlyoutId !== null && (
-        <div
-          className="fixed inset-0 z-50 bg-transparent"
-          aria-hidden="true"
-          onClick={() => setActiveFlyoutId(null)}
-        />
-      )}
-
-      {!(isMobile && hideMobileBrand) && (
-        <Tooltip delayDuration={200}>
-          <TooltipTrigger asChild>{brandCard}</TooltipTrigger>
-          <TooltipContent side="right" sideOffset={8}>
-            {brandStatus.label}
-          </TooltipContent>
-        </Tooltip>
-      )}
-
-      <nav
-        id={mobileNavId}
-        data-floating-sidebar-nav="true"
+      {isMobile && mobileNavigationOpen && <div className="fixed inset-0 z-30 bg-black/25 backdrop-blur-[2px] md:hidden" aria-hidden="true" onClick={() => setMobileNavigationOpen(false)} />}
+      {onDesktopSidebarOpenChange ? (
+        <button
+          type="button"
+          onClick={() => onDesktopSidebarOpenChange(!desktopSidebarOpen)}
+          aria-label={desktopSidebarOpen ? "Close sidebar" : "Open sidebar"}
+          title={desktopSidebarOpen ? "Close sidebar" : "Open sidebar"}
+          aria-expanded={desktopSidebarOpen}
+          className={cn(
+            "fixed top-3 z-50 hidden size-8 items-center justify-center rounded-full border border-border/70 bg-background/80 text-muted-foreground shadow-sm backdrop-blur-md transition-[left,background-color,color] hover:bg-muted hover:text-foreground md:inline-flex",
+            desktopSidebarOpen ? "left-[12.25rem]" : "left-3",
+            FOCUS_RING_CLASS,
+          )}
+        >
+          <IconX className={cn("size-4 transition-transform", !desktopSidebarOpen && "rotate-45")} aria-hidden="true" />
+        </button>
+      ) : null}
+      <aside
         aria-label={ariaLabel}
-        aria-hidden={isMobile && !mobileNavigationOpen}
-        inert={isMobile && !mobileNavigationOpen}
-        className="floating-sidebar__nav relative flex flex-col items-center"
+        data-floating-sidebar="true"
+        data-mobile-collapsed={isMobile && !mobileNavigationOpen ? "true" : "false"}
+        data-desktop-collapsed={!desktopSidebarOpen ? "true" : "false"}
+        data-mobile-brand-hidden={isMobile && hideMobileBrand ? "true" : "false"}
+        className={cn("fixed inset-y-0 left-0 z-40 flex w-[13.75rem] flex-col border-r border-border/70 bg-background/95 px-2 py-2 shadow-[8px_0_30px_rgba(15,23,42,0.035)] backdrop-blur-xl transition-transform duration-300 max-md:w-[min(70vw,16rem)] max-md:transition-transform max-md:duration-300", !isMobile && !desktopSidebarOpen && "md:-translate-x-full", isMobile && !mobileNavigationOpen && "max-md:-translate-x-full", className)}
       >
-        <ul className="flex flex-col items-center gap-1 pt-1">
-          {items.map((item) => {
-            const Icon = item.icon
-            const hasSubMenu = Boolean(
-              item.subMenu && item.subMenu.items.length > 0,
-            )
-            const isFlyoutOpen = hasSubMenu && activeFlyoutId === item.id
-            const isActive = Boolean(item.isActive)
-
-            const cardClasses = cn(
-              "group relative flex size-8 items-center justify-center rounded-full",
-              "floating-sidebar__item-control",
-              MICRO_INTERACTION_CLASS,
-              FOCUS_RING_CLASS,
-              isActive ? ACTIVE_CARD_CLASS : INACTIVE_CARD_CLASS,
-            )
-
-            const iconElement = (
-              <Icon
-                className="h-[18px] w-[18px] shrink-0 transition-transform duration-200 ease-out group-hover:scale-110"
-                aria-hidden="true"
-              />
-            )
-
-            const trigger = hasSubMenu ? (
-              <button
-                type="button"
-                onClick={() => setActiveFlyoutId(isFlyoutOpen ? null : item.id)}
-                aria-label={item.label}
-                aria-expanded={isFlyoutOpen}
-                aria-haspopup="menu"
-                aria-current={isActive ? "page" : undefined}
-                data-active={isActive ? "true" : "false"}
-                className={cardClasses}
-              >
-                {iconElement}
-                <span className="floating-sidebar__item-label">
-                  {item.label}
-                </span>
-              </button>
-            ) : (
-              <Link
-                to={item.url ?? "/"}
-                onClick={() => {
-                  setActiveFlyoutId(null)
-                  if (isMobile) setMobileNavigationOpen(false)
-                }}
-                aria-label={item.label}
-                aria-current={isActive ? "page" : undefined}
-                data-active={isActive ? "true" : "false"}
-                className={cardClasses}
-              >
-                {iconElement}
-                <span className="floating-sidebar__item-label">
-                  {item.label}
-                </span>
-              </Link>
-            )
-
-            return (
-              <li
-                key={item.id}
-                className={cn(
-                  "floating-sidebar__item relative",
-                  isFlyoutOpen && "z-50",
-                )}
-              >
-                {isFlyoutOpen ? (
-                  trigger
-                ) : (
-                  <Tooltip delayDuration={200}>
-                    <TooltipTrigger asChild>{trigger}</TooltipTrigger>
-                    <TooltipContent side="right" sideOffset={8}>
-                      {item.label}
-                    </TooltipContent>
-                  </Tooltip>
-                )}
-
-                {isFlyoutOpen && item.subMenu && (
-                  <div
-                    role="menu"
-                    aria-label={item.subMenu.sectionLabel}
-                    className="absolute top-0 left-12 z-50 w-48 max-w-[calc(100vw-4.5rem)] space-y-1 rounded-3xl border border-[var(--leftbar-border)] bg-[var(--leftbar-bg)] text-[var(--leftbar-text)] p-1.5 shadow-md backdrop-blur-md"
-                  >
-                    <div className="text-muted-foreground px-2 py-1 font-mono text-[10px] tracking-wider uppercase">
-                      {item.subMenu.sectionLabel}
-                    </div>
-                    <div className="space-y-0.5">
-                      {item.subMenu.items.map((subItem) => {
-                        const SubIcon = subItem.icon
-                        return (
-                          <Link
-                            key={subItem.id}
-                            to={subItem.url}
-                            search={subItem.search}
-                            role="menuitem"
-                            onClick={() => {
-                              setActiveFlyoutId(null)
-                              if (isMobile) setMobileNavigationOpen(false)
-                            }}
-                            aria-current={subItem.isActive ? "page" : undefined}
-                            className={cn(
-                              "flex w-full items-center gap-2 rounded-full px-3 py-1.5 text-xs font-medium transition-all duration-150 ease-out",
-                              FOCUS_RING_CLASS,
-                              subItem.isActive
-                                ? "bg-[var(--leftbar-item-active-bg)] text-[var(--leftbar-item-active-text)] shadow-xs"
-                                : "text-[var(--leftbar-item-text)] hover:bg-[var(--leftbar-item-hover-bg)] hover:text-[var(--leftbar-item-hover-text)]",
-                            )}
-                          >
-                            {SubIcon && (
-                              <SubIcon
-                                className="h-3.5 w-3.5 shrink-0"
-                                aria-hidden="true"
-                              />
-                            )}
-                            <span className="truncate">{subItem.label}</span>
-                          </Link>
-                        )
-                      })}
-                    </div>
-                  </div>
-                )}
-              </li>
-            )
-          })}
-        </ul>
-      </nav>
-    </aside>
+        {isMobile && mobileNavigationOpen ? (
+          <button
+            type="button"
+            onClick={() => setMobileNavigationOpen(false)}
+            aria-label="Close navigation"
+            title="Close navigation"
+            className={cn("absolute top-2 right-2 z-10 inline-flex size-8 items-center justify-center rounded-full border border-border/70 bg-transparent text-muted-foreground hover:bg-muted/70 hover:text-foreground", FOCUS_RING_CLASS)}
+          >
+            <IconX className="size-4" aria-hidden="true" />
+          </button>
+        ) : null}
+        <nav id={mobileNavId} data-floating-sidebar-nav="true" aria-label={ariaLabel} aria-hidden={isMobile && !mobileNavigationOpen} inert={isMobile && !mobileNavigationOpen} className="min-h-0 flex-1 overflow-y-auto py-2.5 max-md:pt-12">
+          <ul className="space-y-0.5">{items.map(renderItem)}</ul>
+        </nav>
+      </aside>
     </>
   )
 }

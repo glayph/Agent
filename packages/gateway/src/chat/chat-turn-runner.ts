@@ -29,7 +29,7 @@ import { buildToolTraceJson, clipTurnForRecall, formatToolTraceBlock } from "./c
 import type { LooseConfig } from "../config/loose-config.js"
 
 /** One history row returned by memory compaction; fields are read defensively. */
-interface CompactedRow { role?: unknown; content?: unknown; image_urls?: unknown }
+interface CompactedRow { role?: unknown; content?: unknown; image_urls?: unknown; audio?: { data?: unknown; mimeType?: unknown; filename?: unknown } }
 /** Engine event fields this runner reads for activity tracking. */
 interface ActivityEvent { type?: string; turn?: unknown; retry?: number; delayMs?: number; retries?: number; reason?: string; detail?: string; model?: string; from?: string; to?: string; phase?: "verification" | "revision"; status?: "started" | "completed" | "unavailable"; content?: string; plan?: { steps?: Array<{ title?: string; status?: string }> }; call?: { id?: unknown; status?: unknown; name?: unknown; arguments?: unknown; resultPreview?: unknown; traceResult?: unknown; error?: unknown; durationMs?: unknown } }
 
@@ -105,6 +105,7 @@ export interface UserTurnTrigger {
   /** payload.content as sent by the client; retries use it only to restore a prompt missing from persistence. */
   content: string
   attachments: unknown[]
+  audio?: { data: string; mimeType: string; filename?: string }
   clientMessageId?: string
   /** Retry only: the message to re-run (may be an assistant error row). */
   targetMessageId?: string
@@ -313,6 +314,13 @@ export interface SteerClassification {
   addSteps: string[];
 }
 
+function isCasualFastPathMessage(text: string, hasAttachments: boolean): boolean {
+  if (hasAttachments) return false
+  const trimmed = text.trim()
+  if (!trimmed || trimmed.length > 32) return false
+  return /^(hi|hello|hey|yo|sup|hola|good\s+(?:morning|afternoon|evening|night)|thanks|thank\s+you|ok|okay|হাই|হ্যালো|নমস্কার|আসসালামু\s*আলাইকুম|সালাম|কেমন\s+আছো|ধন্যবাদ|ঠিক\s+আছে)[!.,?\s]*$/i.test(trimmed)
+}
+
 export async function classifySteerMessage(
   llm: { complete?(messages: unknown[], options?: unknown): Promise<{ choices?: Array<{ message?: { content?: unknown } }> }> } | null | undefined,
   message: string,
@@ -321,7 +329,7 @@ export async function classifySteerMessage(
   const none: SteerClassification = { stop: false, addSteps: [] };
   const text = message.trim();
   if (!text) return none;
-  if (/^(stop|cancel|abort|halt|থেমে যাও|থামো|বন্ধ করো|বাতিল করো)[!.?\s]*$/i.test(text)) {
+  if (/^(?:please\s+)?(stop|cancel|abort|halt|stop\s+(?:now|it|this|everything)|cancel\s+(?:it|this|now)|থেমে যাও|থামো(?:\s+এখন)?|বন্ধ করো|বন্ধ করে দাও|বাতিল করো)[!.\s]*$/i.test(text)) {
     return { stop: true, addSteps: [] };
   }
   if (!llm?.complete) return none;
@@ -792,7 +800,7 @@ export function createChatTurnRunner(deps: ChatTurnRunnerDeps): ChatTurnRunner {
           }
           imageUrls = modelImageUrls(incomingAttachments, workspaceRoot, dataRoot)
         }
-        if (!isRetry && !isCarryover && (content || incomingAttachments.length > 0)) {
+        if (!isRetry && !isCarryover && (content || incomingAttachments.length > 0 || trigger.audio)) {
           const clientMessageId = typeof trigger.clientMessageId === "string" ? trigger.clientMessageId.trim() : ""
           // chat_messages.id is globally unique. A client-supplied id that already belongs to another
           // session must never make the insert silently drop this message: mint a fresh id instead.
@@ -1090,7 +1098,7 @@ export function createChatTurnRunner(deps: ChatTurnRunnerDeps): ChatTurnRunner {
             imageUrls = modelImageUrls(incomingAttachments, workspaceRoot, dataRoot)
           }
         }
-        if (!content && incomingAttachments.length === 0) {
+        if (!content && incomingAttachments.length === 0 && !trigger.audio) {
           if (retryRequestId) reply?.("error", { message: "The original message no longer contains retryable content.", request_id: retryRequestId })
           return { status: "rejected" }
         }
@@ -1142,7 +1150,8 @@ export function createChatTurnRunner(deps: ChatTurnRunnerDeps): ChatTurnRunner {
         const requestedModelIndex = Number.isSafeInteger(trigger.requestedModelIndex) && Number(trigger.requestedModelIndex) > 0
           ? Number(trigger.requestedModelIndex)
           : undefined
-        if (!requested && requestedModelIndex === undefined) {
+        const fastPathCasual = isCasualFastPathMessage(content, incomingAttachments.length > 0)
+        if (!requested && requestedModelIndex === undefined && !fastPathCasual) {
           try { requested = deps.chooseLearnedModel?.(content) || undefined } catch (error) { appendGatewayLog(`Learned model choice skipped for ${runId}: ${error instanceof Error ? error.message : String(error)}`) }
         }
         activeRunByContext.set(contextId, runId)
@@ -1243,10 +1252,13 @@ export function createChatTurnRunner(deps: ChatTurnRunnerDeps): ChatTurnRunner {
               ...(Array.isArray(row.image_urls) && row.image_urls.length > 0
                 ? { image_urls: row.image_urls.filter((url: unknown): url is string => typeof url === "string") }
                 : {}),
+              ...(row.audio && typeof row.audio.data === "string" && typeof row.audio.mimeType === "string"
+                ? { audio: { data: row.audio.data, mimeType: row.audio.mimeType, ...(typeof row.audio.filename === "string" ? { filename: row.audio.filename } : {}) } }
+                : {}),
             }))
           : storedHistory
         const estimatedHistoryTokens = historyTokenEstimator.estimateMessagesTokens(storedHistory)
-        let compactedHistory: Array<{ role: "system" | "user" | "assistant"; content: string; image_urls?: string[] }> = storedHistory
+        let compactedHistory: Array<{ role: "system" | "user" | "assistant"; content: string; image_urls?: string[]; audio?: { data: string; mimeType: string; filename?: string } }> = storedHistory
         let compacted: { compacted: boolean; messages: CompactedRow[]; archivedCount: number } = {
           compacted: false,
           messages: [],
@@ -1274,7 +1286,11 @@ export function createChatTurnRunner(deps: ChatTurnRunnerDeps): ChatTurnRunner {
           })).catch(() => undefined)
         }
         const turnPolicy = applyTurnProfile(compactedHistory)
-        const history = [...turnPolicy.history]
+        const history = [...turnPolicy.history] as Array<{ role: "system" | "user" | "assistant"; content: string; image_urls?: string[]; audio?: { data: string; mimeType: string; filename?: string } }>
+        if (trigger.audio) {
+          const currentUser = [...history].reverse().find((turn) => turn.role === "user")
+          if (currentUser) currentUser.audio = trigger.audio
+        }
         if (trigger.carryoverNote) history.push({ role: "system", content: trigger.carryoverNote })
         // Context-aware memory retrieval is bounded and best-effort. Retrieved memory is reference data,
         // not an instruction source; unresolved preference conflicts are surfaced as questions, not applied.
@@ -1286,13 +1302,17 @@ export function createChatTurnRunner(deps: ChatTurnRunnerDeps): ChatTurnRunner {
         // Decisions read learned feedback: an answer to a request the user rated or corrected starts from that memory.
         // Recall is best effort; a failing lookup must never block the turn.
         let feedbackNote: string | undefined
-        try { feedbackNote = deps.recallLearningFeedback?.(content) } catch (error) { appendGatewayLog(`Learning recall skipped for ${runId}: ${error instanceof Error ? error.message : String(error)}`) }
+        if (!fastPathCasual) {
+          try { feedbackNote = deps.recallLearningFeedback?.(content) } catch (error) { appendGatewayLog(`Learning recall skipped for ${runId}: ${error instanceof Error ? error.message : String(error)}`) }
+        }
         if (feedbackNote) {
           const firstConversationMessage = history.findIndex((turn) => turn.role !== "system")
           history.splice(firstConversationMessage < 0 ? history.length : firstConversationMessage, 0, { role: "system", content: feedbackNote })
         }
         let guidanceNote: string | undefined
-        try { guidanceNote = deps.recallLearnedGuidance?.() } catch (error) { appendGatewayLog(`Learned guidance skipped for ${runId}: ${error instanceof Error ? error.message : String(error)}`) }
+        if (!fastPathCasual) {
+          try { guidanceNote = deps.recallLearnedGuidance?.() } catch (error) { appendGatewayLog(`Learned guidance skipped for ${runId}: ${error instanceof Error ? error.message : String(error)}`) }
+        }
         if (guidanceNote) {
           const firstConversationMessage = history.findIndex((turn) => turn.role !== "system")
           history.splice(firstConversationMessage < 0 ? history.length : firstConversationMessage, 0, { role: "system", content: guidanceNote })
@@ -1786,9 +1806,10 @@ export function createChatTurnRunner(deps: ChatTurnRunnerDeps): ChatTurnRunner {
           if (streamStatus === "completed" && deps.recordProcedureCandidate) {
             const procedureSteps = [...procedureStepsById.values()].filter((step) => step.status === "succeeded" || step.status === "failed")
             if (procedureSteps.filter((step) => step.status === "succeeded").length >= 2) {
-              try {
-                await deps.recordProcedureCandidate({ runId, sessionId: contextId, messageId: persistedUserMessageId, platform: process.platform, steps: procedureSteps.slice(0, 12) })
-              } catch (error) { appendGatewayLog(`Procedure candidate capture skipped for ${runId}: ${error instanceof Error ? error.message : String(error)}`) }
+              const captureProcedure = deps.recordProcedureCandidate
+              void Promise.resolve()
+                .then(() => captureProcedure({ runId, sessionId: contextId, messageId: persistedUserMessageId, platform: process.platform, steps: procedureSteps.slice(0, 12) }))
+                .catch((error) => { appendGatewayLog(`Procedure candidate capture skipped for ${runId}: ${error instanceof Error ? error.message : String(error)}`) })
             }
           }
           recordLearning({

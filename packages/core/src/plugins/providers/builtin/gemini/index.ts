@@ -59,7 +59,7 @@ export const geminiProviderPlugin: MikiProviderPlugin = {
     version: "1.0.0",
     pluginApiVersion: "1.0",
     modelPrefixes: ["gemini", "google"],
-    modelIds: ["gemini-3.5-flash-lite"],
+    modelIds: ["gemini-2.5-flash", "gemini-2.5-pro", "gemini-2.5-flash-lite"],
     aliases: ["google", "gemini"],
     ui: {
       dashboardId: "google",
@@ -68,9 +68,9 @@ export const geminiProviderPlugin: MikiProviderPlugin = {
       defaultApiBase: provider.baseUrl,
       priority: 100,
       commonModels: [
-        "gemini-3.5-flash-lite",
-        "gemini-3.5-flash",
-        "gemini-3.6-flash",
+        "gemini-2.5-flash",
+        "gemini-2.5-pro",
+        "gemini-2.5-flash-lite",
       ],
       supportsFetch: true,
     },
@@ -95,7 +95,9 @@ export const geminiProviderPlugin: MikiProviderPlugin = {
       api: "gemini",
       auth: this.auth,
       models: [
-        model("gemini-3.5-flash-lite", "Gemini 3.5 Flash Lite", 1_000_000),
+        model("gemini-2.5-flash", "Gemini 2.5 Flash", 1_000_000),
+        model("gemini-2.5-pro", "Gemini 2.5 Pro", 1_000_000),
+        model("gemini-2.5-flash-lite", "Gemini 2.5 Flash Lite", 1_000_000),
       ],
     };
   },

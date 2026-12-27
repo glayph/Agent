@@ -120,7 +120,12 @@ export function checkApiKey(provider: unknown, rawKey: unknown, options: { baseU
 
 function matchesRequested(entry: StoredModelEntry, requested: string): boolean {
   if (entry.payload.model === requested || entry.payload.model_name === requested) return true
-  const interpreted = interpretDefaultModel(requested)
+  // Stored local and plugin providers are not limited to the built-in default
+  // prefix list. Accept any explicit provider/model pair for matching.
+  const genericPrefix = requested.match(/^([^/]+)\/(.+)$/)
+  const interpreted = genericPrefix
+    ? { provider: genericPrefix[1], model: genericPrefix[2] }
+    : interpretDefaultModel(requested)
   if (!interpreted?.provider) return false
   const aliases: Record<string, string> = {
     google: "gemini", "open-router": "openrouter", compatible: "openai-compatible",

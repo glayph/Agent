@@ -20,7 +20,6 @@ import { DeleteModelDialog } from "@/features/models/components/delete-model-dia
 import { EditModelSheet } from "@/features/models/components/edit-model-sheet"
 import { buildProviderGroups } from "@/features/models/components/models-page-model"
 import { ProviderSection } from "@/features/models/components/provider-section"
-import { SpeechToTextModels } from "@/features/models/components/speech-to-text-models"
 import { notify } from "@/lib/notify"
 import { showSaveSuccessOrRestartToast } from "@/lib/restart-required"
 import { Button } from "@/shared/ui/button"
@@ -216,18 +215,8 @@ export function ModelsPage() {
                     onSetDefault={handleSetDefault}
                     onDelete={setDeletingModel}
                     settingDefaultIndex={settingDefaultIndex}
-                    afterModels={
-                      providerGroup.provider.isLocal ? (
-                        <SpeechToTextModels />
-                      ) : null
-                    }
                   />
                 ),
-              )}
-              {!providerGroups.some((g) => g.provider.isLocal) && (
-                <div className="mt-6">
-                  <SpeechToTextModels />
-                </div>
               )}
             </div>
           )}

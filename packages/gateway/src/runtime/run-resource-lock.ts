@@ -7,8 +7,17 @@ type Release = () => void;
 
 /** Browser/computer state is run-scoped; immutable capability metadata is not. */
 export function usesSharedInteractiveResource(toolName: string): boolean {
+  const readOnlyStateless = new Set([
+    "computer_capabilities",
+    "computer_list_browser_profiles",
+    "computer_list_windows",
+    "computer_list_displays",
+    "computer_list_applications",
+    "computer_list_processes",
+    "computer_get_system_info",
+  ]);
   return toolName.startsWith("browser_")
-    || (toolName.startsWith("computer_") && toolName !== "computer_capabilities");
+    || (toolName.startsWith("computer_") && !readOnlyStateless.has(toolName));
 }
 
 interface Waiter {

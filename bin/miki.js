@@ -211,7 +211,9 @@ async function start(argv) {
     process.exit(code ?? 0);
   });
 
-  void waitForReadySignal();
+  if (!nodeCli || nodeCliFallback) {
+    void waitForReadySignal();
+  }
 }
 
 // Hang watchdog for the process the service manager runs. A gateway whose event loop is stuck does not answer
@@ -222,13 +224,27 @@ const WATCHDOG_INTERVAL_MS = Math.max(1_000, Number(process.env.MIKI_WATCHDOG_IN
 const WATCHDOG_TIMEOUT_MS = Math.max(500, Number(process.env.MIKI_WATCHDOG_TIMEOUT_MS) || 4_000);
 const WATCHDOG_FAILURE_LIMIT = Math.max(1, Math.floor(Number(process.env.MIKI_WATCHDOG_FAILURES)) || 3);
 
+function resolveConfiguredPort() {
+  const args = process.argv.slice(2);
+  for (let i = 0; i < args.length; i += 1) {
+    if (args[i] === "--port" && args[i + 1]) {
+      const parsed = Number.parseInt(args[i + 1], 10);
+      if (Number.isInteger(parsed) && parsed > 0 && parsed <= 65535) return parsed;
+    } else if (args[i].startsWith("--port=")) {
+      const parsed = Number.parseInt(args[i].slice(7), 10);
+      if (Number.isInteger(parsed) && parsed > 0 && parsed <= 65535) return parsed;
+    }
+  }
+  return Number(process.env.GATEWAY_PORT || process.env.PORT || 3000);
+}
+
 function stopLaunchWatchdog() {
   if (launchWatchdog) clearInterval(launchWatchdog);
   launchWatchdog = null;
 }
 
 async function gatewayLive() {
-  const port = Number(process.env.GATEWAY_PORT || 18800);
+  const port = resolveConfiguredPort();
   const probe = async (path) => {
     const response = await fetch(`http://127.0.0.1:${port}${path}`, {
       signal: AbortSignal.timeout(WATCHDOG_TIMEOUT_MS),
@@ -280,7 +296,7 @@ function startLaunchWatchdog(launched) {
 }
 
 async function gatewayHealthy() {
-  const port = Number(process.env.GATEWAY_PORT || 18800);
+  const port = resolveConfiguredPort();
   try {
     const response = await fetch(`http://127.0.0.1:${port}/gateway/health`, {
       signal: AbortSignal.timeout(1_000),
@@ -370,13 +386,13 @@ function terminateChildTree(force) {
     try {
       process.kill(pid, signal);
     } catch (error) {
-      if (error?.code !== "ESRCH") throw error;
+      if (error?.code !== "ESRCH" && error?.code !== "EPERM") throw error;
     }
   }
   try {
     child.kill(signal);
   } catch (error) {
-    if (error?.code !== "ESRCH") throw error;
+    if (error?.code !== "ESRCH" && error?.code !== "EPERM") throw error;
   }
 }
 

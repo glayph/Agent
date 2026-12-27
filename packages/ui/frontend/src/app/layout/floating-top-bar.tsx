@@ -1,6 +1,7 @@
 import {
   IconAlertTriangle,
   IconClock,
+  IconDownload,
   IconLoader2,
   IconLogout,
   IconMenu2,
@@ -13,13 +14,10 @@ import {
   IconUser,
   IconX,
 } from "@tabler/icons-react"
-import { useAtomValue } from "jotai"
 import * as React from "react"
 import { useTranslation } from "react-i18next"
 
 import { postLauncherDashboardLogout } from "@/api/launcher-auth"
-import type { WorkspaceStatusTone } from "@/features/chat/components/workspace/types"
-import { workspaceTopBarStatusAtom } from "@/features/chat/components/workspace/workspace-status-store"
 import { useGateway } from "@/hooks/use-gateway"
 import { useTheme } from "@/hooks/use-theme-hook"
 import { notify } from "@/lib/notify"
@@ -77,11 +75,9 @@ const MICRO_INTERACTION_CLASS =
 const FOCUS_RING_CLASS =
   "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background"
 
-const STATUS_DOT_CLASS: Record<WorkspaceStatusTone, string> = {
-  neutral: "bg-muted-foreground",
-  success: "bg-emerald-500",
-  warning: "bg-amber-500",
-  info: "bg-sky-500",
+interface MikiBeforeInstallPromptEvent extends Event {
+  prompt: () => Promise<void>
+  userChoice: Promise<{ outcome: "accepted" | "dismissed" }>
 }
 
 export function FloatingTopBar({
@@ -96,7 +92,6 @@ export function FloatingTopBar({
 }: FloatingTopBarProps) {
   const { t } = useTranslation()
   const { theme, setTheme } = useTheme()
-  const workspaceStatus = useAtomValue(workspaceTopBarStatusAtom)
   const sessionRemainingMs = useSessionRemainingMs()
   const sessionLabel =
     sessionRemainingMs !== null && sessionRemainingMs > 0
@@ -118,6 +113,26 @@ export function FloatingTopBar({
 
   const [showStopDialog, setShowStopDialog] = React.useState(false)
   const [showLogoutDialog, setShowLogoutDialog] = React.useState(false)
+  const [installPrompt, setInstallPrompt] = React.useState<MikiBeforeInstallPromptEvent | null>(null)
+
+  React.useEffect(() => {
+    const onBeforeInstallPrompt = (event: Event) => {
+      event.preventDefault()
+      setInstallPrompt(event as MikiBeforeInstallPromptEvent)
+    }
+    window.addEventListener("beforeinstallprompt", onBeforeInstallPrompt)
+    return () => window.removeEventListener("beforeinstallprompt", onBeforeInstallPrompt)
+  }, [])
+
+  const handleInstall = async () => {
+    if (!installPrompt) {
+      notify.info("To install Miki, use your browser menu and choose Install app or Add to home screen.")
+      return
+    }
+    await installPrompt.prompt()
+    await installPrompt.userChoice
+    setInstallPrompt(null)
+  }
 
   const isRunning = gwState === "running"
   const isStarting = gwState === "starting"
@@ -156,9 +171,6 @@ export function FloatingTopBar({
         : isStarting
           ? t("header.gateway.status.starting")
           : t("header.gateway.action.start")
-  const mobileGatewayLabel = isRunning
-    ? t("chat.topbar.gatewayOnline", { defaultValue: "Gateway connected" })
-    : gatewaySummary
   const mobileNavigationLabel = `${t(
     mobileNavigationOpen ? "navigation.close" : "navigation.open",
     {
@@ -166,7 +178,7 @@ export function FloatingTopBar({
         ? "Close navigation"
         : "Open navigation",
     },
-  )} · Agent Miki · ${mobileGatewayLabel}`
+  )} · Agent Miki`
 
   const handleLogout = async () => {
     try {
@@ -309,11 +321,20 @@ export function FloatingTopBar({
       <header
         data-floating-topbar="true"
         className={cn(
-          "relative z-20 flex w-full shrink-0 items-center justify-between gap-2 pt-3 pr-3 pb-1 pl-3 select-none sm:pr-6 md:pl-[4.75rem]",
+          "sticky top-0 z-20 flex min-h-11 w-full shrink-0 items-center justify-between gap-1.5 border-b border-border/60 bg-transparent px-2 py-1 select-none sm:min-h-12 sm:gap-2 sm:px-4 sm:py-1.5",
           className,
         )}
       >
         <div className="flex min-w-0 items-center gap-2">
+          <div className="mr-1 hidden min-w-0 items-center gap-2.5 md:flex">
+            <div className="flex size-8 items-center justify-center rounded-lg bg-foreground text-background shadow-sm">
+              <span className="text-sm font-semibold">M</span>
+            </div>
+            <div className="min-w-0 leading-tight">
+              <div className="truncate text-sm font-semibold tracking-[-0.01em] text-foreground">Miki</div>
+            </div>
+            <span className="mx-1 h-5 w-px bg-border/70" aria-hidden="true" />
+          </div>
           {onMobileNavigationOpenChange && (
             <button
               type="button"
@@ -324,7 +345,7 @@ export function FloatingTopBar({
               title={mobileNavigationLabel}
               aria-expanded={mobileNavigationOpen}
               className={cn(
-                "relative inline-flex size-10 shrink-0 items-center justify-center rounded-full border border-[var(--topbar-border)] bg-[var(--topbar-bg)] text-[var(--topbar-text)] shadow-xs backdrop-blur-md transition-colors hover:bg-[var(--topbar-icon-hover-bg)] md:hidden",
+                "relative inline-flex size-9 shrink-0 items-center justify-center rounded-full border border-[var(--topbar-border)] bg-transparent text-[var(--topbar-text)] transition-colors hover:bg-[var(--topbar-icon-hover-bg)] md:hidden",
                 FOCUS_RING_CLASS,
               )}
             >
@@ -348,86 +369,15 @@ export function FloatingTopBar({
               />
             </button>
           )}
-          {workspaceStatus && workspaceStatus.statuses.length > 0 && (
-            <div
-              role="group"
-              aria-label={workspaceStatus.statuses
-                .map((s) => s.label)
-                .join(", ")}
-              aria-live="polite"
-              className="hidden h-10 items-center gap-1 rounded-full border border-[var(--topbar-border)] bg-[var(--topbar-bg)] p-1 text-[11px] shadow-xs backdrop-blur-md md:inline-flex"
-            >
-              {workspaceStatus.statuses.map((status) => {
-                const dot = (
-                  <span
-                    aria-hidden="true"
-                    className={cn(
-                      "floating-status-dot size-1.5 shrink-0 rounded-full",
-                      STATUS_DOT_CLASS[status.tone ?? "neutral"],
-                    )}
-                  />
-                )
-                return status.onClick ? (
-                  <button
-                    key={status.label}
-                    type="button"
-                    onClick={status.onClick}
-                    aria-label={status.label}
-                    title={status.label}
-                    className={cn(
-                      "inline-flex h-7 items-center gap-1.5 rounded-full px-2.5 whitespace-nowrap text-[var(--topbar-icon)] transition-colors hover:bg-[var(--topbar-icon-hover-bg)] hover:text-[var(--topbar-icon-hover-text)]",
-                      FOCUS_RING_CLASS,
-                    )}
-                  >
-                    {dot}
-                    <span className="hidden max-w-36 truncate xl:inline">
-                      {status.label}
-                    </span>
-                  </button>
-                ) : (
-                  <span
-                    key={status.label}
-                    aria-label={status.label}
-                    title={status.label}
-                    className="inline-flex h-7 items-center gap-1.5 rounded-full px-2.5 whitespace-nowrap text-[var(--topbar-icon)]"
-                  >
-                    {dot}
-                    <span className="hidden max-w-36 truncate xl:inline">
-                      {status.label}
-                    </span>
-                  </span>
-                )
-              })}
-
-              {workspaceStatus.isWorking && (
-                <button
-                  type="button"
-                  data-testid="working-indicator"
-                  onClick={workspaceStatus.onWorkingClick}
-                  aria-label={workspaceStatus.workingLabel}
-                  title={workspaceStatus.workingLabel}
-                  className={cn(
-                    "inline-flex size-7 items-center justify-center rounded-full text-[var(--topbar-text)] transition-colors hover:bg-[var(--topbar-icon-hover-bg)]",
-                    FOCUS_RING_CLASS,
-                  )}
-                >
-                  <IconLoader2
-                    aria-hidden="true"
-                    className="size-3.5 motion-safe:animate-spin motion-reduce:animate-none"
-                  />
-                </button>
-              )}
-            </div>
-          )}
         </div>
 
-        <div className="inline-flex h-10 shrink-0 items-center gap-1.5 rounded-full border border-[var(--topbar-border)] bg-[var(--topbar-bg)] p-1 text-xs text-[var(--topbar-text)] shadow-xs backdrop-blur-md">
+          <div className="inline-flex h-8 max-w-[calc(100vw-3.5rem)] shrink-0 items-center gap-0.5 rounded-lg border border-[var(--topbar-border)] bg-transparent p-0.5 text-xs text-[var(--topbar-text)] sm:h-9 sm:max-w-none sm:gap-1 sm:rounded-xl sm:p-1">
           <div
             role="group"
             aria-label={t("header.appearance.label", {
               defaultValue: "Appearance",
             })}
-            className="floating-topbar__appearance inline-flex items-center rounded-full bg-[var(--topbar-control-bg)] p-0.5"
+            className="floating-topbar__appearance inline-flex items-center rounded-lg bg-transparent p-0.5"
           >
             {resolvedSegments.map((option) => {
               const OptionIcon = option.icon
@@ -441,7 +391,7 @@ export function FloatingTopBar({
                   title={option.label}
                   onClick={() => handleSegmentSelect(option.id)}
                   className={cn(
-                    "inline-flex h-7 shrink-0 items-center gap-1 rounded-full px-2 text-xs font-medium whitespace-nowrap transition-all duration-200 ease-out active:scale-95 sm:px-2.5",
+                      "inline-flex h-6 shrink-0 items-center gap-1 rounded-md px-1.5 text-xs font-medium whitespace-nowrap transition-all duration-200 ease-out active:scale-95 sm:h-7 sm:px-2.5",
                     FOCUS_RING_CLASS,
                     isActive
                       ? "bg-[var(--topbar-active-bg)] text-[var(--topbar-active-text)] shadow-xs"
@@ -466,7 +416,7 @@ export function FloatingTopBar({
             aria-label={resolvedSecondary.ariaLabel ?? resolvedSecondary.label}
             title={resolvedSecondary.ariaLabel ?? resolvedSecondary.label}
             className={cn(
-              "floating-topbar__search inline-flex h-7 shrink-0 items-center gap-1.5 rounded-full border border-[var(--topbar-input-border)] bg-[var(--topbar-input-bg)] px-2 text-xs font-medium whitespace-nowrap text-[var(--topbar-icon)] hover:bg-[var(--topbar-icon-hover-bg)] hover:text-[var(--topbar-icon-hover-text)] sm:px-2.5",
+              "floating-topbar__search inline-flex h-6 shrink-0 items-center gap-1.5 rounded-md border border-[var(--topbar-input-border)] bg-transparent px-1.5 text-xs font-medium whitespace-nowrap text-[var(--topbar-icon)] hover:bg-[var(--topbar-icon-hover-bg)] hover:text-[var(--topbar-icon-hover-text)] sm:h-7 sm:px-2.5",
               MICRO_INTERACTION_CLASS,
               FOCUS_RING_CLASS,
             )}
@@ -492,7 +442,7 @@ export function FloatingTopBar({
                     defaultValue: "Account and gateway menu",
                   })}
                   className={cn(
-                    "inline-flex h-7 items-center gap-1.5 rounded-full py-0.5 pr-1.5 pl-0.5 text-xs font-medium text-[var(--topbar-text)] hover:bg-[var(--topbar-icon-hover-bg)] sm:pr-2",
+                    "inline-flex h-6 items-center gap-1.5 rounded-full py-0.5 pr-1 pl-0.5 text-xs font-medium text-[var(--topbar-text)] hover:bg-[var(--topbar-icon-hover-bg)] sm:h-7 sm:pr-2",
                     MICRO_INTERACTION_CLASS,
                     FOCUS_RING_CLASS,
                   )}
@@ -505,7 +455,7 @@ export function FloatingTopBar({
                       className="h-6 w-6 shrink-0 rounded-full border border-[var(--topbar-border)] object-cover"
                     />
                   ) : (
-                    <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-[var(--topbar-active-bg)] text-[var(--topbar-active-text)]">
+                    <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-[var(--topbar-active-bg)] text-[var(--topbar-active-text)] sm:h-6 sm:w-6">
                       <IconUser className="h-3.5 w-3.5" aria-hidden="true" />
                     </span>
                   )}
@@ -610,6 +560,13 @@ export function FloatingTopBar({
 
                 <div className="my-1 h-px bg-[var(--topbar-border)]" />
                 <DropdownMenuItem
+                  onSelect={() => void handleInstall()}
+                  className="h-8 rounded-lg px-2 py-1.5 text-xs"
+                >
+                  <IconDownload className="size-3.5" />
+                  <span className="truncate">Install Miki as a browser app</span>
+                </DropdownMenuItem>
+                <DropdownMenuItem
                   variant="destructive"
                   onSelect={() => setShowLogoutDialog(true)}
                   className="h-8 rounded-lg px-2 py-1.5 text-xs"
@@ -628,7 +585,7 @@ export function FloatingTopBar({
               })}
               title={t("header.logout.confirm", { defaultValue: "Sign out" })}
               className={cn(
-                "inline-flex h-7 w-7 items-center justify-center rounded-full text-[var(--topbar-icon)] hover:bg-[var(--topbar-icon-hover-bg)] hover:text-[var(--topbar-icon-hover-text)]",
+                "hidden h-7 w-7 items-center justify-center rounded-full text-[var(--topbar-icon)] hover:bg-[var(--topbar-icon-hover-bg)] hover:text-[var(--topbar-icon-hover-text)] sm:inline-flex",
                 MICRO_INTERACTION_CLASS,
                 FOCUS_RING_CLASS,
               )}

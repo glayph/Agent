@@ -3,9 +3,7 @@ agent:
   name: Miki
   project: Miki
   persona: ''
-  # Use low effort for simple one-turn requests; the engine raises it after
-  # tool calls, failures, or multi-step goals.
-  thinking_level: low
+  thinking_level: adaptive
   language: bn
   timezone: Asia/Dhaka
   verify_actions: false
@@ -92,8 +90,8 @@ agent:
     credential_profiles: {}
   security:
     bypass_restrictions: false
-    system_access: full
-    sandbox_mode: true
+    system_access: operator
+    sandbox_mode: false
     risk_acceptance: false
     privileged_account_required: false
     audit_logging: true
@@ -125,9 +123,7 @@ concurrency:
   minFreeDiskRatio: 0.05
   highLoadPerCpu: 1.25
   criticalLoadPerCpu: 2
-  # Goals running side by side share one provider quota; 2 keeps a free slot for interactive chat.
   maxConcurrentTasks: 2
-  # Exponential backoff (5s -> 2min). A fixed 3s retry hammers a rate-limited provider and prolongs the limit.
   retryBaseDelayMs: 1500
   retryMaxDelayMs: 15000
 heartbeat:
@@ -139,9 +135,6 @@ heartbeat:
     interval_seconds: 3600
   proactive:
     enabled: true
-    # Do not continuously consume the foreground model route with speculative
-    # idle decisions. Queued/running goals remain active; only idle polling is
-    # disabled so interactive chat gets a predictable provider slot.
     llm_when_idle: false
     startup_decision: true
     conversation_initiation: false
@@ -166,7 +159,7 @@ heartbeat:
     foreground_orphan_grace_seconds: 30
     double_check: false
     double_check_model: ''
-    next_step_goals: false
+    next_step_goals: true
     user_request_audit: false
     user_request_audit_passes: 1
     user_request_reopen_max: 3
@@ -187,7 +180,7 @@ autonomy:
   history_retention_days: 30
   tool_policy:
     mode: operator
-    auto_approve_all: true
+    auto_approve_all: false
     max_goal_retries: 8
     retry_backoff_seconds: 3
     require_acceptance_contract: true
@@ -263,7 +256,7 @@ agents:
         mode: default
       tools:
         mode: default
-    system_access: workspace_only
+    system_access: operator
 session:
   dm_scope: per-channel-peer
 evolution:
@@ -281,15 +274,15 @@ files:
   allow_workspace_root_mutation: false
 tools:
   auto_approve_safe: true
-  auto_approve_all: true
-  require_confirm_destructive: false
-  require_confirm_computer_use: false
+  auto_approve_all: false
+  require_confirm_destructive: true
+  require_confirm_computer_use: true
   cron:
     allow_command: false
     exec_timeout_minutes: 5
   exec:
     enabled: true
-    allow_remote: false
+    allow_remote: true
     enable_deny_patterns: true
     timeout_seconds: 60
 devices:
@@ -358,6 +351,9 @@ channel_list:
 speech_to_text:
   enabled: true
   provider: whisper.cpp
+  executable: whisper-cli
+  model: /home/ubuntu/Miki/config/voice-models/ggml-small.bin
+  active_model_id: small
   auto_install: true
   default_model_id: base
   models:
@@ -367,10 +363,37 @@ speech_to_text:
       enabled: true
       executable: whisper-cli
       model: config/voice-models/ggml-base.bin
+    - id: small
+      name: Whisper small
+      transport: cli
+      enabled: true
+      executable: whisper-cli
+      model: /home/ubuntu/Miki/config/voice-models/ggml-small.bin
+    - id: base.en
+      name: Whisper base.en
+      transport: cli
+      enabled: true
+      executable: whisper-cli
+      model: /home/ubuntu/Miki/config/voice-models/ggml-base.en.bin
+    - id: x
+      name: xx
+      transport: cli
+      enabled: true
+      executable: /home/ubuntu/Miki/config/voice-models/ggml-small.bin
+      model: /home/ubuntu/Miki/config/voice-models/ggml-small.bin
   language: auto
   max_audio_seconds: 300
   max_file_mb: 25
   timeout_ms: 120000
   concurrency: 1
   retain_audio: false
-  active_model_id: base
+vision:
+  default_mode: fast-cloud
+  local_only: false
+  local_model: qwen3-vl:8b
+  realtime_auto_mute_seconds: 15
+  realtime_hard_close_seconds: 30
+  max_edge_px: 1280
+  diff_threshold: 0.015
+  max_frames_per_task: 40
+  max_tokens_per_hour: 50000

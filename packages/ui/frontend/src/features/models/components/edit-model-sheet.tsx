@@ -79,6 +79,13 @@ interface EditForm {
   customHeaders: string
 }
 
+/** Gemini's catalog API returns resource names, while the OpenAI-compatible
+ * endpoint expects the canonical model ID without the `models/` segment. */
+function canonicalModelId(provider: string, modelId: string): string {
+  const value = modelId.trim()
+  return provider === "gemini" ? value.replace(/^models\//, "") : value
+}
+
 interface EditModelSheetProps {
   model: ModelInfo | null
   open: boolean
@@ -88,9 +95,10 @@ interface EditModelSheetProps {
 }
 
 function buildInitialEditForm(model: ModelInfo, savedApiKey = ""): EditForm {
+  const provider = getCanonicalProviderKey(model.provider)
   return {
-    provider: getCanonicalProviderKey(model.provider),
-    modelId: model.model,
+    provider,
+    modelId: canonicalModelId(provider, model.model),
     apiKey: savedApiKey,
     apiBase: model.api_base ?? "",
     proxy: model.proxy ?? "",
@@ -395,8 +403,8 @@ export function EditModelSheet({
     setSaving(true)
     setError("")
     try {
-      const modelId = form.modelId.trim()
       const provider = canonicalProvider
+      const modelId = canonicalModelId(provider, form.modelId)
       const streaming =
         model.streaming?.enabled === true || form.streamingEnabled
           ? { enabled: form.streamingEnabled }

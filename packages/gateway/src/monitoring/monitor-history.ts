@@ -87,12 +87,12 @@ export function pruneMonitorHistory(db: Database.Database, timestamp = new Date(
   const safeDays = Number.isFinite(retentionDays) ? Math.max(1, Math.min(3650, Math.floor(retentionDays))) : 30
   const safeLimit = Number.isFinite(maxRunsPerSession) ? Math.max(1, Math.min(1000, Math.floor(maxRunsPerSession))) : 100
   const cutoff = new Date(Date.parse(timestamp) - safeDays * 86_400_000).toISOString()
-  const rows = db.prepare("SELECT run_id,session_id,started_at,status FROM monitor_runs ORDER BY session_id,started_at DESC").all() as Array<{ run_id: string; session_id: string; started_at: string; status: string }>
+  const rows = db.prepare("SELECT run_id,session_id,started_at,updated_at,status FROM monitor_runs ORDER BY session_id,started_at DESC").all() as Array<{ run_id: string; session_id: string; started_at: string; updated_at?: string | null; status: string }>
   const counts = new Map<string, number>()
   const expired: string[] = []
   for (const row of rows) {
     // Never prune active work, even if it exceeds the configured retention window or session cap.
-    if (row.status === "running" && row.updated_at >= cutoff) continue
+    if (row.status === "running" && (row.updated_at ?? row.started_at) >= cutoff) continue
     const count = counts.get(row.session_id) ?? 0
     counts.set(row.session_id, count + 1)
     if (row.started_at < cutoff || count >= safeLimit) expired.push(row.run_id)

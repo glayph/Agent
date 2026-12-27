@@ -228,7 +228,10 @@ export class ReplaySweeper {
       return outcome.status !== "rejected" && outcome.status !== "duplicate"
     } catch (error) {
       this.deps.log(`Replay of message ${message.id} failed: ${error instanceof Error ? error.message : String(error)}`)
-      const kind = structuredReplayFailureKind(error) ?? message.failure_kind ?? null
+      // A replay invocation that throws has not produced a user-level refusal; it is
+      // an interrupted/transient attempt and must remain eligible for the bounded
+      // retry budget. Explicitly classified failures still retain their category.
+      const kind = structuredReplayFailureKind(error) ?? message.failure_kind ?? "transient"
       const retryAfterMs = error && typeof error === "object" && Number.isFinite(Number((error as { retryAfterMs?: unknown }).retryAfterMs))
         ? Number((error as { retryAfterMs?: unknown }).retryAfterMs)
         : undefined

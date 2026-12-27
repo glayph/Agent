@@ -39,12 +39,12 @@ export interface ResolveProviderTimeoutsInput {
 }
 
 export const LOCAL_CONNECT_TIMEOUT_MS = 5_000;
-export const LOCAL_FIRST_TOKEN_TIMEOUT_MS = 120_000;
+export const LOCAL_FIRST_TOKEN_TIMEOUT_MS = 1_800_000;
 export const LOCAL_IDLE_TIMEOUT_MS = 60_000;
 /** Cap for a non-stream local request (only reached when a server rejects streaming). */
 export const LOCAL_NON_STREAM_TOTAL_MS = 180_000;
 export const REMOTE_CONNECT_TIMEOUT_MS = 10_000;
-export const REMOTE_TIMEOUT_MS = 45_000;
+export const REMOTE_TIMEOUT_MS = 120_000;
 /** Upper bounds: scaling and prefill estimates never make a wait unbounded. */
 export const MAX_FIRST_TOKEN_TIMEOUT_MS = 3_600_000;
 export const MAX_IDLE_TIMEOUT_MS = 300_000;
@@ -115,7 +115,8 @@ export function resolveProviderTimeouts(input: ResolveProviderTimeoutsInput): Pr
   }
 
   const connectMs = envMs("MIKI_LOCAL_LLM_CONNECT_TIMEOUT_MS", 1_000) ?? LOCAL_CONNECT_TIMEOUT_MS;
-  const configuredFirstToken = envMs("MIKI_LOCAL_LLM_FIRST_TOKEN_TIMEOUT_MS", 1_000) ?? explicit;
+  // A per-request timeout is authoritative; environment configuration supplies the default.
+  const configuredFirstToken = explicit ?? envMs("MIKI_LOCAL_LLM_FIRST_TOKEN_TIMEOUT_MS", 1_000);
   const idleBase = envMs("MIKI_LOCAL_LLM_IDLE_TIMEOUT_MS", 1_000) ?? envMs("MIKI_LOCAL_LLM_TIMEOUT_MS", 60_000) ?? LOCAL_IDLE_TIMEOUT_MS;
 
   // Local prompt prefill can be slow, so use a generous default hard cap rather than the remote
@@ -131,7 +132,7 @@ export function resolveProviderTimeouts(input: ResolveProviderTimeoutsInput): Pr
     connectMs,
     firstTokenMs: Math.min(MAX_FIRST_TOKEN_TIMEOUT_MS, Math.ceil(firstTokenBase * scale)),
     idleMs: Math.min(MAX_IDLE_TIMEOUT_MS, Math.ceil(idle * scale)),
-    totalMs: Math.min(MAX_FIRST_TOKEN_TIMEOUT_MS, Math.ceil((explicit ?? LOCAL_NON_STREAM_TOTAL_MS) * scale)),
+    totalMs: Math.min(MAX_FIRST_TOKEN_TIMEOUT_MS, Math.ceil((explicit ?? firstTokenBase) * scale)),
   };
 }
 

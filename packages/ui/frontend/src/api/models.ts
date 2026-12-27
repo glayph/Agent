@@ -38,6 +38,8 @@ export interface ModelInfo {
   is_default: boolean
   is_virtual: boolean
   default_model_allowed?: boolean
+  /** True only when the selected provider model accepts audio input. */
+  supports_audio?: boolean
 }
 
 export interface ModelProviderPluginInfo {

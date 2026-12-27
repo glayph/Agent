@@ -39,6 +39,8 @@ export interface EngineMessage {
   name?: string;
   /** Images attached to this message (URLs or data URLs); the provider adapter turns them into image parts. */
   image_urls?: string[];
+  /** Audio attached to this message; the provider adapter turns it into an input_audio part. */
+  audio?: { data: string; mimeType: string; filename?: string };
 }
 
 /** A typed tool result that carries bounded media separately from ordinary tool text. */
@@ -476,4 +478,3 @@ export interface RunResult {
   startedAt: string;
   finishedAt: string;
 }
-

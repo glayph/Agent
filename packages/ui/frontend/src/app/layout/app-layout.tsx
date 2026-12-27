@@ -55,6 +55,7 @@ function DeferredCommandPalette() {
 export function AppLayout({ children }: { children: ReactNode }) {
   const [isMobileViewport, setIsMobileViewport] = useState(false)
   const [mobileNavigationOpen, setMobileNavigationOpen] = useState(false)
+  const [desktopSidebarOpen, setDesktopSidebarOpen] = useState(true)
   useEffect(() => {
     const media = window.matchMedia("(max-width: 767px)")
     const update = () => setIsMobileViewport(media.matches)
@@ -99,6 +100,8 @@ export function AppLayout({ children }: { children: ReactNode }) {
           <AppSidebar
             mobileNavigationOpen={mobileNavigationOpen}
             onMobileNavigationOpenChange={setMobileNavigationOpen}
+            desktopSidebarOpen={desktopSidebarOpen}
+            onDesktopSidebarOpenChange={setDesktopSidebarOpen}
           />
 
           <div
@@ -108,20 +111,23 @@ export function AppLayout({ children }: { children: ReactNode }) {
             className="relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-transparent"
           >
             <AppBackground />
-            {isChatPage && (
+            {isChatPage ? (
               <FloatingTopBar
                 user={{ name: "Miki" }}
                 mobileNavigationOpen={mobileNavigationOpen}
                 onMobileNavigationOpenChange={setMobileNavigationOpen}
               />
-            )}
+            ) : null}
             <main
               id="app-main"
               key={pathname}
               data-motion-surface="route"
               data-layout="route-content"
               className={cn(
-                "relative z-10 flex min-h-0 w-full flex-1 flex-col overflow-y-auto bg-transparent pr-3 pb-0 pl-3 sm:pr-6 md:pl-[4.75rem]",
+                cn(
+                  "relative z-10 flex min-h-0 w-full flex-1 flex-col overflow-y-auto bg-transparent pr-3 pb-0 pl-3 sm:pr-6",
+                  desktopSidebarOpen ? "md:pl-[14.75rem]" : "md:pl-3",
+                ),
                 isChatPage ? "pt-1" : "pt-3",
               )}
             >
@@ -132,11 +138,12 @@ export function AppLayout({ children }: { children: ReactNode }) {
         <DeferredCommandPalette />
         <Toaster
           position={isMobileViewport ? "top-center" : "bottom-right"}
-          visibleToasts={3}
-          duration={3500}
+          visibleToasts={2}
+          duration={2800}
           closeButton
           offset={isMobileViewport ? "max(12px, env(safe-area-inset-top))" : 24}
           toastOptions={{
+            className: "miki-lock-toast",
             style: { fontFamily: "inherit" },
           }}
         />

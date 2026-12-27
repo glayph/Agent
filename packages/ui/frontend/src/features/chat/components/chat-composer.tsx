@@ -104,6 +104,7 @@ export interface ChatComposerProps {
   onStartVoice?: () => void
   onStopVoice?: () => void
   voiceState?: "idle" | "recording" | "transcribing"
+  audioSupported?: boolean
   voiceElapsedMs?: number
   onModeClick?: () => void
   onRemoveAttachment: (index: number) => void
@@ -406,6 +407,7 @@ export function ChatComposer({
   onStartVoice,
   onStopVoice,
   voiceState,
+  audioSupported = false,
   voiceElapsedMs = 0,
   onModeClick,
   onRemoveAttachment,
@@ -483,6 +485,7 @@ export function ChatComposer({
     ? false
     : showVoiceAction
       ? !canUseChatActions || isTranscribing || !onStartVoice
+        || !audioSupported
       : !canSend
   const onAction = showStopAction
     ? onStop
@@ -511,10 +514,10 @@ export function ChatComposer({
   }
 
   return (
-    <div className="pointer-events-none relative z-10 shrink-0 bg-transparent px-0 pt-2 pb-[calc(0.75rem+env(safe-area-inset-bottom))] sm:px-2">
+    <div className="pointer-events-none relative z-10 shrink-0 bg-transparent px-0 pt-1 pb-[calc(0.5rem+env(safe-area-inset-bottom))] sm:px-2 sm:pt-2 sm:pb-[calc(0.75rem+env(safe-area-inset-bottom))]">
       <div
         className={cn(
-          "chat-composer-surface pointer-events-auto relative mx-auto flex w-full max-w-[44rem] flex-col overflow-hidden rounded-[1.75rem] border border-[var(--topbar-border)] bg-[var(--topbar-bg)] text-[var(--topbar-text)] shadow-sm backdrop-blur-md transition-[border-color,box-shadow,transform] duration-200 ease-out hover:border-[var(--topbar-input-border)] hover:shadow-md focus-within:border-[var(--topbar-input-border)] focus-within:shadow-md",
+          "chat-composer-surface pointer-events-auto relative mx-auto flex w-full max-w-[44rem] flex-col overflow-hidden rounded-[1.25rem] border border-[var(--topbar-border)] bg-transparent text-[var(--topbar-text)] transition-[border-color,box-shadow,transform] duration-200 ease-out hover:border-[var(--topbar-input-border)] hover:shadow-md focus-within:border-[var(--topbar-input-border)] focus-within:shadow-md sm:rounded-[1.75rem]",
         )}
       >
         {isEditing && onCancelEdit ? (
@@ -552,7 +555,7 @@ export function ChatComposer({
         <div
           data-chat-composer-controls="true"
           data-chat-composer-toolbar="true"
-          className="flex min-h-[3.25rem] items-end gap-2 px-2.5 py-2"
+          className="flex min-h-[3rem] items-end gap-1.5 px-2 py-1.5 sm:min-h-[3.25rem] sm:gap-2 sm:px-2.5 sm:py-2"
         >
           <ComposerActionsMenu
             attachEnabled={canUseChatActions}

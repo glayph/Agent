@@ -140,14 +140,18 @@ export function DetailSheet({
                       <MetadataItem
                         label={t("pages.agent.skills.metadata.url")}
                         value={
-                          <a
-                            href={selectedSkillDetail.registry_url}
-                            target="_blank"
-                            rel="noreferrer"
-                            className="text-primary hover:text-primary/80 inline break-all underline-offset-4 hover:underline"
-                          >
-                            {selectedSkillDetail.registry_url}
-                          </a>
+                          new RegExp("^https?:\\/\\/", "i").test(selectedSkillDetail.registry_url) ? (
+                            <a
+                              href={selectedSkillDetail.registry_url}
+                              target="_blank"
+                              rel="noreferrer"
+                              className="text-primary hover:text-primary/80 inline break-all underline-offset-4 hover:underline"
+                            >
+                              {selectedSkillDetail.registry_url}
+                            </a>
+                          ) : (
+                            <span className="break-all">{selectedSkillDetail.registry_url}</span>
+                          )
                         }
                         mono
                       />

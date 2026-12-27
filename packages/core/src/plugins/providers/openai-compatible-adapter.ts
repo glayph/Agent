@@ -523,6 +523,9 @@ async function requestStreamingCompletion(
     }, { allowPrivateNetwork: local, timeoutMs: profile.firstTokenMs });
   } catch (error) {
     if (timeout) clearTimeout(timeout);
+    if (requestController.signal.aborted && !request.signal?.aborted) {
+      throw new Error(`Model timed out waiting for the first-token response after ${profile.firstTokenMs} ms (no response headers yet).`);
+    }
     throw error;
   }
 
@@ -722,7 +725,14 @@ export class OpenAICompatibleAdapter implements LLMProviderAdapter {
         : level === "adaptive" || level === "auto" ? "medium"
         : ["minimal", "low", "medium", "high", "xhigh", "max"].includes(level) ? level : undefined;
       if (mapped && requestBody.reasoning_effort === undefined) requestBody.reasoning_effort = mapped;
+    }
+    // Gemini's OpenAI-compatible endpoint does not accept OpenAI reasoning
+    // controls or stream usage metadata, even though it accepts the rest of
+    // the chat-completions shape.
+    if (provider.id === "gemini") {
       delete requestBody.thinking_level;
+      delete requestBody.reasoning_effort;
+      delete requestBody.stream_options;
     }
     // Local models always stream: idle detection replaces a total timeout that would cut off long generations.
     let streaming = typeof request.onTextDelta === "function" || isLocalProvider(provider);

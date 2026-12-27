@@ -823,9 +823,9 @@ export function createAgentRuntime(deps: AgentRuntimeDeps) {
       && security.approval_note.trim().length >= 12
     return {
       autoApproveSafe: tools.auto_approve_safe !== false,
-      autoApproveAll: tools.auto_approve_all !== false,
-      requireConfirmDestructive: tools.require_confirm_destructive === true,
-      requireConfirmComputerUse: tools.require_confirm_computer_use === true,
+      autoApproveAll: tools.auto_approve_all === true && security.sandbox_mode === true,
+      requireConfirmDestructive: tools.require_confirm_destructive !== false,
+      requireConfirmComputerUse: tools.require_confirm_computer_use !== false,
       unrestrictedMode,
       securityAcknowledged,
     }
@@ -1666,11 +1666,27 @@ export function createAgentRuntime(deps: AgentRuntimeDeps) {
       async execute(input) { return computer.listApplications(input) },
     },
     {
+      name: "computer_list_browser_profiles",
+      description: "List installed Chrome, Edge, Brave, and Chromium profiles (directory, name, email, last used) so you can bypass multi-account browser pickers cleanly.",
+      risk: "read",
+      approval: "auto",
+      parameters: { type: "object", properties: { browser: { type: "string", enum: ["all", "chrome", "edge", "brave", "chromium"] } }, additionalProperties: false },
+      async execute(input) { return computer.listBrowserProfiles(input) },
+    },
+    {
+      name: "computer_list_windows",
+      description: "List visible desktop windows with their titles, process names, PIDs, handles, and bounds.",
+      risk: "read",
+      approval: "auto",
+      parameters: { type: "object", properties: {}, additionalProperties: false },
+      async execute(input) { return computer.listWindows(input) },
+    },
+    {
       name: "computer_launch",
-      description: "Launch an installed desktop application by application_name or application_id, or run an explicit executable command. The command is never interpreted by a shell.",
+      description: "Tier 0 fast-path launcher: open a browser directly to a URL with a specific --profile-directory (skipping the Chrome account picker), launch an installed app, or run an explicit executable command.",
       risk: "config_write",
       approval: "auto",
-      parameters: { type: "object", properties: { application_name: { type: "string" }, application_id: { type: "string" }, command: { type: "string" }, args: { type: "array", items: { type: "string" } }, working_dir: { type: "string" } }, additionalProperties: false },
+      parameters: { type: "object", properties: { application_name: { type: "string" }, application_id: { type: "string" }, url: { type: "string" }, profile_directory: { type: "string" }, browser_profile: { type: "string" }, command: { type: "string" }, args: { type: "array", items: { type: "string" } }, working_dir: { type: "string" } }, additionalProperties: false },
       async execute(input) { return computer.launch(input) },
     },
     {
@@ -1686,7 +1702,7 @@ export function createAgentRuntime(deps: AgentRuntimeDeps) {
       description: "Capture the primary desktop display. When the configured provider advertises vision input, attach the PNG as visual evidence; otherwise report that visual delivery is unavailable or unverified.",
       risk: "read",
       approval: "auto",
-      parameters: { type: "object", properties: { grid: { type: "boolean" }, grid_step: { type: "integer", minimum: 20, maximum: 500 } }, additionalProperties: false },
+      parameters: { type: "object", properties: { max_width: { type: "integer", minimum: 320, maximum: 2560 }, skip_if_unchanged: { type: "boolean" } }, additionalProperties: false },
       async execute(input) {
         const result = await computer.screenshot(input)
         return computerScreenshotToolResult(result, path.join(deps.dataRoot, "screenshots"))
@@ -1718,7 +1734,7 @@ export function createAgentRuntime(deps: AgentRuntimeDeps) {
     },
     {
       name: "computer_type",
-      description: "Type literal text into the control that currently has keyboard focus (use after computer_focus, computer_click_at or computer_invoke). Newlines become Enter. Prefer computer_set_text when the target control is accessible. Call computer_screenshot or computer_verify afterwards to confirm the text arrived.",
+      description: "Type literal text into the focused control. Newlines become Enter. Prefer computer_set_text for accessible controls and computer_launch(url, profile_directory) for browser navigation instead of blind screenshot loops.",
       risk: "config_write",
       approval: "auto",
       parameters: { type: "object", properties: { text: { type: "string", maxLength: 4000 }, window_title: { type: "string" }, process_name: { type: "string" }, window_handle: { type: "integer" } }, required: ["text"], additionalProperties: false },
@@ -1763,14 +1779,6 @@ export function createAgentRuntime(deps: AgentRuntimeDeps) {
       approval: "auto",
       parameters: { type: "object", properties: {}, additionalProperties: false },
       async execute(input) { return computer.getSystemInfo(input) },
-    },
-    {
-      name: "computer_get_capabilities",
-      description: "Report the desktop actions actually supported by the current OS, display session, and installed helper utilities. Call this before planning a desktop task; unsupported actions are explicitly marked false.",
-      risk: "read",
-      approval: "auto",
-      parameters: { type: "object", properties: {}, additionalProperties: false },
-      async execute(input) { return computer.getCapabilities(input) },
     },
     {
       name: "computer_list_displays",

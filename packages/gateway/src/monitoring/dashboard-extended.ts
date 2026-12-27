@@ -338,6 +338,9 @@ async function scanSecrets(root: string) {
 
 export function createDashboardExtendedRouter(deps: DashboardExtendedDeps): Router {
   const router = wrapAsyncRoutes(Router())
+  // Keep the router embeddable in lightweight callers and tests that only need
+  // read-only routes; logging must never prevent the dashboard from starting.
+  const appendGatewayLog = typeof deps.appendGatewayLog === "function" ? deps.appendGatewayLog : () => undefined
   const backupsDir = path.join(deps.dataRoot, "backups")
   router.get("/runtime/export", deps.requireAuth, async (_req, res) => {
     const stamp = new Date().toISOString().replace(/[:.]/g, "-")
@@ -491,9 +494,9 @@ export function createDashboardExtendedRouter(deps: DashboardExtendedDeps): Rout
         const appConfig = deps.getAppConfig() as Record<string, unknown>
         const configuredPath = stringValue(asRecord(asRecord(appConfig.agent).identity).path)
         const identityDir = resolveIdentityDir(deps.workspaceRoot, configuredPath)
-        if (identityDir && syncLearnedLessons(identityDir, engine.getLearnedGuidance())) deps.appendGatewayLog("Learned lessons written to identity/AGENTS.txt.")
+        if (identityDir && syncLearnedLessons(identityDir, engine.getLearnedGuidance())) appendGatewayLog("Learned lessons written to identity/AGENTS.txt.")
       } catch (error) {
-        deps.appendGatewayLog(`Learned lessons could not be written: ${error instanceof Error ? error.message : String(error)}`)
+        appendGatewayLog(`Learned lessons could not be written: ${error instanceof Error ? error.message : String(error)}`)
       }
       return { status: Object.keys(results).length ? "completed" : "not_due", results, engine: engine.getStatus() }
     } finally {
@@ -520,7 +523,7 @@ export function createDashboardExtendedRouter(deps: DashboardExtendedDeps): Rout
     autonomyContext: () => deps.autonomy?.runtimeContext() ?? "AutonomousSupervisor runtime context is unavailable.",
     healthReport: () => deps.healthReport?.() ?? null,
     runLearningCycle: () => runTrackedEvolutionCycle(false),
-    log: deps.appendGatewayLog,
+    log: appendGatewayLog,
     intervalMs: Number(process.env.MIKI_UNIFIED_CONTROLLER_INTERVAL_MS) || 30_000,
   })
   unifiedController.start()
@@ -855,7 +858,7 @@ export function createDashboardExtendedRouter(deps: DashboardExtendedDeps): Rout
       const expiresAt = new Date(Date.now() + 5 * 60_000).toISOString()
       const dataUri = await qrDataUri(content)
       deps.db.prepare("INSERT INTO dashboard_qr_flows(id,channel,status,created_at,updated_at,external_key,qr_data_uri,expires_at) VALUES(?,?,?,?,?,?,?,?)").run(id, "weixin", "wait", stamp, stamp, token, dataUri, expiresAt)
-      deps.appendGatewayLog(`WeChat QR flow started: ${id}`)
+      appendGatewayLog(`WeChat QR flow started: ${id}`)
       return res.json({ flow_id: id, status: "wait", qr_data_uri: dataUri })
     } catch (error) {
       return res.status(502).json({ error: `Failed to start WeChat QR flow: ${error instanceof Error ? error.message : String(error)}` })
@@ -894,7 +897,7 @@ export function createDashboardExtendedRouter(deps: DashboardExtendedDeps): Rout
           if (stringValue(body.baseurl)) binding.base_url = stringValue(body.baseurl)
           await saveChannelBinding("weixin", binding)
           deps.db.prepare("UPDATE dashboard_qr_flows SET status=?,account_id=?,updated_at=? WHERE id=?").run("confirmed", accountId || null, deps.now(), row.id)
-          deps.appendGatewayLog(`WeChat QR flow confirmed: ${row.id}`)
+          appendGatewayLog(`WeChat QR flow confirmed: ${row.id}`)
         }
       }
       const updated = deps.db.prepare("SELECT * FROM dashboard_qr_flows WHERE id=?").get(row.id) as Record<string, unknown>
@@ -920,7 +923,7 @@ export function createDashboardExtendedRouter(deps: DashboardExtendedDeps): Rout
       if (!scode || !authUrl) return res.status(502).json({ error: "WeCom QR service returned an incomplete QR payload." })
       const stamp = deps.now(); const id = randomUUID(); const expiresAt = new Date(Date.now() + 5 * 60_000).toISOString(); const dataUri = await qrDataUri(authUrl)
       deps.db.prepare("INSERT INTO dashboard_qr_flows(id,channel,status,created_at,updated_at,external_key,qr_data_uri,expires_at) VALUES(?,?,?,?,?,?,?,?)").run(id, "wecom", "wait", stamp, stamp, scode, dataUri, expiresAt)
-      deps.appendGatewayLog(`WeCom QR flow started: ${id}`)
+      appendGatewayLog(`WeCom QR flow started: ${id}`)
       return res.json({ flow_id: id, status: "wait", qr_data_uri: dataUri })
     } catch (error) {
       return res.status(502).json({ error: `Failed to start WeCom QR flow: ${error instanceof Error ? error.message : String(error)}` })
@@ -950,7 +953,7 @@ export function createDashboardExtendedRouter(deps: DashboardExtendedDeps): Rout
         else {
           await saveChannelBinding("wecom", { bot_id: botId, secret, websocket_url: "wss://openws.work.weixin.qq.com" })
           deps.db.prepare("UPDATE dashboard_qr_flows SET status=?,bot_id=?,updated_at=? WHERE id=?").run("confirmed", botId, deps.now(), row.id)
-          deps.appendGatewayLog(`WeCom QR flow confirmed: ${row.id}`)
+          appendGatewayLog(`WeCom QR flow confirmed: ${row.id}`)
         }
       }
       const updated = deps.db.prepare("SELECT * FROM dashboard_qr_flows WHERE id=?").get(row.id) as Record<string, unknown>
@@ -997,7 +1000,7 @@ export function createDashboardExtendedRouter(deps: DashboardExtendedDeps): Rout
         const models = [...current.models.filter((m) => m.id !== id), { id, name: `Whisper ${id}`, transport: "cli", enabled: true, executable, model: target }]
         return { ...current, enabled: true, active_model_id: id, models } as SpeechToTextSettings
       })
-      deps.appendGatewayLog(`Speech model installed: ${id}`)
+        appendGatewayLog(`Speech model installed: ${id}`)
       return next
     })().finally(() => { voiceInstalls.delete(id) })
     voiceInstalls.set(id, job)
@@ -1016,7 +1019,7 @@ export function createDashboardExtendedRouter(deps: DashboardExtendedDeps): Rout
     const id = known(settings?.active_model_id) ? settings.active_model_id
       : known(settings?.default_model_id) ? settings.default_model_id
       : DEFAULT_VOICE_MODEL_ID
-    deps.appendGatewayLog(`Local voice model not ready; downloading default model "${id}" automatically.`)
+    appendGatewayLog(`Local voice model not ready; downloading default model "${id}" automatically.`)
     try {
       await installVoiceModelNow(id)
     } catch (error) {
@@ -1074,7 +1077,7 @@ export function createDashboardExtendedRouter(deps: DashboardExtendedDeps): Rout
       const approvalRequest = { operationId, capability: "speech_to_text", action: "install_model", risk: "install" as const, reason: `Download and install Whisper ${id} locally.`, sanitizedInput: plan as Record<string, unknown>, context: { origin: "dashboard" as const, actor: "dashboard-operator" } }
       if (!approvalRequestId) {
         const pending = await deps.approvals.requestApproval(approvalRequest)
-        deps.appendGatewayLog(`Speech model install approval requested: ${id} (${pending.requestId})`)
+        appendGatewayLog(`Speech model install approval requested: ${id} (${pending.requestId})`)
         return res.json({ status: "approval_required", approval_request_id: pending.requestId, plan })
       }
       if (!deps.approvals.isApproved({ ...approvalRequest, approvalRequestId })) {
@@ -1154,7 +1157,7 @@ export function createDashboardExtendedRouter(deps: DashboardExtendedDeps): Rout
 
   router.get("/system/launcher-config", (_req, res) => {
     const saved = asRecord((() => { try { return JSON.parse((deps.db.prepare("SELECT value FROM settings WHERE key='launcher_config'").get() as { value?: string } | undefined)?.value || "{}") } catch { return {} } })())
-    res.json({ port: Number(saved.port || process.env.GATEWAY_PORT || 18800), public: saved.public === true, allowed_cidrs: Array.isArray(saved.allowed_cidrs) ? saved.allowed_cidrs : [], session_timeout_minutes: Number(saved.session_timeout_minutes) > 0 ? Math.min(Math.floor(Number(saved.session_timeout_minutes)), 31 * 24 * 60) : 24 * 60, session_no_expiry: saved.session_no_expiry === true })
+    res.json({ port: Number(saved.port || process.env.GATEWAY_PORT || process.env.PORT || 3000), public: saved.public === true, allowed_cidrs: Array.isArray(saved.allowed_cidrs) ? saved.allowed_cidrs : [], session_timeout_minutes: Number(saved.session_timeout_minutes) > 0 ? Math.min(Math.floor(Number(saved.session_timeout_minutes)), 31 * 24 * 60) : 24 * 60, session_no_expiry: saved.session_no_expiry !== false })
   })
   router.put("/system/launcher-config", deps.requireAuth, async (req, res) => {
     const port = Number(req.body?.port)
@@ -1168,7 +1171,7 @@ export function createDashboardExtendedRouter(deps: DashboardExtendedDeps): Rout
     const value = { port, public: publicAccess, allowed_cidrs: allowedCidrs, session_timeout_minutes: timeout, session_no_expiry: noExpiry }
     const previous = (() => { try { return JSON.parse(String((deps.db.prepare("SELECT value FROM settings WHERE key='launcher_config'").get() as { value?: string } | undefined)?.value || "{}")) as Record<string, unknown> } catch { return {} } })()
     deps.db.prepare("INSERT INTO settings(key,value) VALUES('launcher_config',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value").run(JSON.stringify(value))
-    const changedRuntime = Number(previous.port || process.env.GATEWAY_PORT || 18800) !== port || Boolean(previous.public) !== publicAccess
+    const changedRuntime = Number(previous.port || process.env.GATEWAY_PORT || process.env.PORT || 3000) !== port || Boolean(previous.public) !== publicAccess
     const noExpirySentinel = "9999-12-31T23:59:59.999Z"
     const expiresAt = noExpiry
       ? noExpirySentinel
@@ -1386,12 +1389,12 @@ export function createDashboardExtendedRouter(deps: DashboardExtendedDeps): Rout
     dashboardShuttingDown = true
     await unifiedController.stop()
     await evolutionTask?.catch((error) => {
-      deps.appendGatewayLog(`Evolution cycle did not stop cleanly: ${error instanceof Error ? error.message : String(error)}`)
+      appendGatewayLog(`Evolution cycle did not stop cleanly: ${error instanceof Error ? error.message : String(error)}`)
     })
     try {
       await mcpManager.close()
     } catch (error) {
-      deps.appendGatewayLog(`MCP manager shutdown failed: ${error instanceof Error ? error.message : String(error)}`)
+      appendGatewayLog(`MCP manager shutdown failed: ${error instanceof Error ? error.message : String(error)}`)
     }
   })
 

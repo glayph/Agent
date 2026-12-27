@@ -148,6 +148,7 @@ function scheduleNodeCleanup(runId: string, nodeId: string) {
     // A retry/recovery may re-emit the same logical node before this timer
     // fires. Never remove a node that has become active again.
     if (node.status !== "completed" && node.status !== "failed" && node.status !== "needs_review") return
+    prunedNodeParents.delete(nodeId)
     prunedNodeParents.set(nodeId, { runId, parentIds: node.parentNodeIds?.length ? [...node.parentNodeIds] : [`${runId}:root`] })
     if (prunedNodeParents.size > 500) {
       const oldest = prunedNodeParents.keys().next().value

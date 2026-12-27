@@ -133,10 +133,14 @@
     "./plugins/tools": {
       "import": "./dist/plugins/tools/index.js",
       "types": "./dist/plugins/tools/index.d.ts"
+    },
+    "./vision": {
+      "import": "./dist/vision/index.js",
+      "types": "./dist/vision/index.d.ts"
     }
   },
   "scripts": {
-    "build": "tsc -p tsconfig.json && node -e \"const fs=require('fs');fs.mkdirSync('dist/plugins/computer-use',{recursive:true});fs.copyFileSync('src/plugins/computer-use/atspi_bridge.py','dist/plugins/computer-use/atspi_bridge.py')\" && node scripts/build-browser-agent.mjs && node scripts/build-skill-catalog.mjs",
+    "build": "tsc -p tsconfig.json && node scripts/build-browser-agent.mjs && node scripts/build-skill-catalog.mjs",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "lint": "eslint src --max-warnings=0",
     "test": "node --experimental-vm-modules ../../node_modules/jest/bin/jest.js --config=../../jest.core.config.cjs --runInBand --forceExit",
@@ -165,7 +169,6 @@
     "node": ">=22.19.0"
   },
   "files": [
-    "dist",
-    "src/plugins/computer-use/atspi_bridge.py"
+    "dist"
   ]
 }
