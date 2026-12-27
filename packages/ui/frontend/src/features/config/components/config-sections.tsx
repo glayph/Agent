@@ -159,88 +159,27 @@ export function AgentDefaultsSection({
       </Field>
 
       <SwitchCardField
-        label={t("pages.config.restrict_workspace")}
-        layout="setting-row"
-        checked={form.restrictToWorkspace}
-        onCheckedChange={(checked) =>
-          onFieldChange("restrictToWorkspace", checked)
-        }
-      />
-
-      <SwitchCardField
-        label={t("pages.config.bypass_restrictions")}
-        layout="setting-row"
-        checked={form.bypassRestrictions}
-        onCheckedChange={(checked) => {
-          onFieldChange("bypassRestrictions", checked)
-          if (checked) {
-            if (!form.securityRiskAcceptance) onFieldChange("securityRiskAcceptance", true)
-            if (!form.securityAuditLogging) onFieldChange("securityAuditLogging", true)
-          }
-        }}
-      />
-
-      {form.bypassRestrictions && (
-        <div className="space-y-3 rounded-lg border border-[var(--warning)]/30 bg-[var(--warning)]/5 p-3">
-          <SwitchCardField
-            label={t("pages.config.security_risk_acceptance", {
-              defaultValue: "Acknowledge unrestricted access risk",
-            })}
-            hint={t("pages.config.security_risk_acceptance_hint", {
-              defaultValue: "Required by runtime schema when bypass restrictions is enabled.",
-            })}
-            layout="setting-row"
-            checked={form.securityRiskAcceptance}
-            onCheckedChange={(checked) =>
-              onFieldChange("securityRiskAcceptance", checked)
-            }
-          />
-          <SwitchCardField
-            label={t("pages.config.security_audit_logging", {
-              defaultValue: "Enable security audit logging",
-            })}
-            hint={t("pages.config.security_audit_logging_hint", {
-              defaultValue: "Records unrestricted tool actions to the audit log.",
-            })}
-            layout="setting-row"
-            checked={form.securityAuditLogging}
-            onCheckedChange={(checked) =>
-              onFieldChange("securityAuditLogging", checked)
-            }
-          />
-          <Field
-            label={t("pages.config.security_approval_note", {
-              defaultValue: "Approval note (min 12 chars)",
-            })}
-            hint={t("pages.config.security_approval_note_hint", {
-              defaultValue: "Explain why unrestricted mode is enabled for this deployment.",
-            })}
-            layout="setting-row"
-          >
-            <Input
-              value={form.securityApprovalNote}
-              onChange={(event) =>
-                onFieldChange("securityApprovalNote", event.target.value)
-              }
-              placeholder={t("pages.config.security_approval_note_placeholder", {
-                defaultValue: "Owner accepts unrestricted mode for personal Miki deployment.",
-              })}
-            />
-          </Field>
-        </div>
-      )}
-
-      <SwitchCardField
-        label={t("pages.config.auto_approve_all", {
-          defaultValue: "Run tools without asking for approval",
-        })}
-        hint={t("pages.config.auto_approve_all_hint", {
+        label={t("pages.config.restrictions", { defaultValue: "Restrictions" })}
+        hint={t("pages.config.restrictions_hint", {
           defaultValue:
-            "When enabled, eligible tools run automatically. Keep this off to require approval prompts.",
+            "On: the agent stays in its workspace and asks before risky actions. Off: it runs any command without asking, including requests from chat channels.",
         })}
         layout="setting-row"
-        checked={form.autoApproveAll}
-        onCheckedChange={(checked) => onFieldChange("autoApproveAll", checked)}
+        checked={form.restricted}
+        onCheckedChange={(checked) => {
+          if (
+            !checked &&
+            !window.confirm(
+              t("pages.config.restrictions_off_confirm", {
+                defaultValue:
+                  "Turn off all restrictions? The agent will be able to read your secrets and run any command without asking.",
+              }),
+            )
+          ) {
+            return
+          }
+          onFieldChange("restricted", checked)
+        }}
       />
 
       <SwitchCardField
@@ -1092,7 +1031,7 @@ export function ExecSection({ form, onFieldChange }: ExecSectionProps) {
       .split("\n")
       .map((p) => p.trim())
       .filter((p) => p.length > 0)
-    const denyPatterns = form.enableDenyPatterns
+    const denyPatterns = form.restricted
       ? form.customDenyPatternsText
           .split("\n")
           .map((p) => p.trim())
@@ -1107,7 +1046,7 @@ export function ExecSection({ form, onFieldChange }: ExecSectionProps) {
         body: JSON.stringify({
           allow_patterns: allowPatterns,
           deny_patterns: denyPatterns,
-          enable_deny_patterns: form.enableDenyPatterns,
+          enable_deny_patterns: form.restricted,
           command: testCommand,
         }),
       })
@@ -1136,23 +1075,7 @@ export function ExecSection({ form, onFieldChange }: ExecSectionProps) {
 
       {form.execEnabled && (
         <>
-          <SwitchCardField
-            label={t("pages.config.allow_remote")}
-            layout="setting-row"
-            checked={form.allowRemote}
-            onCheckedChange={(checked) => onFieldChange("allowRemote", checked)}
-          />
-
-          <SwitchCardField
-            label={t("pages.config.enable_deny_patterns")}
-            layout="setting-row"
-            checked={form.enableDenyPatterns}
-            onCheckedChange={(checked) =>
-              onFieldChange("enableDenyPatterns", checked)
-            }
-          />
-
-          {form.enableDenyPatterns && (
+          {form.restricted && (
             <Field
               label={t("pages.config.custom_deny_patterns")}
               layout="setting-row"

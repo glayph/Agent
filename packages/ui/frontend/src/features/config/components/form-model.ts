@@ -8,6 +8,7 @@ export interface CoreConfigForm {
   securityAuditLogging: boolean
   securityApprovalNote: string
   autoApproveAll: boolean
+  restricted: boolean
   splitOnMarker: boolean
   toolFeedbackEnabled: boolean
   toolFeedbackMaxArgsLength: string
@@ -121,6 +122,7 @@ export const EMPTY_FORM: CoreConfigForm = {
   securityAuditLogging: false,
   securityApprovalNote: "",
   autoApproveAll: true,
+  restricted: true,
   splitOnMarker: false,
   toolFeedbackEnabled: true,
   toolFeedbackMaxArgsLength: "300",
@@ -344,6 +346,10 @@ export function buildFormFromConfig(config: unknown): CoreConfigForm {
         : asBool(security.audit_logging),
     securityApprovalNote:
       asString(security.approval_note) || EMPTY_FORM.securityApprovalNote,
+    restricted:
+      typeof security.restricted === "boolean"
+        ? security.restricted
+        : security.bypass_restrictions !== true,
     autoApproveAll:
       tools.auto_approve_all === undefined
         ? EMPTY_FORM.autoApproveAll

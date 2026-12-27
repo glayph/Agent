@@ -89,6 +89,8 @@ agent:
     roles: {}
     credential_profiles: {}
   security:
+    # The only restriction switch. false = no approval prompts or limits.
+    restricted: true
     bypass_restrictions: false
     system_access: full
     sandbox_mode: true

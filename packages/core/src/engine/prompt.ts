@@ -16,6 +16,10 @@ export const DEFAULT_SYSTEM_PROMPT = [
   "Skills are instruction guides (not executable tools or third-party plugins); report skill, tool, and plugin counts accurately without conflating them.",
 ].join("\n");
 
+/** Added whenever a run has tools, so installs without identity files get it too. */
+const TASK_COMPLETION_GUIDANCE =
+  "A missing dedicated tool does not mean you cannot do the task. Work out what result the user needs, consider every route your tools allow, including installing software or writing and running a script, and deliver the actual result, not a description or imitation of it. Keep going until it is done, try another approach after a failure, and say you cannot only after trying, naming the exact blocker. Never work around an approval or security block.";
+
 export function buildSystemPrompt(input: {
   base?: string;
   plan?: AgentPlan;
@@ -25,7 +29,7 @@ export function buildSystemPrompt(input: {
 }): string {
   const parts = [input.base?.trim() || DEFAULT_SYSTEM_PROMPT];
   if (input.toolNames.length)
-    parts.push(`Available tools: ${input.toolNames.join(", ")}.`);
+    parts.push(`Available tools: ${input.toolNames.join(", ")}.`, TASK_COMPLETION_GUIDANCE);
   else
     parts.push("No tools are available in this run; answer from the conversation alone.");
   // Recalled memory applies with or without tools; hosts leave out tool-only

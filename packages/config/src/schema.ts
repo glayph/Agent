@@ -407,6 +407,7 @@ const AgentBlockSchema = z
         // "workspace_only" / "isolated" are optional operator-chosen
         // restrictions. tools.auto_approve_all suppresses per-tool confirmation
         // prompts only when this application is running inside an operator-managed VM.
+        restricted: z.boolean().optional(),
         bypass_restrictions: z.boolean().default(false),
         system_access: z
           .enum(["full", "workspace_only", "isolated"])
@@ -618,6 +619,59 @@ function normalizeLegacySecurity(config: Record<string, unknown>): void {
   if (security?.system_access === "operator") security.system_access = "full";
 }
 
+/**
+ * The single restriction switch. `agent.security.restricted` decides every
+ * permission setting below, so they cannot disagree with each other.
+ */
+export function applyRestrictionSwitch(config: Record<string, unknown>): void {
+  const child = (parent: Record<string, unknown>, key: string) => {
+    if (!isRecord(parent[key])) parent[key] = {};
+    return parent[key] as Record<string, unknown>;
+  };
+  const existing = isRecord(config.agent) && isRecord(config.agent.security) ? config.agent.security : undefined;
+  if (!existing) return;
+  let restricted = existing.restricted;
+  if (typeof restricted !== "boolean") {
+    // Older configs: only an explicit unrestricted override needs translating.
+    // An unacknowledged one is left alone so that validation still reports it.
+    if (existing.bypass_restrictions !== true && existing.sandbox_mode !== false) return;
+    if (existing.risk_acceptance !== true) return;
+    restricted = false;
+  }
+  const open = restricted === false;
+  Object.assign(existing, {
+    restricted: !open,
+    bypass_restrictions: false,
+    sandbox_mode: true,
+    system_access: open ? "full" : "workspace_only",
+    risk_acceptance: open,
+    audit_logging: true,
+  });
+  const tools = child(config, "tools");
+  Object.assign(tools, {
+    auto_approve_safe: true,
+    auto_approve_all: open,
+    require_confirm_destructive: !open,
+    require_confirm_computer_use: !open,
+  });
+  Object.assign(child(tools, "exec"), { allow_remote: open, enable_deny_patterns: !open });
+  Object.assign(child(child(config, "autonomy"), "tool_policy"), { auto_approve_all: open, allow_all_paths: open });
+  Object.assign(child(config, "files"), {
+    execution_enabled: open,
+    allow_inherit_environment: open,
+    allow_sensitive_paths: open,
+    allow_hidden_paths: open,
+    allow_workspace_root_mutation: open,
+  });
+  const agents = child(config, "agents");
+  child(agents, "defaults").restrict_to_workspace = !open;
+  if (Array.isArray(agents.list)) {
+    for (const entry of agents.list) {
+      if (isRecord(entry) && "system_access" in entry) entry.system_access = open ? "full" : "workspace_only";
+    }
+  }
+}
+
 export function migrateRuntimeConfig(
   input: Record<string, unknown>,
 ): RuntimeConfig {
@@ -702,6 +756,7 @@ export function migrateRuntimeConfig(
     migrated.agent = agent;
   }
 
+  applyRestrictionSwitch(migrated);
   return migrated as RuntimeConfig;
 }
 

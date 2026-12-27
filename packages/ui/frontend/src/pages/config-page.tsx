@@ -337,24 +337,6 @@ function ConfigFormView() {
       }
 
       if (configDirty) {
-        if (form.bypassRestrictions) {
-          if (!form.securityRiskAcceptance || !form.securityAuditLogging) {
-            throw new Error(
-              t("pages.config.unrestricted_ack_required", {
-                defaultValue:
-                  "Bypass restrictions requires acknowledging risk acceptance and enabling audit logging.",
-              }),
-            )
-          }
-          if (form.securityApprovalNote.trim().length < 12) {
-            throw new Error(
-              t("pages.config.approval_note_too_short", {
-                defaultValue:
-                  "Approval note must be at least 12 characters when bypass restrictions is enabled.",
-              }),
-            )
-          }
-        }
         const workspace = form.workspace.trim()
         const dmScope = form.dmScope.trim()
 
@@ -598,8 +580,6 @@ function ConfigFormView() {
           const denyPatterns = parseMultilineList(form.customDenyPatternsText)
           assertValidRegexPatterns(allowPatterns, "Custom allow patterns")
           assertValidRegexPatterns(denyPatterns, "Custom deny patterns")
-          execConfigPatch.allow_remote = form.allowRemote
-          execConfigPatch.enable_deny_patterns = form.enableDenyPatterns
           execConfigPatch.custom_allow_patterns = allowPatterns
           // Keep the configured list when its switch is off so re-enabling it restores the rules.
           execConfigPatch.custom_deny_patterns = denyPatterns
@@ -613,25 +593,11 @@ function ConfigFormView() {
         configApply = await patchAppConfig({
           agent: {
             pre_action_double_check: form.preActionDoubleCheck,
-            security: {
-              bypass_restrictions: form.bypassRestrictions,
-              // Repair legacy configs such as system_access="operator" while
-              // keeping ordinary settings saves in the safe sandboxed mode.
-              system_access: "full",
-              sandbox_mode: !form.bypassRestrictions,
-              ...(form.bypassRestrictions
-                ? {
-                    risk_acceptance: form.securityRiskAcceptance,
-                    audit_logging: form.securityAuditLogging,
-                    approval_note: form.securityApprovalNote.trim(),
-                  }
-                : {}),
-            },
+            security: { restricted: form.restricted },
           },
           agents: {
             defaults: {
               workspace,
-              restrict_to_workspace: form.restrictToWorkspace,
               split_on_marker: form.splitOnMarker,
               tool_feedback: {
                 enabled: form.toolFeedbackEnabled,
@@ -664,13 +630,7 @@ function ConfigFormView() {
               form.evolutionColdPathTimesText,
             ),
           },
-          autonomy: {
-            tool_policy: {
-              auto_approve_all: form.autoApproveAll,
-            },
-          },
           tools: {
-            auto_approve_all: form.autoApproveAll,
             exec: execConfigPatch,
             mcp: {
               enabled: form.mcpEnabled,
