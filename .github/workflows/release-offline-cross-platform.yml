@@ -218,20 +218,31 @@ jobs:
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
-          $version = node -p "require('./package.json').version"
-          $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
-          if (-not (Test-Path $iscc)) { choco install innosetup -y --no-progress }
-          if (-not (Test-Path $iscc)) { throw "Inno Setup compiler not found" }
-          & $iscc "/DAppVersion=$version" "/DSourceDir=$env:MIKI_RELEASE_DIR\package" "/DOutputDir=$env:MIKI_RELEASE_DIR" scripts\installers\windows.iss
-          if ($LASTEXITCODE -ne 0) { throw "Installer build failed" }
-          $setup = Join-Path $env:MIKI_RELEASE_DIR "agent-miki-setup-$version-x64.exe"
-          $target = Join-Path $env:RUNNER_TEMP "miki-installed"
-          $p = Start-Process $setup -ArgumentList "/VERYSILENT","/SUPPRESSMSGBOXES","/NORESTART","/DIR=$target" -Wait -PassThru
-          if ($p.ExitCode -ne 0) { throw "Installer exited with $($p.ExitCode)" }
-          & "$target\bin\miki.cmd" doctor
-          if ($LASTEXITCODE -ne 0) { throw "miki doctor failed after install" }
-          $hash = (Get-FileHash $setup -Algorithm SHA256).Hash.ToLower()
-          Add-Content (Join-Path $env:MIKI_RELEASE_DIR "SHA256SUMS-windows-x64") "$hash  $(Split-Path $setup -Leaf)"
+          try {
+            $version = node -p "require('./package.json').version"
+            $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+            if (-not (Test-Path $iscc)) { choco install innosetup -y --no-progress }
+            if (-not (Test-Path $iscc)) { throw "Inno Setup compiler not found" }
+            $log = & $iscc "/DAppVersion=$version" "/DSourceDir=$env:MIKI_RELEASE_DIR\package" "/DOutputDir=$env:MIKI_RELEASE_DIR" scripts\installers\windows.iss 2>&1
+            if ($LASTEXITCODE -ne 0) {
+              Write-Host "::error::ISCC: $((($log | Select-Object -Last 8) -join ' | '))"
+              throw "Installer build failed"
+            }
+            $setup = Join-Path $env:MIKI_RELEASE_DIR "agent-miki-setup-$version-x64.exe"
+            $target = Join-Path $env:RUNNER_TEMP "miki-installed"
+            $p = Start-Process $setup -ArgumentList "/VERYSILENT","/SUPPRESSMSGBOXES","/NORESTART","/DIR=$target" -Wait -PassThru
+            if ($p.ExitCode -ne 0) { throw "Installer exited with $($p.ExitCode)" }
+            $doctor = & "$target\bin\miki.cmd" doctor 2>&1
+            if ($LASTEXITCODE -ne 0) {
+              Write-Host "::error::doctor: $((($doctor | Select-Object -Last 8) -join ' | '))"
+              throw "miki doctor failed after install"
+            }
+            $hash = (Get-FileHash $setup -Algorithm SHA256).Hash.ToLower()
+            Add-Content (Join-Path $env:MIKI_RELEASE_DIR "SHA256SUMS-windows-x64") "$hash  $(Split-Path $setup -Leaf)"
+          } catch {
+            Write-Host "::error::line $($_.InvocationInfo.ScriptLineNumber): $(("$_" -replace '\r?\n',' '))"
+            exit 1
+          }
 
       - name: Upload Linux artifacts
         if: startsWith(matrix.platform, 'linux-')
