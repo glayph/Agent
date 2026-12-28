@@ -13,8 +13,12 @@ paths = [
   '''_test\.go$''',
   '''(^|/)(node_modules|dist|build|coverage)/''',
   '''(^|/)(package-lock\.json|pnpm-lock\.yaml)$''',
+  # Vendored hash library: constant names, not credentials.
+  '''vendor/hash/xxhash/xxhash\.h$''',
 ]
 regexes = [
   '''(?i)(your|changeme|replace|example|dummy|placeholder)[_-]?(api[_-]?)?(key|token|secret)''',
   '''(?i)local-no-auth-required''',
+  # Tokenizer version identifier in the memory engine.
+  '''^v2-i[A-Za-z0-9_-]*$''',
 ]
