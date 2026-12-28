@@ -20,11 +20,14 @@ param(
     [int]$MaxRestarts = 5,
     [int]$ReadyTimeoutSec = 45,
     [string]$NodeExecutable = "",
-    [switch]$DryRun
+    [switch]$DryRun,
+    # Run in your own logged-in session so computer use and scheduled desktop tasks can see the screen.
+    [switch]$Desktop
 )
 
 Set-StrictMode -Version Latest
 $ErrorActionPreference = "Stop"
+if ($Desktop) { $RunAs = [Security.Principal.WindowsIdentity]::GetCurrent().Name }
 
 if (-not $RepoRoot) {
     $RepoRoot = Split-Path -Parent (Split-Path -Parent $MyInvocation.MyCommand.Path)
@@ -154,8 +157,13 @@ $arguments = @(
     "-NodeExecutable", "`"$NodeExecutable`""
 ) -join " "
 $action = New-ScheduledTaskAction -Execute "powershell.exe" -Argument $arguments -WorkingDirectory $RepoRoot
-$trigger = New-ScheduledTaskTrigger -AtStartup
-$principal = New-ScheduledTaskPrincipal -UserId $RunAs -LogonType ServiceAccount -RunLevel Limited
+if ($Desktop) {
+    $trigger = New-ScheduledTaskTrigger -AtLogOn -User $RunAs
+    $principal = New-ScheduledTaskPrincipal -UserId $RunAs -LogonType Interactive -RunLevel Limited
+} else {
+    $trigger = New-ScheduledTaskTrigger -AtStartup
+    $principal = New-ScheduledTaskPrincipal -UserId $RunAs -LogonType ServiceAccount -RunLevel Limited
+}
 # Windows accepts at most 999 scheduler restarts. Agent Miki is meant to keep running, so the scheduler retries the
 # supervisor for as long as the machine is up; the supervisor itself never stops restarting the gateway.
 $settings = New-ScheduledTaskSettingsSet -RestartCount 999 -RestartInterval (New-TimeSpan -Minutes 1) -StartWhenAvailable -ExecutionTimeLimit (New-TimeSpan -Days 3650)
