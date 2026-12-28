@@ -11,6 +11,7 @@
  * 4. All verified Miki v5 bugs fixed (cross-platform hotkey, unified list_windows,
  *    safe terminate_app PID guards, no corrupted grid.ts PNG mutator).
  */
+import { markPoint } from "./screen-marker.js";
 import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
@@ -302,7 +303,20 @@ class PersistentSidecarClient {
   }
 }
 
+export type ComputerInputAction =
+  | "launch" | "focus" | "click" | "move" | "drag" | "scroll" | "type" | "hotkey" | "invoke" | "set_text";
+
+interface ForegroundWindow {
+  handle?: number;
+  title?: string;
+  process?: string;
+}
+
 export class ComputerAgent {
+  /** How long the screen is given to react before it is captured again. */
+  settleMs = { launch: 1_500, input: 500 };
+  /** The last screen handed back to the model: what it is acting on. */
+  private view?: { handle?: number; image?: string; args: Record<string, unknown> };
   private readonly sidecar = new PersistentSidecarClient();
   private readonly safety = new ComputerSafetyGate();
   private readonly elementCache = new Map<string, ComputerElementLocator>();
@@ -645,6 +659,9 @@ export class ComputerAgent {
           height: res.height,
         };
       }
+      const handle = (await this.foregroundWindow()).handle;
+      const viewArgs = Object.fromEntries(["max_width", "monitor_id", "active_window_monitor"].filter((key) => args[key] !== undefined).map((key) => [key, args[key]]));
+      this.view = { ...(handle !== undefined ? { handle } : {}), ...(typeof res.screenshot === "string" ? { image: res.screenshot } : { image: this.view?.image }), args: viewArgs };
       return this.ok(res, { tier: 2, elapsedMs: Date.now() - start });
     } catch (err) {
       return this.fail(err instanceof Error ? err.message : String(err));
@@ -760,49 +777,129 @@ export class ComputerAgent {
     }
   }
 
-  /** Run several input steps in one model turn, stop at the first failure, then return one fresh screenshot. */
+  private async foregroundWindow(): Promise<ForegroundWindow> {
+    try {
+      const res = await this.sidecar.call<{ windows?: Array<Record<string, unknown>>; foreground_handle?: number }>("list_windows", {}, 5_000);
+      const win = (res.windows ?? []).find((w) => w.is_foreground || w.window_handle === res.foreground_handle);
+      const handle = typeof res.foreground_handle === "number" ? res.foreground_handle : win?.window_handle;
+      return {
+        ...(typeof handle === "number" ? { handle } : {}),
+        ...(win ? { title: String(win.title ?? ""), process: String(win.process_name ?? "") } : {}),
+      };
+    } catch {
+      return {};
+    }
+  }
+
+  private async capture(args: Record<string, unknown>): Promise<{ ok: boolean; data?: Record<string, unknown>; message?: string }> {
+    return JSON.parse(await this.screenshot({ ...args, skip_if_unchanged: false }));
+  }
+
+  /**
+   * One input action, seen on both sides. It runs only when the model has a current
+   * view of the screen, and always returns the screen that resulted from it.
+   * `confirmed: false` tells the engine that the action did not take effect.
+   */
+  async guarded(action: ComputerInputAction, args: Record<string, unknown> = {}, signal?: AbortSignal): Promise<string> {
+    const run: Record<ComputerInputAction, () => Promise<string>> = {
+      launch: () => this.launch(args),
+      focus: () => this.focus(args),
+      click: () => this.clickAt(args),
+      move: () => this.move(args),
+      drag: () => this.drag(args),
+      scroll: () => this.scroll(args),
+      type: () => this.type(args, signal),
+      hotkey: () => this.hotkey(args),
+      invoke: () => this.invoke(args),
+      set_text: () => this.setText(args),
+    };
+    const before = await this.foregroundWindow();
+    const viewArgs = this.view?.args ?? (typeof args.monitor_id === "string" ? { monitor_id: args.monitor_id } : {});
+    // Launch and focus name their target, so a changed foreground cannot misdirect them.
+    const targeted = action === "launch" || action === "focus";
+    const moved = !targeted && this.view?.handle !== undefined && before.handle !== undefined && this.view.handle !== before.handle;
+
+    if (!this.view || moved) {
+      const shot = await this.capture(viewArgs);
+      if (!shot.ok) return JSON.stringify({ ...shot, confirmed: false });
+      return JSON.stringify({
+        ok: true,
+        confirmed: false,
+        data: {
+          ...shot.data,
+          executed: false,
+          action,
+          foreground: before,
+          reason: moved
+            ? "NOT EXECUTED: another window came to the foreground since your last screenshot. Look at this screen, then decide again."
+            : "NOT EXECUTED: you had not looked at the screen yet. Look at this screenshot, then issue the action again.",
+        },
+      });
+    }
+
+    const previousImage = this.view.image;
+    const result = JSON.parse(await run[action]()) as { ok: boolean; data?: unknown; message?: string };
+    const settle = action === "launch" ? this.settleMs.launch : this.settleMs.input;
+    await new Promise((resolve) => setTimeout(resolve, settle));
+    const shot = await this.capture(viewArgs);
+    const after = await this.foregroundWindow();
+    const image = typeof shot.data?.screenshot === "string" ? shot.data.screenshot : undefined;
+    const point = action === "click" || action === "move"
+      ? { x: Number(args.x), y: Number(args.y) }
+      : action === "drag" ? { x: Number(args.to_x), y: Number(args.to_y) } : undefined;
+    const marked = image && point ? markPoint(image, point.x, point.y) : undefined;
+
+    return JSON.stringify({
+      ok: shot.ok || result.ok,
+      ...(result.ok && shot.ok ? {} : { confirmed: false }),
+      data: {
+        ...shot.data,
+        ...(marked ? { screenshot: marked, marker: "The red ring shows where you acted." } : {}),
+        executed: result.ok,
+        action,
+        ...(point ? { point } : {}),
+        actionResult: result.data,
+        ...(result.ok ? {} : { error: result.message }),
+        ...(shot.ok ? {} : { screenshotError: shot.message }),
+        foreground_before: before,
+        foreground_after: after,
+        window_changed: before.handle !== after.handle,
+        ...(image && previousImage ? { screen_changed: image !== previousImage } : {}),
+        next: "Check this screenshot: did the action do what you intended (right target, no unexpected window, menu or dialog)? If not, correct that before anything else.",
+      },
+    });
+  }
+
+  /** Run any waits and at most one input step, so no input is ever sent to a screen the model has not seen. */
   async actions(args: Record<string, unknown> = {}, signal?: AbortSignal): Promise<string> {
     const steps = Array.isArray(args.actions) ? (args.actions as Array<Record<string, unknown>>) : [];
     if (steps.length === 0 || steps.length > 10) return this.fail("actions must contain 1 to 10 steps.");
-    const run: Record<string, (step: Record<string, unknown>) => Promise<string>> = {
-      launch: (s) => this.launch(s),
-      focus: (s) => this.focus(s),
-      click: (s) => this.clickAt(s),
-      move: (s) => this.move(s),
-      drag: (s) => this.drag(s),
-      scroll: (s) => this.scroll(s),
-      type: (s) => this.type(s, signal),
-      hotkey: (s) => this.hotkey(s),
-      invoke: (s) => this.invoke(s),
-      set_text: (s) => this.setText(s),
-      wait: (s) => this.wait(s, signal),
-    };
+    const inputs = ["launch", "focus", "click", "move", "drag", "scroll", "type", "hotkey", "invoke", "set_text"];
+    const monitor = typeof args.monitor_id === "string" && args.monitor_id.trim() ? { monitor_id: args.monitor_id.trim() } : {};
     let completed = 0;
     let error: string | undefined;
     for (const step of steps) {
       if (signal?.aborted) { error = "Aborted."; break; }
       const name = String(step?.action ?? "");
-      if (!Object.hasOwn(run, name)) { error = `Unknown action '${name}'.`; break; }
-      const result = JSON.parse(await run[name](step)) as { ok: boolean; message?: string };
-      if (!result.ok) { error = result.message ?? `${name} failed.`; break; }
-      completed += 1;
-    }
-    let shot: { ok: boolean; data?: Record<string, unknown>; message?: string };
-    const latestLive = this.streamBridge.getStats().state === "running" ? this.streamBridge.getLatestFrame() : undefined;
-    if (latestLive && Date.now() - latestLive.capturedAtMs < 400) {
-      if (typeof latestLive.originX === "number" && typeof latestLive.originY === "number" && typeof latestLive.scale === "number") {
-        this.lastFrame = { frameId: latestLive.frameId !== undefined ? String(latestLive.frameId) : undefined, monitorId: latestLive.monitorId ?? null, originX: latestLive.originX, originY: latestLive.originY, scale: latestLive.scale, width: latestLive.width, height: latestLive.height };
+      if (name === "wait") {
+        await this.wait(step, signal);
+        completed += 1;
+        continue;
       }
-      shot = { ok: true, data: { frame_id: latestLive.frameId, monitor_id: latestLive.monitorId, origin_x: latestLive.originX, origin_y: latestLive.originY, scale: latestLive.scale, width: latestLive.width, height: latestLive.height, screenshot: latestLive.dataB64 } };
-    } else {
-      if (!signal?.aborted) await new Promise((resolve) => setTimeout(resolve, 300));
-      const shotArgs: Record<string, unknown> = typeof args.monitor_id === "string" && args.monitor_id.trim()
-        ? { monitor_id: args.monitor_id.trim() }
-        : this.lastFrame?.monitorId
-          ? { monitor_id: this.lastFrame.monitorId }
-          : {};
-      shot = JSON.parse(await this.screenshot(shotArgs)) as { ok: boolean; data?: Record<string, unknown>; message?: string };
+      if (!inputs.includes(name)) { error = `Unknown action '${name}'.`; break; }
+      const result = JSON.parse(await this.guarded(name as ComputerInputAction, { ...monitor, ...step }, signal)) as { data?: Record<string, unknown> };
+      if (result.data?.executed === true) completed += 1;
+      return JSON.stringify({
+        ...result,
+        data: {
+          ...result.data,
+          completed,
+          total: steps.length,
+          ...(completed < steps.length ? { remaining: "Later steps were NOT run. Check this screenshot first, then send the next action." } : {}),
+        },
+      });
     }
+    const shot = await this.capture(this.view?.args ?? monitor);
     return this.ok(
       { ...(shot.data ?? {}), completed, total: steps.length, ...(error ? { error } : {}), ...(shot.ok ? {} : { screenshotError: shot.message }) },
       { tier: 2 },

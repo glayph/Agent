@@ -592,6 +592,11 @@ interface RunningToolEntry {
   interrupted: boolean;
 }
 
+const DESKTOP_INPUT_TOOLS = new Set([
+  "computer_actions", "computer_launch", "computer_focus", "computer_click_at", "computer_move",
+  "computer_drag", "computer_scroll", "computer_type", "computer_hotkey", "computer_invoke", "computer_set_text",
+]);
+
 export class AgentEngine {
   /**
    * Messages the user sent while a run was in flight. They are delivered to the
@@ -2262,8 +2267,18 @@ export class AgentEngine {
     const maxParallel = Number.isSafeInteger(configuredParallel) && configuredParallel > 0 ? configuredParallel : defaultParallel;
     let budgetHit: string | undefined;
     let index = 0;
+    // One desktop input per model response: the next one must be chosen after seeing its result.
+    let desktopInputUsed = false;
     while (index < calls.length) {
       if (state.signal.aborted) return budgetHit;
+      if (DESKTOP_INPUT_TOOLS.has(calls[index].function.name)) {
+        if (desktopInputUsed) {
+          this.answerSkippedCall(state, calls[index], turn, "Not executed: look at the screenshot from the previous computer action first, then decide this one.", tools);
+          index += 1;
+          continue;
+        }
+        desktopInputUsed = true;
+      }
       if (this.steerInboxes.get(state.runId)?.length) {
         this.answerSkippedCall(state, calls[index], turn, "Deferred because a new user message arrived. Reassess whether this operation is still needed before running it.", tools);
         index += 1;

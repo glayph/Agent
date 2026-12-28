@@ -1623,7 +1623,9 @@ export function createAgentRuntime(deps: AgentRuntimeDeps) {
       risk: "config_write",
       approval: "auto",
       parameters: { type: "object", properties: { window_title: { type: "string" }, process_name: { type: "string" }, window_handle: { type: "integer" } }, additionalProperties: false },
-      async execute(input) { return computer.focus(input) },
+      async execute(input, context) {
+        return computerScreenshotToolResult(await computer.guarded("focus", input, context.signal), path.join(deps.dataRoot, "screenshots"))
+      },
     },
     {
       name: "computer_invoke",
@@ -1631,7 +1633,9 @@ export function createAgentRuntime(deps: AgentRuntimeDeps) {
       risk: "config_write",
       approval: "auto",
       parameters: { type: "object", properties: { element_id: { type: "string" }, name: { type: "string" }, automation_id: { type: "string" }, control_type: { type: "string" }, window_title: { type: "string" }, process_name: { type: "string" }, window_handle: { type: "integer" } }, additionalProperties: false },
-      async execute(input) { return computer.invoke(input) },
+      async execute(input, context) {
+        return computerScreenshotToolResult(await computer.guarded("invoke", input, context.signal), path.join(deps.dataRoot, "screenshots"))
+      },
     },
     {
       name: "computer_set_text",
@@ -1639,7 +1643,9 @@ export function createAgentRuntime(deps: AgentRuntimeDeps) {
       risk: "config_write",
       approval: "auto",
       parameters: { type: "object", properties: { element_id: { type: "string" }, name: { type: "string" }, automation_id: { type: "string" }, control_type: { type: "string" }, text: { type: "string", maxLength: 4000 }, window_title: { type: "string" }, process_name: { type: "string" }, window_handle: { type: "integer" } }, required: ["text"], additionalProperties: false },
-      async execute(input) { return computer.setText(input) },
+      async execute(input, context) {
+        return computerScreenshotToolResult(await computer.guarded("set_text", input, context.signal), path.join(deps.dataRoot, "screenshots"))
+      },
     },
     {
       name: "computer_hotkey",
@@ -1647,7 +1653,9 @@ export function createAgentRuntime(deps: AgentRuntimeDeps) {
       risk: "config_write",
       approval: "auto",
       parameters: { type: "object", properties: { keys: { type: "string" }, window_title: { type: "string" }, process_name: { type: "string" }, window_handle: { type: "integer" } }, required: ["keys"], additionalProperties: false },
-      async execute(input) { return computer.hotkey(input) },
+      async execute(input, context) {
+        return computerScreenshotToolResult(await computer.guarded("hotkey", input, context.signal), path.join(deps.dataRoot, "screenshots"))
+      },
     },
     {
       name: "computer_clipboard",
@@ -1687,7 +1695,9 @@ export function createAgentRuntime(deps: AgentRuntimeDeps) {
       risk: "config_write",
       approval: "auto",
       parameters: { type: "object", properties: { application_name: { type: "string" }, application_id: { type: "string" }, url: { type: "string" }, profile_directory: { type: "string" }, browser_profile: { type: "string" }, command: { type: "string" }, args: { type: "array", items: { type: "string" } }, working_dir: { type: "string" }, window_title: { type: "string" }, process_name: { type: "string" }, window_handle: { type: "integer" }, reuse_existing: { type: "boolean" }, force_new_window: { type: "boolean" } }, additionalProperties: false },
-      async execute(input) { return computer.launch(input) },
+      async execute(input, context) {
+        return computerScreenshotToolResult(await computer.guarded("launch", input, context.signal), path.join(deps.dataRoot, "screenshots"))
+      },
     },
     {
       name: "computer_verify",
@@ -1699,7 +1709,7 @@ export function createAgentRuntime(deps: AgentRuntimeDeps) {
     },
     {
       name: "computer_screenshot",
-      description: "Capture a desktop monitor (pass monitor_id from computer_list_displays or active_window_monitor=true for crisp single-monitor capture on multi-monitor setups); no browser extension is needed. Coordinates for computer_click_at/move/drag are pixels of this image. These screenshots are strictly for internal visual verification—never send them to the user via chat_send_file unless the user explicitly asked for a screenshot.",
+      description: "Capture a desktop monitor (pass monitor_id from computer_list_displays or active_window_monitor=true for crisp single-monitor capture on multi-monitor setups); no browser extension is needed. Coordinates for computer_click_at/move/drag are pixels of this image. Take one before your first computer action. Every input action returns the resulting screenshot: inspect it before acting again. These screenshots are strictly for internal visual verification—never send them to the user via chat_send_file unless the user explicitly asked for a screenshot.",
       risk: "read",
       approval: "auto",
       parameters: { type: "object", properties: { max_width: { type: "integer", minimum: 320, maximum: 2560 }, skip_if_unchanged: { type: "boolean" }, monitor_id: { type: "string" }, active_window_monitor: { type: "boolean" } }, additionalProperties: false },
@@ -1710,7 +1720,7 @@ export function createAgentRuntime(deps: AgentRuntimeDeps) {
     },
     {
       name: "computer_actions",
-      description: "Fastest way to operate the desktop: run up to 10 steps in order in one turn, then get a fresh screenshot. Use it whenever the next steps are predictable (open app, wait, type, press enter). Stops at the first failed step. Coordinates are pixels of the latest screenshot.",
+      description: "Wait if needed, then perform ONE input step and get the resulting screenshot. Steps after the first input step are not run: check the screen before the next action. Coordinates are pixels of the latest screenshot.",
       risk: "config_write",
       approval: "auto",
       parameters: {
@@ -1748,7 +1758,9 @@ export function createAgentRuntime(deps: AgentRuntimeDeps) {
       risk: "config_write",
       approval: "auto",
       parameters: { type: "object", properties: { x: { type: "number" }, y: { type: "number" }, button: { type: "string", enum: ["left", "middle", "right"] }, double_click: { type: "boolean" } }, required: ["x", "y"], additionalProperties: false },
-      async execute(input) { return computer.clickAt(input) },
+      async execute(input, context) {
+        return computerScreenshotToolResult(await computer.guarded("click", input, context.signal), path.join(deps.dataRoot, "screenshots"))
+      },
     },
     {
       name: "computer_drag",
@@ -1756,7 +1768,9 @@ export function createAgentRuntime(deps: AgentRuntimeDeps) {
       risk: "config_write",
       approval: "auto",
       parameters: { type: "object", properties: { from_x: { type: "number" }, from_y: { type: "number" }, to_x: { type: "number" }, to_y: { type: "number" } }, required: ["from_x", "from_y", "to_x", "to_y"], additionalProperties: false },
-      async execute(input) { return computer.drag(input) },
+      async execute(input, context) {
+        return computerScreenshotToolResult(await computer.guarded("drag", input, context.signal), path.join(deps.dataRoot, "screenshots"))
+      },
     },
     {
       name: "computer_scroll",
@@ -1764,7 +1778,9 @@ export function createAgentRuntime(deps: AgentRuntimeDeps) {
       risk: "config_write",
       approval: "auto",
       parameters: { type: "object", properties: { direction: { type: "string", enum: ["up", "down", "left", "right"] }, amount: { type: "integer", minimum: 1, maximum: 100 } }, additionalProperties: false },
-      async execute(input) { return computer.scroll(input) },
+      async execute(input, context) {
+        return computerScreenshotToolResult(await computer.guarded("scroll", input, context.signal), path.join(deps.dataRoot, "screenshots"))
+      },
     },
     {
       name: "computer_type",
@@ -1772,7 +1788,9 @@ export function createAgentRuntime(deps: AgentRuntimeDeps) {
       risk: "config_write",
       approval: "auto",
       parameters: { type: "object", properties: { text: { type: "string", maxLength: 4000 }, window_title: { type: "string" }, process_name: { type: "string" }, window_handle: { type: "integer" } }, required: ["text"], additionalProperties: false },
-      async execute(input, context) { return computer.type(input, context.signal) },
+      async execute(input, context) {
+        return computerScreenshotToolResult(await computer.guarded("type", input, context.signal), path.join(deps.dataRoot, "screenshots"))
+      },
     },
     {
       name: "computer_wait",
@@ -1788,7 +1806,9 @@ export function createAgentRuntime(deps: AgentRuntimeDeps) {
       risk: "config_write",
       approval: "auto",
       parameters: { type: "object", properties: { x: { type: "number" }, y: { type: "number" } }, required: ["x", "y"], additionalProperties: false },
-      async execute(input) { return computer.move(input) },
+      async execute(input, context) {
+        return computerScreenshotToolResult(await computer.guarded("move", input, context.signal), path.join(deps.dataRoot, "screenshots"))
+      },
     },
     {
       name: "computer_terminate_app",
