@@ -141,6 +141,16 @@ async fn handle_request(state: &Arc<DaemonState>, req: RpcRequest) -> (Option<Rp
                 false,
             )
         }
+        // No OS input backend exists yet: report failure instead of pretending the action happened.
+        "input.click" | "click" | "click_at" | "input.move" | "move" | "input.drag" | "drag" | "input.scroll" | "scroll"
+        | "input.type_text" | "type_text" | "type" | "input.key_combo" | "hotkey" => (
+            Some(RpcResponse::err(
+                id,
+                ERR_PERMISSION_DENIED,
+                "miki-desk scaffold: native input is not implemented.".to_string(),
+            )),
+            false,
+        ),
         "input.click" | "click" | "click_at" => {
             if let Some(err) = check_safety(&id) {
                 return (Some(err), false);

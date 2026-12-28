@@ -1,0 +1,308 @@
+/**
+ * Built-in Windows desktop backend. Speaks the same line-delimited JSON-RPC as miki-desk,
+ * using only Windows PowerShell 5.1 and .NET (no extension, no native build).
+ * The script must stay ASCII and free of backticks and "${" because it lives in String.raw.
+ */
+export const WIN_DESK_SCRIPT = String.raw`
+$ErrorActionPreference = 'Stop'
+
+Add-Type -TypeDefinition @'
+using System;
+using System.Text;
+using System.Collections.Generic;
+using System.Runtime.InteropServices;
+public static class MikiWin {
+  [StructLayout(LayoutKind.Sequential)] public struct MOUSEINPUT { public int dx; public int dy; public int mouseData; public uint dwFlags; public uint time; public IntPtr extra; }
+  [StructLayout(LayoutKind.Sequential)] public struct KEYBDINPUT { public ushort wVk; public ushort wScan; public uint dwFlags; public uint time; public IntPtr extra; }
+  [StructLayout(LayoutKind.Explicit)] public struct UNION { [FieldOffset(0)] public MOUSEINPUT mi; [FieldOffset(0)] public KEYBDINPUT ki; }
+  [StructLayout(LayoutKind.Sequential)] public struct INPUT { public uint type; public UNION u; }
+  [StructLayout(LayoutKind.Sequential)] public struct RECT { public int Left, Top, Right, Bottom; }
+  public delegate bool EnumProc(IntPtr h, IntPtr l);
+  [DllImport("user32.dll", SetLastError=true)] static extern uint SendInput(uint n, INPUT[] i, int size);
+  [DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y);
+  [DllImport("user32.dll")] public static extern bool SetProcessDPIAware();
+  [DllImport("user32.dll")] public static extern int GetSystemMetrics(int i);
+  [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
+  [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr h);
+  [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr h, int c);
+  [DllImport("user32.dll")] public static extern bool IsIconic(IntPtr h);
+  [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr h);
+  [DllImport("user32.dll")] public static extern bool EnumWindows(EnumProc p, IntPtr l);
+  [DllImport("user32.dll", CharSet=CharSet.Unicode)] static extern int GetWindowText(IntPtr h, StringBuilder s, int n);
+  [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr h, out uint pid);
+  [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr h, out RECT r);
+  [DllImport("user32.dll", CharSet=CharSet.Unicode)] public static extern short VkKeyScan(char c);
+
+  static void Send(INPUT i) {
+    if (SendInput(1, new INPUT[] { i }, Marshal.SizeOf(typeof(INPUT))) != 1)
+      throw new Exception("Windows rejected the input (elevated window, UAC prompt or locked screen).");
+  }
+  public static void Mouse(uint flags, int data) { INPUT i = new INPUT(); i.type = 0; i.u.mi.dwFlags = flags; i.u.mi.mouseData = data; Send(i); }
+  public static void Key(ushort vk, bool up) {
+    INPUT i = new INPUT(); i.type = 1; i.u.ki.wVk = vk;
+    uint f = up ? 2u : 0u;
+    if ((vk >= 0x21 && vk <= 0x2E) || vk == 0x5B) f |= 1u;
+    i.u.ki.dwFlags = f; Send(i);
+  }
+  public static void Unicode(char c) {
+    INPUT i = new INPUT(); i.type = 1; i.u.ki.wScan = c; i.u.ki.dwFlags = 4u; Send(i);
+    i.u.ki.dwFlags = 6u; Send(i);
+  }
+  public static string Title(IntPtr h) { StringBuilder s = new StringBuilder(512); GetWindowText(h, s, 512); return s.ToString(); }
+  public static List<IntPtr> Windows() {
+    List<IntPtr> l = new List<IntPtr>();
+    EnumWindows(delegate(IntPtr h, IntPtr p) { if (IsWindowVisible(h) && Title(h).Length > 0) l.Add(h); return true; }, IntPtr.Zero);
+    return l;
+  }
+}
+'@
+
+[void][MikiWin]::SetProcessDPIAware()
+$script:scale = 0.0
+$script:elements = @{}
+$script:lastShot = ''
+$script:assemblies = $false
+
+function Load-Assemblies {
+  if ($script:assemblies) { return }
+  Add-Type -AssemblyName System.Drawing, System.Windows.Forms, UIAutomationClient, UIAutomationTypes
+  $script:assemblies = $true
+}
+function Screen-Width { [MikiWin]::GetSystemMetrics(0) }
+function Screen-Height { [MikiWin]::GetSystemMetrics(1) }
+# Every coordinate crossing the RPC boundary is in screenshot pixels.
+function Get-Scale { if ($script:scale -le 0) { $script:scale = [Math]::Min(1.0, 1280.0 / (Screen-Width)) }; $script:scale }
+function To-Screen($v) { [int][Math]::Round([double]$v / (Get-Scale)) }
+function To-Shot($v) { [int][Math]::Round([double]$v * (Get-Scale)) }
+
+function Move-To($x, $y) { [void][MikiWin]::SetCursorPos((To-Screen $x), (To-Screen $y)); Start-Sleep -Milliseconds 30 }
+function Button-Flags($b) { switch ($b) { 'right' { 8, 16 } 'middle' { 32, 64 } default { 2, 4 } } }
+
+function Get-Vk($name) {
+  $map = @{ ctrl=0x11; control=0x11; alt=0x12; shift=0x10; win=0x5B; windows=0x5B; meta=0x5B; super=0x5B; cmd=0x5B; command=0x5B
+    enter=0x0D; return=0x0D; tab=0x09; esc=0x1B; escape=0x1B; space=0x20; backspace=0x08; delete=0x2E; del=0x2E; insert=0x2D
+    home=0x24; end=0x23; pageup=0x21; pagedown=0x22; left=0x25; up=0x26; right=0x27; down=0x28; capslock=0x14; printscreen=0x2C }
+  $k = $name.Trim().ToLower()
+  if ($map.ContainsKey($k)) { return $map[$k] }
+  if ($k -match '^f([1-9]|1[0-9]|2[0-4])$') { return 0x6F + [int]$Matches[1] }
+  if ($k.Length -eq 1) { $s = [MikiWin]::VkKeyScan($k[0]); if ($s -ne -1) { return ($s -band 0xFF) } }
+  throw "Unknown key: $name"
+}
+function Send-Combo($keys) {
+  $vks = @($keys -split '\+' | Where-Object { $_.Trim() } | ForEach-Object { Get-Vk $_ })
+  if ($vks.Count -eq 0) { throw 'Hotkey cannot be empty.' }
+  $down = @()
+  try { foreach ($v in $vks) { [MikiWin]::Key($v, $false); $down = @($v) + $down } }
+  finally { foreach ($v in $down) { [MikiWin]::Key($v, $true) } }
+}
+function Send-Text($text) {
+  foreach ($c in $text.Replace([string][char]13, '').ToCharArray()) {
+    if ([int]$c -eq 10) { Send-Combo 'enter' }
+    elseif ([int]$c -eq 9) { Send-Combo 'tab' }
+    else { [MikiWin]::Unicode($c) }
+    Start-Sleep -Milliseconds 4
+  }
+}
+
+function Window-Info($h) {
+  $procId = [uint32]0
+  [void][MikiWin]::GetWindowThreadProcessId($h, [ref]$procId)
+  $r = New-Object MikiWin+RECT
+  [void][MikiWin]::GetWindowRect($h, [ref]$r)
+  $name = ''
+  try { $name = (Get-Process -Id $procId).ProcessName } catch {}
+  @{ window_handle = $h.ToInt64(); title = [MikiWin]::Title($h); process_name = $name; pid = [int]$procId
+     bounds = @{ x = (To-Shot $r.Left); y = (To-Shot $r.Top); width = (To-Shot ($r.Right - $r.Left)); height = (To-Shot ($r.Bottom - $r.Top)) } }
+}
+function Find-Window($p) {
+  $handle = $p.window_handle; if (-not $handle) { $handle = $p.windowHandle }
+  $title = $p.window_title; if (-not $title) { $title = $p.windowTitle }
+  $proc = $p.process_name; if (-not $proc) { $proc = $p.processName }
+  if ($p.window_handle) { return [IntPtr][long]$handle }
+  if (-not $title -and -not $proc) { return $null }
+  foreach ($h in [MikiWin]::Windows()) {
+    $i = Window-Info $h
+    if ($title -and $i.title.IndexOf([string]$title, [StringComparison]::OrdinalIgnoreCase) -lt 0) { continue }
+    if ($proc -and $i.process_name -ne ([string]$proc -replace '\.exe$', '')) { continue }
+    return $h
+  }
+  throw "Window not found: $title $proc"
+}
+function Focus-Window($h) {
+  if ([MikiWin]::IsIconic($h)) { [void][MikiWin]::ShowWindow($h, 9) }
+  [MikiWin]::Key(0x12, $false); [void][MikiWin]::SetForegroundWindow($h); [MikiWin]::Key(0x12, $true)
+  Start-Sleep -Milliseconds 120
+  if ([MikiWin]::GetForegroundWindow() -ne $h) { throw 'Windows did not allow the window to be focused.' }
+}
+function Focus-IfRequested($p) { $h = Find-Window $p; if ($h) { Focus-Window $h } }
+
+function Capture($p) {
+  Load-Assemblies
+  $w = Screen-Width; $h = Screen-Height
+  $max = 1280; if ($p.max_width) { $max = [int]$p.max_width }
+  $script:scale = [Math]::Min(1.0, [double]$max / $w)
+  $full = New-Object System.Drawing.Bitmap $w, $h
+  $g = [System.Drawing.Graphics]::FromImage($full)
+  try { $g.CopyFromScreen(0, 0, 0, 0, $full.Size) } finally { $g.Dispose() }
+  $small = New-Object System.Drawing.Bitmap $full, (To-Shot $w), (To-Shot $h)
+  $ms = New-Object System.IO.MemoryStream
+  try { $small.Save($ms, [System.Drawing.Imaging.ImageFormat]::Png); $b64 = [Convert]::ToBase64String($ms.ToArray()) }
+  finally { $ms.Dispose(); $small.Dispose(); $full.Dispose() }
+  $out = @{ width = (To-Shot $w); height = (To-Shot $h); bytes = $b64.Length }
+  if ($p.skip_if_unchanged -and $b64 -eq $script:lastShot) { $out.unchanged = $true } else { $out.screenshot = $b64 }
+  $script:lastShot = $b64
+  $out
+}
+
+function Observe($p) {
+  Load-Assemblies
+  $h = Find-Window $p; if (-not $h) { $h = [MikiWin]::GetForegroundWindow() }
+  $info = Window-Info $h
+  $max = 150; if ($p.max_elements) { $max = [int]$p.max_elements }
+  $walker = [System.Windows.Automation.TreeWalker]::ControlViewWalker
+  $queue = New-Object System.Collections.Queue
+  $queue.Enqueue([System.Windows.Automation.AutomationElement]::FromHandle($h))
+  $script:elements = @{}
+  $list = New-Object System.Collections.ArrayList
+  $seen = 0
+  while ($queue.Count -gt 0 -and $list.Count -lt $max -and $seen -lt 2000) {
+    $el = $queue.Dequeue(); $seen++
+    try {
+      $c = $el.Current; $r = $c.BoundingRectangle
+      $type = $c.ControlType.ProgrammaticName -replace '^ControlType\.', ''
+      $match = -not $p.query -or ([string]$c.Name).IndexOf([string]$p.query, [StringComparison]::OrdinalIgnoreCase) -ge 0
+      if ($match -and -not $r.IsEmpty -and -not $c.IsOffscreen) {
+        $id = 'el_' + ($list.Count + 1)
+        $script:elements[$id] = $el
+        [void]$list.Add(@{ element_id = $id; name = [string]$c.Name; control_type = $type; automation_id = [string]$c.AutomationId
+          window_title = $info.title; process_name = $info.process_name; pid = $info.pid
+          bounds = @{ x = (To-Shot $r.X); y = (To-Shot $r.Y); width = (To-Shot $r.Width); height = (To-Shot $r.Height) } })
+      }
+      $child = $walker.GetFirstChild($el)
+      while ($child) { $queue.Enqueue($child); $child = $walker.GetNextSibling($child) }
+    } catch {}
+  }
+  @{ window_title = $info.title; elements = @($list.ToArray()); count = $list.Count }
+}
+
+function Find-Element($p) {
+  $id = $p.elementId; if (-not $id) { $id = $p.element_id }
+  if ($id) {
+    if ($script:elements.ContainsKey($id)) { return $script:elements[$id] }
+    throw "Stale element_id $id. Call computer_observe again."
+  }
+  $name = $p.name; $auto = $p.automationId; if (-not $auto) { $auto = $p.automation_id }
+  if (-not $name -and -not $auto) { throw 'element_id, name or automation_id is required.' }
+  [void](Observe ([pscustomobject]@{ window_title = $p.window_title; process_name = $p.process_name; window_handle = $p.window_handle; max_elements = 300 }))
+  foreach ($el in $script:elements.Values) {
+    if ($name -and $el.Current.Name -ne $name) { continue }
+    if ($auto -and $el.Current.AutomationId -ne $auto) { continue }
+    return $el
+  }
+  throw "Element not found: $name $auto"
+}
+function Click-Element($el) {
+  $r = $el.Current.BoundingRectangle
+  if ($r.IsEmpty) { throw 'Element has no on-screen position.' }
+  [void][MikiWin]::SetCursorPos([int]($r.X + $r.Width / 2), [int]($r.Y + $r.Height / 2))
+  [MikiWin]::Mouse(2, 0); [MikiWin]::Mouse(4, 0)
+}
+
+function Invoke-Method($method, $p) {
+  switch ($method) {
+    'health' { return @{ ok = $true; os = 'windows'; display_server = 'win32'; backend = 'powershell' } }
+    'screenshot' { return (Capture $p) }
+    'list_displays' {
+      Load-Assemblies
+      return @{ displays = @([System.Windows.Forms.Screen]::AllScreens | ForEach-Object { @{ name = $_.DeviceName; primary = $_.Primary; x = $_.Bounds.X; y = $_.Bounds.Y; width = $_.Bounds.Width; height = $_.Bounds.Height } }); screenshot_scale = (Get-Scale) }
+    }
+    'move' { Move-To $p.x $p.y; return @{ x = $p.x; y = $p.y } }
+    'click_at' {
+      Move-To $p.x $p.y
+      $f = @(Button-Flags $p.button)
+      $n = 1; if ($p.double_click) { $n = 2 }
+      for ($i = 0; $i -lt $n; $i++) { [MikiWin]::Mouse($f[0], 0); [MikiWin]::Mouse($f[1], 0); Start-Sleep -Milliseconds 60 }
+      return @{ x = $p.x; y = $p.y; clicks = $n }
+    }
+    'drag' {
+      Move-To $p.from_x $p.from_y
+      [MikiWin]::Mouse(2, 0)
+      try {
+        for ($i = 1; $i -le 12; $i++) {
+          Move-To ($p.from_x + ($p.to_x - $p.from_x) * $i / 12) ($p.from_y + ($p.to_y - $p.from_y) * $i / 12)
+          [MikiWin]::Mouse(1, 0)
+        }
+      } finally { [MikiWin]::Mouse(4, 0) }
+      return @{ dragged = $true }
+    }
+    'scroll' {
+      $n = 3; if ($p.amount) { $n = [int]$p.amount }
+      $dir = 'down'; if ($p.direction) { $dir = $p.direction }
+      $delta = 120; if ($dir -eq 'down' -or $dir -eq 'left') { $delta = -120 }
+      $flag = 0x800; if ($dir -eq 'left' -or $dir -eq 'right') { $flag = 0x1000 }
+      for ($i = 0; $i -lt $n; $i++) { [MikiWin]::Mouse($flag, $delta); Start-Sleep -Milliseconds 15 }
+      return @{ direction = $dir; amount = $n }
+    }
+    'type' { Focus-IfRequested $p; Send-Text ([string]$p.text); return @{ chars = ([string]$p.text).Length } }
+    'hotkey' { Focus-IfRequested $p; Send-Combo ([string]$p.keys); return @{ keys = $p.keys } }
+    'list_windows' { $w = @([MikiWin]::Windows() | ForEach-Object { Window-Info $_ }); return @{ windows = $w; count = $w.Count } }
+    'focus' { $h = Find-Window $p; if (-not $h) { throw 'window_title, process_name or window_handle is required.' }; Focus-Window $h; return (Window-Info $h) }
+    'observe' { return (Observe $p) }
+    'invoke' {
+      $el = Find-Element $p
+      $pattern = $null
+      if ($el.TryGetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern, [ref]$pattern)) { $pattern.Invoke() }
+      elseif ($el.TryGetCurrentPattern([System.Windows.Automation.SelectionItemPattern]::Pattern, [ref]$pattern)) { $pattern.Select() }
+      elseif ($el.TryGetCurrentPattern([System.Windows.Automation.TogglePattern]::Pattern, [ref]$pattern)) { $pattern.Toggle() }
+      else { Click-Element $el }
+      return @{ invoked = $el.Current.Name }
+    }
+    'set_text' {
+      $el = Find-Element $p
+      $pattern = $null
+      if ($el.TryGetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern, [ref]$pattern) -and -not $pattern.Current.IsReadOnly) { $pattern.SetValue([string]$p.text) }
+      else { Click-Element $el; Send-Combo 'ctrl+a'; Send-Text ([string]$p.text) }
+      return @{ set = $true }
+    }
+    'clipboard' {
+      Load-Assemblies
+      $action = 'get'; if ($p.action) { $action = $p.action } elseif ($p.text) { $action = 'set' }
+      if ($action -eq 'set') { [System.Windows.Forms.Clipboard]::SetText([string]$p.text); return @{ set = $true } }
+      if ($action -eq 'clear') { [System.Windows.Forms.Clipboard]::Clear(); return @{ cleared = $true } }
+      return @{ text = [System.Windows.Forms.Clipboard]::GetText() }
+    }
+    'launch' {
+      $name = [string]$p.name
+      $app = Get-StartApps | Where-Object { $_.Name -eq $name -or $_.AppID -eq $name } | Select-Object -First 1
+      if (-not $app) { $app = Get-StartApps | Where-Object { $_.Name.IndexOf($name, [StringComparison]::OrdinalIgnoreCase) -ge 0 } | Select-Object -First 1 }
+      if ($app) { Start-Process explorer.exe ('shell:AppsFolder\' + $app.AppID); return @{ launched = $true; name = $app.Name } }
+      Start-Process -FilePath $name
+      return @{ launched = $true; name = $name }
+    }
+    'terminate_app' {
+      if ($p.pid) { Stop-Process -Id ([int]$p.pid) -Force } elseif ($p.process_name) { Stop-Process -Name ([string]$p.process_name -replace '\.exe$', '') -Force } else { throw 'pid or process_name is required.' }
+      return @{ terminated = $true }
+    }
+    'list_processes' { $l = @(Get-Process | Select-Object -First 300 | ForEach-Object { @{ pid = $_.Id; name = $_.ProcessName; title = $_.MainWindowTitle } }); return @{ processes = $l; count = $l.Count } }
+    'get_system_info' { return @{ os = [Environment]::OSVersion.VersionString; machine = [Environment]::MachineName; processors = [Environment]::ProcessorCount; screen_width = (Screen-Width); screen_height = (Screen-Height) } }
+    default { throw "Unknown method: $method" }
+  }
+}
+
+$utf8 = New-Object System.Text.UTF8Encoding $false
+$reader = New-Object System.IO.StreamReader ([Console]::OpenStandardInput()), $utf8
+$writer = New-Object System.IO.StreamWriter ([Console]::OpenStandardOutput()), $utf8
+$writer.AutoFlush = $true
+while ($null -ne ($line = $reader.ReadLine())) {
+  if (-not $line.Trim()) { continue }
+  $req = $null
+  try {
+    $req = $line | ConvertFrom-Json
+    if ($req.method -eq 'shutdown') { break }
+    $reply = @{ jsonrpc = '2.0'; id = $req.id; result = (Invoke-Method $req.method $req.params) }
+  } catch {
+    $reply = @{ jsonrpc = '2.0'; id = $req.id; error = @{ code = -32000; message = $_.Exception.Message } }
+  }
+  $writer.WriteLine((ConvertTo-Json -InputObject $reply -Depth 8 -Compress))
+}
+`;

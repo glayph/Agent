@@ -31,6 +31,8 @@ import {
   isSensitiveWindow,
 } from "./safety-gate.js";
 import { parseTier0Command } from "./tier0-fastpath.js";
+import os from "node:os";
+import { WIN_DESK_SCRIPT } from "./win-desk-script.js";
 
 export {
   detectAccountOrProfilePicker,
@@ -158,6 +160,11 @@ interface PendingRpc {
   timer: NodeJS.Timeout;
 }
 
+/** miki-desk is only a scaffold, so Windows uses the PowerShell backend unless a binary is named explicitly. */
+function usesBuiltInWindowsDesk(): boolean {
+  return process.platform === "win32" && !process.env.MIKI_DESK_BIN;
+}
+
 class PersistentSidecarClient {
   private proc: ChildProcessWithoutNullStreams | undefined;
   private nextId = 1;
@@ -185,11 +192,23 @@ class PersistentSidecarClient {
     this.onSafetyNotification = handler;
   }
 
+  private spawnSidecar(): ChildProcessWithoutNullStreams {
+    if (!usesBuiltInWindowsDesk()) return spawn(this.getSidecarPath(), [], { stdio: ["pipe", "pipe", "pipe"] });
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "miki-desk-"));
+    const script = path.join(dir, "win-desk.ps1");
+    fs.writeFileSync(script, WIN_DESK_SCRIPT, "utf8");
+    return spawn(
+      "powershell.exe",
+      ["-NoLogo", "-NoProfile", "-NonInteractive", "-STA", "-ExecutionPolicy", "Bypass", "-File", script],
+      { stdio: ["pipe", "pipe", "pipe"], windowsHide: true },
+    );
+  }
+
   private ensureStarted(): ChildProcessWithoutNullStreams {
     if (this.proc && !this.proc.killed && this.proc.exitCode === null) return this.proc;
     this.closing = false;
-    const deskBin = this.getSidecarPath();
-    const proc = spawn(deskBin, [], { stdio: ["pipe", "pipe", "pipe"] });
+    const proc = this.spawnSidecar();
+    let stderrTail = "";
     const rl = readline.createInterface({ input: proc.stdout });
 
     rl.on("line", (line) => {
@@ -224,12 +243,14 @@ class PersistentSidecarClient {
 
     proc.on("exit", (code) => {
       this.proc = undefined;
-      if (!this.closing) failAll(`Sidecar exited unexpectedly (code ${code ?? "unknown"}).`);
+      if (!this.closing) failAll(`Sidecar exited unexpectedly (code ${code ?? "unknown"}). ${stderrTail}`.trim());
     });
     proc.stdin.on("error", (err) => {
       failAll(`Sidecar stdin error: ${err.message}`);
     });
-    proc.stderr.resume();
+    proc.stderr.on("data", (chunk) => {
+      stderrTail = (stderrTail + String(chunk)).slice(-600);
+    });
     proc.on("error", (err) => {
       this.proc = undefined;
       failAll(`Sidecar error: ${err.message}`);
@@ -321,7 +342,7 @@ export class ComputerAgent {
     this.sidecar.close();
     let health: Record<string, unknown> | undefined;
     try {
-      health = await this.sidecar.call("health", {}, 4_000);
+      health = await this.sidecar.call("health", {}, 20_000);
     } catch {
       health = undefined;
     }
@@ -349,7 +370,7 @@ export class ComputerAgent {
   async getCapabilities(_args: Record<string, unknown> = {}): Promise<string> {
     let sidecarHealth: Record<string, unknown> | undefined;
     try {
-      sidecarHealth = await this.sidecar.call("health", {}, 4_000);
+      sidecarHealth = await this.sidecar.call("health", {}, 20_000);
     } catch {
       sidecarHealth = undefined;
     }
@@ -491,6 +512,10 @@ export class ComputerAgent {
         return this.ok({ launched: true, command: args.command.trim(), args: cmdArgs }, { tier: 0, elapsedMs: Date.now() - start });
       }
 
+      if (appName && usesBuiltInWindowsDesk()) {
+        return this.ok(await this.sidecar.call("launch", { name: appName }, 20_000), { tier: 1, elapsedMs: Date.now() - start });
+      }
+
       return this.fail(`Could not resolve executable for '${appName || "unknown"}'. Pass command or a supported browser name.`);
     } catch (err) {
       return this.fail(err instanceof Error ? err.message : String(err));
@@ -523,7 +548,7 @@ export class ComputerAgent {
       if (!keys) return this.fail("keys is required.");
       // Fixed Miki v5 bug: only run Windows SendKeys normalizer on win32!
       const normalizedKeys =
-        process.platform === "win32"
+        process.platform === "win32" && !usesBuiltInWindowsDesk()
           ? normalizeHotkeyForSendKeys(keys)
           : process.platform === "linux"
             ? normalizeHotkeyForXdotool(keys)

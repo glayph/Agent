@@ -656,6 +656,8 @@ export function applyRestrictionSwitch(config: Record<string, unknown>): void {
   });
   Object.assign(child(tools, "exec"), { allow_remote: open, enable_deny_patterns: !open });
   Object.assign(child(child(config, "autonomy"), "tool_policy"), { auto_approve_all: open, allow_all_paths: open });
+  // Lifting restrictions must also lift the separate computer-use gate. Restricted mode keeps the user's own choice.
+  if (open) Object.assign(child(child(config, "autonomy"), "tool_policy"), { allow_computer_use: true, allow_browser: true });
   Object.assign(child(config, "files"), {
     execution_enabled: open,
     allow_inherit_environment: open,

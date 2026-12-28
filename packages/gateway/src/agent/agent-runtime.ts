@@ -1699,7 +1699,7 @@ export function createAgentRuntime(deps: AgentRuntimeDeps) {
     },
     {
       name: "computer_screenshot",
-      description: "Capture the primary desktop display. When the configured provider advertises vision input, attach the PNG as visual evidence; otherwise report that visual delivery is unavailable or unverified.",
+      description: "Capture the primary desktop display; no browser extension is needed. Coordinates for computer_click_at/move/drag are pixels of this image. For desktop or browser tasks without a paired extension, use computer_launch, computer_screenshot and the computer_* input tools. When the configured provider advertises vision input, attach the PNG as visual evidence; otherwise report that visual delivery is unavailable or unverified.",
       risk: "read",
       approval: "auto",
       parameters: { type: "object", properties: { max_width: { type: "integer", minimum: 320, maximum: 2560 }, skip_if_unchanged: { type: "boolean" } }, additionalProperties: false },
