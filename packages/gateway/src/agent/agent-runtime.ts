@@ -2626,6 +2626,7 @@ export function createAgentRuntime(deps: AgentRuntimeDeps) {
     onCheckpoint?: (checkpoint: EngineRunCheckpoint) => void | Promise<void>
     allowCloudFallbackForRun?: boolean
   }): Promise<RunResult> {
+    if (input.source === "webchat" || input.source === "cli") await computer.resumeAfterStop()
     if (input.signal?.aborted) throw new Error("Run was cancelled before it could start.")
     // Refresh extension/MCP tools in the background (stale-while-revalidate) so slow or hung
     // external MCP servers never block run registration or steering readiness.

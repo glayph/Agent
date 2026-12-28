@@ -186,6 +186,10 @@ class PersistentSidecarClient {
     return binName;
   }
 
+  get running(): boolean {
+    return Boolean(this.proc && this.proc.exitCode === null);
+  }
+
   private onSafetyNotification?: (params: Record<string, unknown>) => void;
 
   setSafetyHandler(handler: (params: Record<string, unknown>) => void): void {
@@ -353,6 +357,12 @@ export class ComputerAgent {
     });
   }
 
+  /** A new message from the person at this computer lifts an earlier Esc x2 stop. */
+  async resumeAfterStop(): Promise<void> {
+    this.safety.resetForNewRun();
+    if (usesBuiltInWindowsDesk() && this.sidecar.running) await this.sidecar.call("safety.resume").catch(() => undefined);
+  }
+
   getSafetyGate(): ComputerSafetyGate {
     return this.safety;
   }
@@ -406,7 +416,7 @@ export class ComputerAgent {
         terminateApp: true,
       },
       safety: {
-        escDoubleTapKillSwitch: true,
+        escDoubleTapKillSwitch: usesBuiltInWindowsDesk(),
         mouseTakeoverDeadbandPx: 12,
         permissionModel: "3-class (allow / auto_bounded / physical_confirm)",
       },

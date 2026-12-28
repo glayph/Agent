@@ -12,6 +12,34 @@ using System.Text;
 using System.Collections.Generic;
 using System.Runtime.InteropServices;
 public static class MikiWin {
+  [StructLayout(LayoutKind.Sequential)] public struct POINT { public int X, Y; }
+  [DllImport("user32.dll")] static extern short GetAsyncKeyState(int vk);
+  [DllImport("user32.dll")] static extern bool GetCursorPos(out POINT p);
+  public static volatile bool Killed;
+  static long lastEsc, syntheticEsc, humanUntil, lastAgent, lastMove;
+  static int expectX, expectY; static bool escDown; static System.Threading.Timer timer;
+  static long Now() { return DateTime.UtcNow.Ticks / 10000; }
+  public static void Watch() { timer = new System.Threading.Timer(delegate { Poll(); }, null, 0, 20); }
+  static void Poll() {
+    long now = Now();
+    bool down = (GetAsyncKeyState(0x1B) & 0x8000) != 0;
+    if (down && !escDown && now - syntheticEsc > 200) { if (now - lastEsc <= 1000) Killed = true; lastEsc = now; }
+    escDown = down;
+    POINT p;
+    if (now - lastAgent < 30000 && now - lastMove > 200 && GetCursorPos(out p) && (Math.Abs(p.X - expectX) > 12 || Math.Abs(p.Y - expectY) > 12)) {
+      humanUntil = now + 5000; expectX = p.X; expectY = p.Y;
+    }
+  }
+  public static void Guard() {
+    if (Killed) throw new Exception("Stopped by the user (Esc pressed twice). Do not retry or use another tool to continue; ask the user.");
+    if (Now() < humanUntil) throw new Exception("The user is moving the mouse. Wait, take a new screenshot, then continue only if still appropriate.");
+  }
+  public static void Resume() { Killed = false; humanUntil = 0; lastAgent = 0; }
+  public static void MoveCursor(int x, int y) {
+    Guard(); lastMove = Now(); expectX = x; expectY = y; SetCursorPos(x, y);
+    POINT p; if (GetCursorPos(out p)) { expectX = p.X; expectY = p.Y; }
+    lastMove = Now(); lastAgent = lastMove;
+  }
   [StructLayout(LayoutKind.Sequential)] public struct MOUSEINPUT { public int dx; public int dy; public int mouseData; public uint dwFlags; public uint time; public IntPtr extra; }
   [StructLayout(LayoutKind.Sequential)] public struct KEYBDINPUT { public ushort wVk; public ushort wScan; public uint dwFlags; public uint time; public IntPtr extra; }
   [StructLayout(LayoutKind.Explicit)] public struct UNION { [FieldOffset(0)] public MOUSEINPUT mi; [FieldOffset(0)] public KEYBDINPUT ki; }
@@ -37,14 +65,17 @@ public static class MikiWin {
     if (SendInput(1, new INPUT[] { i }, Marshal.SizeOf(typeof(INPUT))) != 1)
       throw new Exception("Windows rejected the input (elevated window, UAC prompt or locked screen).");
   }
-  public static void Mouse(uint flags, int data) { INPUT i = new INPUT(); i.type = 0; i.u.mi.dwFlags = flags; i.u.mi.mouseData = data; Send(i); }
+  public static void Mouse(uint flags, int data) { if (flags != 4u && flags != 16u && flags != 64u) Guard(); INPUT i = new INPUT(); i.type = 0; i.u.mi.dwFlags = flags; i.u.mi.mouseData = data; Send(i); }
   public static void Key(ushort vk, bool up) {
+    if (!up) Guard();
+    if (vk == 0x1B) syntheticEsc = Now();
     INPUT i = new INPUT(); i.type = 1; i.u.ki.wVk = vk;
     uint f = up ? 2u : 0u;
     if ((vk >= 0x21 && vk <= 0x2E) || vk == 0x5B) f |= 1u;
     i.u.ki.dwFlags = f; Send(i);
   }
   public static void Unicode(char c) {
+    Guard();
     INPUT i = new INPUT(); i.type = 1; i.u.ki.wScan = c; i.u.ki.dwFlags = 4u; Send(i);
     i.u.ki.dwFlags = 6u; Send(i);
   }
@@ -58,6 +89,7 @@ public static class MikiWin {
 '@
 
 [void][MikiWin]::SetProcessDPIAware()
+[MikiWin]::Watch()
 $script:scale = 0.0
 $script:elements = @{}
 $script:lastShot = ''
@@ -75,7 +107,7 @@ function Get-Scale { if ($script:scale -le 0) { $script:scale = [Math]::Min(1.0,
 function To-Screen($v) { [int][Math]::Round([double]$v / (Get-Scale)) }
 function To-Shot($v) { [int][Math]::Round([double]$v * (Get-Scale)) }
 
-function Move-To($x, $y) { [void][MikiWin]::SetCursorPos((To-Screen $x), (To-Screen $y)); Start-Sleep -Milliseconds 30 }
+function Move-To($x, $y) { [MikiWin]::MoveCursor((To-Screen $x), (To-Screen $y)); Start-Sleep -Milliseconds 30 }
 function Button-Flags($b) { switch ($b) { 'right' { 8, 16 } 'middle' { 32, 64 } default { 2, 4 } } }
 
 function Get-Vk($name) {
@@ -204,12 +236,14 @@ function Find-Element($p) {
 function Click-Element($el) {
   $r = $el.Current.BoundingRectangle
   if ($r.IsEmpty) { throw 'Element has no on-screen position.' }
-  [void][MikiWin]::SetCursorPos([int]($r.X + $r.Width / 2), [int]($r.Y + $r.Height / 2))
+  [MikiWin]::MoveCursor([int]($r.X + $r.Width / 2), [int]($r.Y + $r.Height / 2))
   [MikiWin]::Mouse(2, 0); [MikiWin]::Mouse(4, 0)
 }
 
 function Invoke-Method($method, $p) {
+  if (@('invoke', 'set_text', 'focus', 'launch', 'terminate_app', 'clipboard') -contains $method) { [MikiWin]::Guard() }
   switch ($method) {
+    'safety.resume' { [MikiWin]::Resume(); return @{ resumed = $true } }
     'health' { return @{ ok = $true; os = 'windows'; display_server = 'win32'; backend = 'powershell' } }
     'screenshot' { return (Capture $p) }
     'list_displays' {
