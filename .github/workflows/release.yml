@@ -1,8 +1,13 @@
 name: Release
 
-# One release per version, tagged vX.Y.Z, with the offline packages.
+# A new semantic version in the root manifest creates one cross-platform offline release.
+# Manual dispatch remains available for rebuilding a selected source ref.
 
 on:
+  push:
+    branches: [main]
+    paths:
+      - "package.json"
   workflow_dispatch:
     inputs:
       version:
@@ -27,28 +32,50 @@ jobs:
       contents: read
     outputs:
       version: ${{ steps.v.outputs.version }}
+      enabled: ${{ steps.v.outputs.enabled }}
+      source_ref: ${{ steps.v.outputs.source_ref }}
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: ${{ inputs.source_ref }}
+          ref: ${{ inputs.source_ref || github.sha }}
+          fetch-depth: 0
       - id: v
         shell: bash
         env:
+          EVENT_NAME: ${{ github.event_name }}
           INPUT_VERSION: ${{ inputs.version }}
+          INPUT_SOURCE_REF: ${{ inputs.source_ref }}
+          GITHUB_SHA: ${{ github.sha }}
         run: |
           set -euo pipefail
           version="${INPUT_VERSION#v}"
           [ -n "$version" ] || version="$(node -p "require('./package.json').version")"
           echo "$version" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$' || { echo "::error::Invalid version: $version"; exit 1; }
+
+          if [[ "$EVENT_NAME" == "push" ]]; then
+            previous_version="$(git show "${GITHUB_SHA}^:package.json" | node -p "JSON.parse(require('fs').readFileSync(0, 'utf8')).version")"
+            if [[ "$previous_version" == "$version" ]]; then
+              echo "enabled=false" >> "$GITHUB_OUTPUT"
+              echo "version=$version" >> "$GITHUB_OUTPUT"
+              echo "source_ref=$GITHUB_SHA" >> "$GITHUB_OUTPUT"
+              echo "No version change detected; release skipped."
+              exit 0
+            fi
+          fi
+
+          source_ref="${INPUT_SOURCE_REF:-$GITHUB_SHA}"
+          echo "enabled=true" >> "$GITHUB_OUTPUT"
           echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "source_ref=$source_ref" >> "$GITHUB_OUTPUT"
+          echo "Preparing Agent Miki v$version from $source_ref."
 
   offline:
     name: Offline packages
     needs: prepare
+    if: needs.prepare.outputs.enabled == 'true'
     uses: ./.github/workflows/release-offline-cross-platform.yml
     with:
       release_tag: v${{ needs.prepare.outputs.version }}
-      source_ref: ${{ inputs.source_ref }}
+      source_ref: ${{ needs.prepare.outputs.source_ref }}
     permissions:
       contents: write
-

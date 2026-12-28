@@ -51,7 +51,10 @@ jobs:
 
       - name: Build and verify
         env:
-          MIKI_VERIFY_SKIP_BACKEND_TESTS: ${{ matrix.platform == 'windows-x64' && '1' || '0' }}
+          # Curated regression tests run in ci.yml; keep this matrix focused on
+          # static audits, typechecks, cross-platform builds, and native bindings.
+          MIKI_VERIFY_SKIP_LINT: "1"
+          MIKI_VERIFY_SKIP_TESTS: "1"
         run: node scripts/build-local.mjs --ci
 
       - name: Verify @miki/sqlite (node:sqlite) binding
