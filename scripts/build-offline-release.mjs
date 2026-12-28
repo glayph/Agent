@@ -575,7 +575,8 @@ function stageNodeRuntime() {
 
 function stageNotices() {
   const licensesDir = path.join(stageDir, "licenses");
-  const notices = `# Agent Miki ${isWindows ? "Windows x64" : "Linux x64"} offline release notices
+  const platformLabel = isWindows ? "Windows x64" : `Linux ${process.arch === "arm64" ? "ARM64" : "x64"}`;
+  const notices = `# Agent Miki ${platformLabel} offline release notices
 
 This package ships the following third-party artifacts. Their licenses are included in the \`licenses/\` directory and remain separate from the Agent Miki MIT license.
 
@@ -677,60 +678,91 @@ function writePackageMetadata(productionPackages) {
 }
 
 function writeReadme() {
-  const platformLabel = isWindows ? "Windows x64" : "Linux x64";
-  const extractedInstallMessage = isWindows
-    ? "Extract the archive with Windows Explorer or 7-Zip, open PowerShell in the extracted directory, and run the embedded Node launcher directly."
-    : `The companion ${releaseName}.tar.gz archive can be extracted anywhere and run without npm.`;
-  const extractedCommands = isWindows
-    ? `& .\\\\install-offline.ps1
-& .\\\\runtime\\\\node\\\\bin\\\\node.exe .\\\\bin\\\\miki-offline.js doctor
-& .\\\\runtime\\\\node\\\\bin\\\\node.exe .\\\\bin\\\\miki-offline.js start`
-    : `tar -xzf ${releaseName}.tar.gz
-cd ${releaseName}
-./install-offline.sh
-./runtime/node/bin/node ./bin/miki-offline.js doctor
-./runtime/node/bin/node ./bin/miki-offline.js start`;
+  const architectureLabel = process.arch === "arm64" ? "ARM64" : "x64";
+  const platformLabel = isWindows ? "Windows x64" : "Linux " + architectureLabel;
+  const archiveFileName = isWindows
+    ? "Agent-Miki-Windows-x64-Portable.zip"
+    : "Agent-Miki-Linux-" + architectureLabel + "-Portable.tar.gz";
+  const debFileName = "Agent-Miki-Linux-" + architectureLabel + ".deb";
   const npmInstallCommands = isWindows
-    ? `npm install --offline --ignore-scripts --prefix "$env:LOCALAPPDATA\\\\Miki\\\\npm-install" .\\\\${packageName}-${version}.tgz`
-    : `npm install --offline --ignore-scripts --prefix "$HOME/.local/share/miki/npm-install" \\\n  ./${packageName}-${version}.tgz`;
-  const readme = `# Agent Miki ${version}: ${platformLabel} offline package
-
-This is the **self-contained ${platformLabel} release artifact** for Agent Miki. It contains the production dashboard, gateway, core, memory package, skills catalog, prebundled production Node dependencies, an embedded Node ${nodeVersion} runtime, and the llama.cpp server executable. No answer-model GGUF or voice-to-text runtime/model is bundled; configure a compatible local runtime/model separately or use an approved audio-capable cloud model.
-
-The package is intended for ${isWindows ? "Windows x64" : "Linux x86_64"} systems. The embedded native components still use the host operating system; this is not a virtual machine or a full operating-system image.
-
-## Offline npm installation
-
-Download the matching \`${packageName}-${version}.tgz\` asset, then install it without contacting the registry:
-
-\`\`\`${isWindows ? "powershell" : "bash"}
-${npmInstallCommands}
-\`\`\`
-
-The archive already contains its production dependencies through npm bundled dependencies. No dependency download is required after the asset is downloaded. The installed command is available at the package’s \`node_modules/.bin/miki\` path; the included launcher is also directly executable.
-
-## Extracted archive installation
-
-${extractedInstallMessage}
-
-\`\`\`${isWindows ? "powershell" : "bash"}
-${extractedCommands}
-\`\`\`
-
-On first start the launcher creates user-writable state below \`$XDG_DATA_HOME/miki\` or \`~/.local/share/miki\`, keeps the immutable package tree untouched, leaves local voice-to-text Off until a user-provided or approval-gated runtime/model passes health checks, and writes a randomly generated dashboard password to \`runtime/data/first-run-credentials.txt\` with mode 600. Save the printed password and delete that file after saving it. To choose a password before first start, set \`MIKI_DASHBOARD_PASSWORD\` to a value of at least eight characters.
-
-The dashboard defaults to \`http://127.0.0.1:18800\`. The bundled self-service model manager exposes \`miki-offline.js model-list\` and \`miki-offline.js model-install gemma-4-E2B-it-Q4_0\`. It installs a catalog model by its pinned id, verifying its size and SHA-256. To install any other model, use miki-offline.js model-install --url <https-url-to-gguf> [--name <alias>] [--sha256 <hex>] to download it over HTTPS, or --path <absolute-gguf> to register a file already on disk without copying it. Every model is checked for the GGUF header, its SHA-256 is verified or computed, and it is stored in user state and registered for llama.cpp. To automatically install an approved model before startup, set \`MIKI_AUTO_INSTALL_MODEL=gemma-4-E2B-it-Q4_0\`; an interrupted or tampered download is discarded. No answer-model GGUF is bundled in the package. To use a separate operator-provided local model, set \`MIKI_MODEL_PATH=/absolute/path/to/model.gguf\` before \`start\`; optionally set \`MIKI_LOCAL_MODEL_NAME\` and \`MIKI_MODEL_ID\`. The launcher registers that external model in user state and restricts its model allowlist to the model directory. You can also add a model from the dashboard Models page. If no model is configured, the gateway still starts and the dashboard remains available for cloud-provider or later model configuration.
-
-No cloud API key, online registry, or plugin download is used by the default offline start path. Network access is used for model weights only when the operator explicitly sets the approved \`MIKI_AUTO_INSTALL_MODEL\` option or runs \`model-install\`. Remote channels, cloud providers, external MCP servers, and online skill installation remain optional features that require explicit configuration and network access.
-
-## Diagnostics and limitations
-
-Run \`miki doctor\` or the direct launcher command shown above to verify the archive. The release includes the local inference executable and the self-service model manager, but does not bundle answer-model weights or voice-to-text assets; model quality, context length, latency, and RAM use depend on separately selected models and host CPU/memory. This archive targets ${platformLabel}.
-
-The dashboard’s existing conversational chat/Inspector behavior, local/API/Auto web-search controls, memory system, skills, MCP surfaces, and voice transcript routing are included from the source commit used to create this release. External online acquisitions remain approval-gated by the application’s safety controls and are not silently performed by this package.
-
-See [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) and the complete license files under [licenses/](licenses/). Separately downloaded models retain their own licenses and are not covered by the Agent Miki MIT license.
-`;
+    ? null
+    : [
+        'npm install --global --prefix "$HOME/.local/share/miki/npm-install" \\',
+        "  ./" + archiveFileName,
+      ].join("\n");
+  const extractedCommands = isWindows
+    ? [
+        "Set-Location .\\package",
+        ".\\install-offline.ps1",
+        "& .\\runtime\\node\\bin\\node.exe .\\bin\\miki-offline.js doctor",
+        "& .\\runtime\\node\\bin\\node.exe .\\bin\\miki-offline.js start",
+      ].join("\n")
+    : [
+        "tar -xzf " + archiveFileName,
+        "cd " + releaseName,
+        "./install-offline.sh",
+        "./runtime/node/bin/node ./bin/miki-offline.js doctor",
+        "./runtime/node/bin/node ./bin/miki-offline.js start",
+      ].join("\n");
+  const installSection = isWindows
+    ? [
+        "## Install",
+        "",
+        "For a standard installation, use Agent-Miki-Windows-x64-Setup.exe. For portable use, extract Agent-Miki-Windows-x64-Portable.zip, then run:",
+        "",
+        "~~~powershell",
+        extractedCommands,
+        "~~~",
+      ].join("\n")
+    : [
+        "## Install",
+        "",
+        "The Debian/Ubuntu installer is " + debFileName + ":",
+        "",
+        "~~~bash",
+        "sudo apt install ./" + debFileName,
+        "~~~",
+        "",
+        "To install the portable archive with npm without contacting the registry:",
+        "",
+        "~~~bash",
+        npmInstallCommands,
+        "~~~",
+        "",
+        "Or extract it and run the embedded launcher directly:",
+        "",
+        "~~~bash",
+        extractedCommands,
+        "~~~",
+      ].join("\n");
+  const readme = [
+    "# Agent Miki " + version + " — " + platformLabel,
+    "",
+    "This self-contained package includes the dashboard, gateway, core, memory, skills, production dependencies, and embedded Node.js " + nodeVersion + " runtime.",
+    "",
+    "No answer-model GGUF or voice-to-text runtime/model is bundled. Configure a compatible model separately or use an approved audio-capable cloud model.",
+    "",
+    "The package is built for " + platformLabel + "; its native components require the matching operating system and CPU architecture.",
+    "",
+    installSection,
+    "",
+    "## First start",
+    "",
+    "The launcher creates user-writable state under $XDG_DATA_HOME/miki or ~/.local/share/miki and leaves the immutable package files untouched. The dashboard defaults to http://127.0.0.1:18800.",
+    "",
+    "On first start, a randomly generated dashboard password is written to runtime/data/first-run-credentials.txt with restrictive permissions. Save the password, then delete that file. To set a password before first start, define MIKI_DASHBOARD_PASSWORD with at least eight characters.",
+    "",
+    "## Models and optional services",
+    "",
+    "The included model manager supports model-list and model-install. Model weights are not included; install a model separately or configure a cloud provider. Cloud providers, remote channels, MCP servers, and online skill installation require explicit configuration and network access.",
+    "",
+    "## Diagnostics",
+    "",
+    "Run miki doctor to verify the installation. Model quality, context length, latency, and memory use depend on the separately selected model and host hardware.",
+    "",
+    "See THIRD_PARTY_NOTICES.md and the licenses directory. Separately downloaded models retain their own licenses.",
+    "",
+  ].join("\n");
   writeText(path.join(stageDir, "README.md"), readme);
 }
 
@@ -801,21 +833,10 @@ function assertZipArchive(file) {
 }
 
 function packageAndArchive() {
-  // The npm-compatible .tgz always has a `package` root. The companion
-  // archive uses tar.gz on Linux and zip on Windows.
-  const tgz = path.join(releaseDir, `${packageName}-${version}.tgz`);
-  if (isWindows) {
-    run("tar", ["-czf", path.basename(tgz), "-C", ".", "package"], {
-      cwd: releaseDir,
-    });
-  } else {
-    run("tar", ["-czf", tgz, "-C", releaseDir, "package"], { cwd: root });
-  }
-  if (!fs.existsSync(tgz)) fail(`Expected npm package was not created: ${tgz}`);
   const archiveExtension = isWindows ? "zip" : "tar.gz";
   const namedArchive = path.join(
     releaseDir,
-    `${releaseName}.${archiveExtension}`,
+    releaseName + "." + archiveExtension,
   );
   if (isWindows) {
     const destination = namedArchive.replace(/'/g, "''");
@@ -826,7 +847,9 @@ function packageAndArchive() {
         "-NonInteractive",
         "-Command",
         "$ErrorActionPreference = 'Stop'; " +
-          `Compress-Archive -Path 'package' -DestinationPath '${destination}' -CompressionLevel Optimal -Force`,
+          "Compress-Archive -Path 'package' -DestinationPath '" +
+          destination +
+          "' -CompressionLevel Optimal -Force",
       ],
       { cwd: releaseDir },
     );
@@ -838,7 +861,7 @@ function packageAndArchive() {
         "-czf",
         namedArchive,
         "--transform",
-        `s,^package,${releaseName},`,
+        "s,^package," + releaseName + ",",
         "-C",
         releaseDir,
         "package",
@@ -847,13 +870,11 @@ function packageAndArchive() {
     );
   }
   if (!fs.existsSync(namedArchive))
-    fail(`Expected archive was not created: ${namedArchive}`);
-  const checksumFiles = [tgz, namedArchive];
-  const sums = checksumFiles
-    .map((file) => `${sha256(file)}  ${path.basename(file)}`)
-    .join("\n");
+    fail("Expected portable archive was not created: " + namedArchive);
+  const sums =
+    sha256(namedArchive) + "  " + path.basename(namedArchive);
   writeText(path.join(releaseDir, "SHA256SUMS"), sums);
-  return { tgz, archive: namedArchive };
+  return { archive: namedArchive };
 }
 
 function main() {
@@ -884,7 +905,6 @@ function main() {
   writeReadme();
   writeManifest();
   const artifacts = packageAndArchive();
-  log(`Created ${artifacts.tgz}`);
   log(`Created ${artifacts.archive}`);
   log(`Created ${path.join(releaseDir, "SHA256SUMS")}`);
 }

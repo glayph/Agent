@@ -12,18 +12,13 @@ if (!rootDir || !version) {
 }
 
 const expected = [
-  `agent-miki-linux-x64-offline-${version}.tar.gz`,
-  `agent-miki-linux-x64-offline-${version}.tgz`,
-  `SHA256SUMS-linux-x64`,
-  `agent-miki-linux-arm64-offline-${version}.tar.gz`,
-  `agent-miki-linux-arm64-offline-${version}.tgz`,
-  `SHA256SUMS-linux-arm64`,
-  `agent-miki-windows-x64-offline-${version}.zip`,
-  `agent-miki-windows-x64-offline-${version}.tgz`,
-  `SHA256SUMS-windows-x64`,
-  `agent-miki_${version}_amd64.deb`,
-  `agent-miki_${version}_arm64.deb`,
-  `agent-miki-setup-${version}-x64.exe`,
+  "Agent-Miki-Windows-x64-Setup.exe",
+  "Agent-Miki-Windows-x64-Portable.zip",
+  "Agent-Miki-Linux-x64.deb",
+  "Agent-Miki-Linux-x64-Portable.tar.gz",
+  "Agent-Miki-Linux-ARM64.deb",
+  "Agent-Miki-Linux-ARM64-Portable.tar.gz",
+  "SHA256SUMS",
 ].sort();
 
 function filesUnder(directory) {
@@ -35,51 +30,69 @@ function filesUnder(directory) {
   }
   return result;
 }
+
 function sha256(file) {
   return crypto
     .createHash("sha256")
     .update(fs.readFileSync(file))
     .digest("hex");
 }
+
 function fail(message) {
-  console.error(`Release asset validation failed: ${message}`);
+  console.error("Release asset validation failed: " + message);
   process.exit(1);
 }
 
-if (!fs.existsSync(rootDir)) fail(`directory does not exist: ${rootDir}`);
+if (!fs.existsSync(rootDir)) fail("directory does not exist: " + rootDir);
 const files = filesUnder(rootDir);
 const actual = files.map((file) => path.basename(file)).sort();
+
 if (
   actual.length !== expected.length ||
   actual.some((name, index) => name !== expected[index])
 ) {
   fail(
-    `expected exactly ${expected.length} assets. Missing/unexpected files:\n${actual.join("\n")}`,
+    "expected exactly " +
+      expected.length +
+      " release assets. Found:\n" +
+      actual.join("\n"),
   );
 }
 
 const byName = new Map(files.map((file) => [path.basename(file), file]));
-for (const manifestName of [
-  "SHA256SUMS-linux-x64",
-  "SHA256SUMS-linux-arm64",
-  "SHA256SUMS-windows-x64",
-]) {
-  const manifest = fs
-    .readFileSync(byName.get(manifestName), "utf8")
-    .trim()
-    .split(/\r?\n/)
-    .filter(Boolean);
-  if (manifest.length !== 3)
-    fail(`${manifestName} must contain two archive checksums and one installer checksum`);
-  for (const line of manifest) {
-    const match = line.match(/^([a-f0-9]{64})\s+(.+)$/);
-    if (!match || !byName.has(path.basename(match[2])))
-      fail(`invalid entry in ${manifestName}: ${line}`);
-    const archive = path.basename(match[2]);
-    if (sha256(byName.get(archive)) !== match[1])
-      fail(`checksum mismatch for ${archive}`);
-  }
+const manifestName = "SHA256SUMS";
+const manifest = fs
+  .readFileSync(byName.get(manifestName), "utf8")
+  .trim()
+  .split(/\r?\n/)
+  .filter(Boolean);
+
+const packageAssets = expected.filter((name) => name !== manifestName);
+if (manifest.length !== packageAssets.length) {
+  fail("SHA256SUMS must contain exactly one checksum for each of the six packages");
 }
+
+const checked = new Set();
+for (const line of manifest) {
+  const match = line.match(/^([a-f0-9]{64})\s+(.+)$/);
+  if (!match) fail("invalid checksum entry: " + line);
+
+  const assetName = path.basename(match[2].trim());
+  if (!byName.has(assetName) || assetName === manifestName) {
+    fail("checksum references an unknown asset: " + assetName);
+  }
+  if (checked.has(assetName)) fail("duplicate checksum entry: " + assetName);
+  if (sha256(byName.get(assetName)) !== match[1]) {
+    fail("checksum mismatch for " + assetName);
+  }
+  checked.add(assetName);
+}
+
+const unchecked = packageAssets.filter((name) => !checked.has(name));
+if (unchecked.length) fail("missing checksums for: " + unchecked.join(", "));
+
 console.log(
-  `PASS release assets: ${actual.length} exact files and verified SHA256 manifests for ${version}`,
+  "PASS release assets: 6 installation packages, 1 combined SHA256SUMS, no duplicates (" +
+    version +
+    ")",
 );
