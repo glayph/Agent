@@ -1627,7 +1627,7 @@
       "cron_goal_only_note": "Scheduled entries create autonomous goals. This version does not run arbitrary shell commands directly from a scheduled task.",
       "devices_not_available": "Device and USB monitoring are not supported by this runtime yet. Launch at Login remains available below.",
       "evolution_run_now": "Run Evolution Now",
-      "evolution_run_now_hint": "Run an immediate self-improvement cycle, regardless of the selected automatic trigger mode.",
+      "evolution_run_now_hint": "Run a self-improvement cycle now.",
       "evolution_run_running": "Running…",
       "evolution_run_failed": "Evolution run failed.",
       "mcp_server_disabled": "Disabled"

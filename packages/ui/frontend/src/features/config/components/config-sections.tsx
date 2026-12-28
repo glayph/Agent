@@ -1,5 +1,4 @@
-import { IconChevronDown, IconClock, IconPlus, IconTrash } from "@tabler/icons-react"
-import { Link } from "@tanstack/react-router"
+import { IconChevronDown, IconPlus, IconTrash } from "@tabler/icons-react"
 import { useState } from "react"
 import type { ReactNode } from "react"
 import { useTranslation } from "react-i18next"
@@ -1184,7 +1183,7 @@ export function RuntimeSection({ form, onFieldChange }: RuntimeSectionProps) {
     <ConfigSectionCard title={t("pages.config.sections.runtime")}>
       <SwitchCardField
         label={t("pages.config.pre_action_double_check", { defaultValue: "Run a second verification before every action" })}
-        hint={t("pages.config.pre_action_double_check_hint", { defaultValue: "Miki always performs one intent check before a task step or outbound message. Turn this on to add a second independent check. If any check is uncertain, the action is held. Turning this off keeps the default single check and does not disable permissions or security checks." })}
+        hint={t("pages.config.pre_action_double_check_hint", { defaultValue: "Adds a second independent check before each action." })}
         layout="setting-row"
         checked={form.preActionDoubleCheck}
         onCheckedChange={(checked) => onFieldChange("preActionDoubleCheck", checked)}
@@ -1251,29 +1250,6 @@ export function RuntimeSection({ form, onFieldChange }: RuntimeSectionProps) {
           />
         </Field>
       )}
-    </ConfigSectionCard>
-  )
-}
-
-export function CronSection() {
-  const { t } = useTranslation()
-  return (
-    <ConfigSectionCard title={t("pages.config.sections.cron")}>
-      <div className="flex flex-col gap-3 py-2 sm:flex-row sm:items-center sm:justify-between">
-        <p className="text-muted-foreground text-sm">
-          {t("pages.config.cron_goal_only_note")}
-        </p>
-        <Button asChild variant="outline" size="sm" className="shrink-0">
-          <Link to="/agent/activity">
-            <IconClock className="size-4" aria-hidden="true" />
-            <span>
-              {t("pages.config.manage_schedules", {
-                defaultValue: "Manage scheduled tasks",
-              })}
-            </span>
-          </Link>
-        </Button>
-      </div>
     </ConfigSectionCard>
   )
 }
@@ -1451,9 +1427,6 @@ export function DevicesSection({
     <ConfigSectionCard
       title={t("pages.config.sections.devices")}
     >
-      <p className="text-muted-foreground py-3 text-sm">
-        {t("pages.config.devices_not_available")}
-      </p>
       <SwitchCardField
         label={t("pages.config.autostart_label")}
         hint={autoStartHint}

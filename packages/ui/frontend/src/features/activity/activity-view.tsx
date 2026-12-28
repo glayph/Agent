@@ -738,21 +738,9 @@ export function ActivityView() {
       </PageHeader>
       <div className="mx-auto flex min-h-0 min-w-0 w-full max-w-screen-2xl flex-1 flex-col gap-4 overflow-x-hidden overflow-y-auto p-3 sm:p-5 lg:p-6" data-miki-page-body="true">
       <section className="border-border/60 from-primary/[0.12] via-card/80 to-card/50 relative shrink-0 overflow-hidden rounded-2xl border bg-gradient-to-br p-5 shadow-sm">
-        <div className="bg-primary/20 absolute -top-16 -right-12 size-40 rounded-full blur-3xl" aria-hidden="true" />
         <div className="relative flex min-w-0 flex-wrap items-start justify-between gap-4">
           <div className="min-w-0">
-            <div className="text-muted-foreground flex items-center gap-2 text-xs font-semibold tracking-[0.16em] uppercase">
-              <IconActivity className="text-primary size-4" aria-hidden="true" />
-              Mission control
-            </div>
             <h2 className="mt-2 text-2xl font-semibold tracking-tight">Miki is {systemOnline ? "online" : "not active"}</h2>
-            <p className="text-muted-foreground mt-1 max-w-2xl text-sm">
-              {status?.paused
-                ? "Autonomous work is paused. Resume it to let Miki continue making progress."
-                : running.length > 0
-                  ? `${running.length} goal${running.length === 1 ? "" : "s"} currently in progress.`
-                  : "No active goals right now. Miki is monitoring events and waiting for the next useful decision."}
-            </p>
           </div>
           <div className="flex flex-wrap items-center gap-2">
             <span className={cn("inline-flex items-center gap-2 rounded-full border px-3 py-1.5 text-xs font-medium", systemOnline ? "border-emerald-500/30 bg-emerald-500/10 text-emerald-600" : "border-amber-500/30 bg-amber-500/10 text-amber-600")}>
@@ -859,7 +847,7 @@ export function ActivityView() {
                 {autonomousActivity.ambient.slice(0, 6).map((run) => <li key={run.run_id} className="break-words">{new Date(run.created_at).toLocaleString(i18n.resolvedLanguage)} · {localStatus(run.trigger_source)} · {localStatus(run.status)}{typeof run.result === "string" && run.result.trim() ? ` · ${run.result.slice(0, 120)}` : ""}</li>)}
               </ul>
             )}
-            <p className="text-muted-foreground mt-2 text-[11px]">Updated {new Date(autonomousActivity.fetched_at).toLocaleTimeString(i18n.resolvedLanguage)}. This lane reports host-side autonomous decisions; it does not claim provider success unless a model run actually completed.</p>
+            <p className="text-muted-foreground mt-2 text-[11px]">Updated {new Date(autonomousActivity.fetched_at).toLocaleTimeString(i18n.resolvedLanguage)}</p>
           </>
         )}
       </Card>
@@ -895,9 +883,6 @@ export function ActivityView() {
       </Card>
 
       <Card title={t("pages.activity.backgroundJobs", { defaultValue: "Background jobs" })}>
-        <p className="text-muted-foreground mb-2 text-xs">
-          {t("pages.activity.backgroundJobsInfo", { defaultValue: "Long-running work continues independently and is restored after a Gateway restart." })}
-        </p>
         {backgroundJobsError && <p role="alert" className="text-destructive mb-2 break-words text-xs">{backgroundJobsError}</p>}
         {backgroundJobs.length === 0 ? (
           <p className="text-muted-foreground text-sm">{backgroundJobsError ? "Background jobs are unavailable because the API request failed." : t("pages.activity.noBackgroundJobs", { defaultValue: "No background jobs yet." })}</p>
@@ -969,9 +954,6 @@ export function ActivityView() {
       </Card>
 
       <Card title={t("pages.activity.liveToolCalls", { defaultValue: "Live tool calls" })}>
-        <p className="text-muted-foreground mb-2 text-[11px]">
-          Recent and completed tool status metadata is loaded from the Gateway's persisted Monitor history. Sensitive tool inputs and outputs are not retained.
-        </p>
         {monitorHistoryError && <p role="alert" className="text-destructive mb-2 text-xs">Server history: {monitorHistoryError}</p>}
         <p className={cn("mb-2 text-xs", connectionState === "connected" ? "text-emerald-600" : "text-amber-600")} role="status">
           {t("pages.activity.eventStreamStatus", { state: t(`pages.activity.connectionStates.${connectionState}`, { defaultValue: connectionState.replaceAll("_", " ") }), defaultValue: "Agent event stream: {{state}}" })}
@@ -1080,7 +1062,7 @@ export function ActivityView() {
           </p>
         )}
         <p className="text-muted-foreground mt-2 text-xs">
-          The browser streams selected display frames directly to this page as a MediaStream; no periodic PNG/JPEG screenshots are created here. Browser permission is required and sharing stops when you stop it or leave this page.
+          Sharing stops when you leave this page.
         </p>
         <p className="mt-1 text-xs text-amber-600">
           This version previews the stream in Activity. It does not yet forward the live video to Miki’s model/runtime; Miki’s desktop-control tools still use their existing computer-observation pipeline.
@@ -1091,9 +1073,6 @@ export function ActivityView() {
 
       {(activeSection === "all" || activeSection === "automation") && (
       <Card title={t("pages.activity.cronSchedules", { defaultValue: "Scheduled tasks" })}>
-        <p className="text-muted-foreground mb-3 text-xs">
-          Schedules create Miki tasks; they do not run arbitrary shell commands. One-time, interval, and cron schedules are supported.
-        </p>
         <form className="mb-4 grid grid-cols-1 gap-2 md:grid-cols-2" onSubmit={handleCreateCron}>
           <label className="flex flex-col gap-1 text-xs md:col-span-2">Schedule type
             <select value={scheduleType} onChange={(event) => setScheduleType(event.target.value as "cron" | "once" | "interval")} className="border-border bg-background rounded-md border px-2.5 py-2 text-sm">

@@ -20,7 +20,6 @@ import { RawConfigPage } from "@/features/config/components/raw-config-page"
 import { PageHeader } from "@/app/layout/page-header"
 import {
   AgentDefaultsSection,
-  CronSection,
   DevicesSection,
   EvolutionSection,
   ExecSection,
@@ -890,8 +889,6 @@ function ConfigFormView() {
               />
 
               <ExecSection form={form} onFieldChange={updateField} />
-
-              <CronSection />
 
               <DevicesSection
                 autoStartEnabled={autoStartEnabled}
