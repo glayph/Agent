@@ -258,6 +258,8 @@ export interface ToolCallRecord {
   actionGoal?: string;
   /** Independent semantic check of whether this action achieved its intended result. */
   actionVerification?: { status: "verified" | "needs_more_evidence" | "failed" | "unavailable"; reason: string; evidence: string[] };
+  /** Explicit verification outcome tracked separately from tool execution status. */
+  verificationStatus?: "verified" | "needs_more_evidence" | "failed" | "unavailable";
   /** One or more independent intent checks completed before this action was allowed to execute. */
   preActionVerification?: { status: "passed" | "blocked" | "unavailable"; checks: Array<{ pass: 1 | 2; status: "proceed" | "block" | "unavailable"; reason: string }> };
   id: string;

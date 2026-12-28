@@ -11,7 +11,7 @@ function ChannelsLayout() {
     select: (state) => state.location.pathname,
   })
 
-  if (pathname === "/channels") {
+  if (pathname === "/channels" || pathname === "/channels/") {
     return <ChannelCatalogPage />
   }
 

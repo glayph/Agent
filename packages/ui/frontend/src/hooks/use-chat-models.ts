@@ -55,7 +55,16 @@ export function useChatModels({ isConnected }: UseChatModelsOptions) {
         setDefaultModelId(
           selected.runtime_model || selected.model || selected.model_name,
         )
-        setDefaultModelSupportsAudio(selected.supports_audio === true)
+        const selectedProvider = (selected.provider || "").trim().toLowerCase()
+        const selectedModelId = (selected.runtime_model || selected.model || selected.model_name || "").trim().toLowerCase()
+        const nonAudioModel = /embedding|imagen|veo|text-embedding|moderation/i.test(selectedModelId)
+        const inferredAudio =
+          selected.supports_audio === true ||
+          (selected.supports_audio !== false && !nonAudioModel && (
+            /(?:^|[/:])gemini(?:[-_.\s]|$)|gpt-4o(?:-[a-z0-9-]+)?-audio|gpt-audio|gpt-realtime|qwen.*audio/i.test(selectedModelId) ||
+            (["gemini", "google", "google-gemini", "google_genai", "gemini-api"].includes(selectedProvider) && !selectedModelId)
+          ))
+        setDefaultModelSupportsAudio(inferredAudio)
         return
       }
       // Environment-only setups have no stored row; trust the backend's live resolution.
@@ -63,7 +72,15 @@ export function useChatModels({ isConnected }: UseChatModelsOptions) {
         setDefaultModelName(resolved.model_name || resolved.model)
         setDefaultModelIndex("")
         setDefaultModelId(resolved.model)
-        setDefaultModelSupportsAudio(["gemini", "google"].includes((resolved.provider || "").toLowerCase()))
+        const resolvedProvider = (resolved.provider || "").trim().toLowerCase()
+        const resolvedModelId = (resolved.model || resolved.model_name || "").trim().toLowerCase()
+        const nonAudioModel = /embedding|imagen|veo|text-embedding|moderation/i.test(resolvedModelId)
+        setDefaultModelSupportsAudio(
+          !nonAudioModel && (
+            /(?:^|[/:])gemini(?:[-_.\s]|$)|gpt-4o(?:-[a-z0-9-]+)?-audio|gpt-audio|gpt-realtime|qwen.*audio/i.test(resolvedModelId) ||
+            (["gemini", "google", "google-gemini", "google_genai", "gemini-api"].includes(resolvedProvider) && !resolvedModelId)
+          ),
+        )
         return
       }
       setDefaultModelName("")

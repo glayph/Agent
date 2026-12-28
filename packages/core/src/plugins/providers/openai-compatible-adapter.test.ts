@@ -338,7 +338,7 @@ describe("OpenAI-compatible provider streaming", () => {
     const server = http.createServer(async (req, res) => {
       for await (const _part of req) { /* consume request */ }
       res.writeHead(200, { "content-type": "text/event-stream", connection: "keep-alive" });
-      res.write(`data: ${JSON.stringify({ choices: [{ index: 0, delta: { content: "started" } }] })}\\n\\n`);
+      res.write(`data: ${JSON.stringify({ choices: [{ index: 0, delta: { content: "started" } }] })}\n\n`);
       // Keep the HTTP stream open without making progress. The client must time out
       // and abort it rather than hold the agent turn indefinitely.
     });

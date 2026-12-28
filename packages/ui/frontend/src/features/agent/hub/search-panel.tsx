@@ -33,9 +33,7 @@ export function SearchPanel({
             defaultValue: "Discover Skills",
           })}
         </h2>
-        <p className="text-muted-foreground max-w-[600px] text-base md:text-lg">
-          {t("pages.agent.skills.marketplace_description")}
-        </p>
+
       </div>
 
       <form
@@ -53,7 +51,7 @@ export function SearchPanel({
             name="agent_hub_search"
             autoComplete="off"
             placeholder={t("pages.agent.skills.marketplace_search_placeholder")}
-            className="border-border/60 bg-background/50 hover:bg-background focus-visible:ring-primary/20 h-12 w-full rounded-full pr-20 pl-5 text-sm shadow-sm backdrop-blur-sm transition-[background-color,border-color,box-shadow] focus-visible:ring-2 md:min-w-[520px]"
+            className="border-border/60 bg-background/50 hover:bg-background focus-visible:ring-primary/20 h-12 w-full rounded-full pr-24 sm:pr-28 pl-5 text-sm shadow-sm backdrop-blur-sm transition-[background-color,border-color,box-shadow] focus-visible:ring-2 w-full"
             disabled={!canSearchMarketplace}
           />
           <Button

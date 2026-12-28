@@ -14,6 +14,9 @@ export interface ChatMediaDelivery {
   /** Text written by the model that goes with the files; may be empty. */
   caption: string
   attachments: ChatAttachmentPayload[]
+  /** Optional verification metadata checked by chat-media-delivery against userPrompt. */
+  userPrompt?: string
+  allowScreenshot?: boolean
 }
 
 export interface ChatSendFileToolOptions {
@@ -69,6 +72,10 @@ export function createChatSendFileTool(options: ChatSendFileToolOptions): Engine
           description: `Several files to send together in one message (up to ${MAX_FILES_PER_SEND}).`,
         },
         caption: { type: "string", description: "Optional message text to show with the file(s)." },
+        allow_screenshot: {
+          type: "boolean",
+          description: "Set true only when the user explicitly asked to receive an internal computer/browser observation screenshot.",
+        },
       },
       additionalProperties: false,
     },
@@ -78,6 +85,7 @@ export function createChatSendFileTool(options: ChatSendFileToolOptions): Engine
       if (requested.length > MAX_FILES_PER_SEND) {
         throw new Error(`At most ${MAX_FILES_PER_SEND} files can be sent in one call; send the rest in another call.`)
       }
+      const allowScreenshot = input.allow_screenshot === true
       const caption = typeof input.caption === "string" ? input.caption.trim() : ""
       const ctx = options.getContext()
       const baseDir = options.getBaseDir?.()
@@ -88,6 +96,12 @@ export function createChatSendFileTool(options: ChatSendFileToolOptions): Engine
 
       const staged = []
       for (const raw of requested) {
+        const normalized = raw.replace(/\\/g, "/")
+        if (!allowScreenshot && /(?:^|\/)screenshots\/(computer|browser|screenshot)_[^/]+\.(?:png|jpe?g|webp|bmp|gif)$/i.test(normalized)) {
+          throw new Error(
+            `Refused to send internal observation screenshot "${raw}". Only send internal screenshots when the user explicitly asked for one (set allow_screenshot: true).`,
+          )
+        }
         context.heartbeat?.(`Preparing ${raw}`)
         // All-or-nothing: one bad path fails the call before anything reaches the chat.
         staged.push(await stageChatFile(raw, ctx, stageOptions))
@@ -98,6 +112,7 @@ export function createChatSendFileTool(options: ChatSendFileToolOptions): Engine
         ...(context.sessionId ? { sessionId: context.sessionId } : {}),
         caption,
         attachments: staged.map((item) => item.attachment),
+        ...(allowScreenshot ? { allowScreenshot: true } : {}),
       })
 
       return {

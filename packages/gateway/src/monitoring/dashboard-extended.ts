@@ -1268,36 +1268,60 @@ export function createDashboardExtendedRouter(deps: DashboardExtendedDeps): Rout
 
   router.get("/enhancements/health/full", deps.requireAuth, async (_req, res) => {
     const defaultModel = deps.agent.resolveCurrentModel()
+    let dbOk = false
+    let dbMessage = "SQLite is reachable."
+    try {
+      const row = deps.db.prepare("SELECT 1 AS ok").get() as { ok?: number } | undefined
+      dbOk = row?.ok === 1
+      if (!dbOk) dbMessage = "SQLite health query did not return expected result."
+    } catch (error) {
+      dbOk = false
+      dbMessage = `SQLite check failed: ${error instanceof Error ? error.message : String(error)}`
+    }
     const doctorChecks = [
-      { id: "database", label: "SQLite database", status: "pass" as const, message: "SQLite is reachable.", details: {} },
+      { id: "database", label: "SQLite database", status: (dbOk ? "pass" : "fail") as "pass" | "fail", message: dbMessage, details: {} },
       { id: "workspace", label: "Workspace", status: fs.existsSync(deps.workspaceRoot) ? "pass" as const : "fail" as const, message: deps.workspaceRoot, details: {} },
       { id: "tools", label: "Agent tools", status: deps.agent.registry.size > 0 ? "pass" as const : "warn" as const, message: `${deps.agent.registry.size} registered tool(s).`, details: {} },
       { id: "model", label: "Default model", status: defaultModel.configured ? "pass" as const : "warn" as const, message: defaultModel.configured ? defaultModel.model : (defaultModel.reason || "No model configured."), details: { key_status: defaultModel.keyCheck.status } },
     ]
     const backups = await loadBackups(backupsDir)
-    const jobs = deps.db.prepare("SELECT * FROM runtime_jobs ORDER BY updated_at DESC LIMIT 100").all() as Array<Record<string, unknown>>
-    const items = jobs.map((job) => ({ id: job.id, type: job.type, status: String(job.status ?? "unknown"), priority: Number(job.priority), attempts: Number(job.attempts), maxAttempts: Number(job.max_attempts), progress: Number(job.progress), updatedAt: job.updated_at, runAfter: Number(job.run_after), ...(job.error_json ? { error: JSON.parse(String(job.error_json)) } : {}) }))
+    const jobs = dbOk ? (deps.db.prepare("SELECT * FROM runtime_jobs ORDER BY updated_at DESC LIMIT 100").all() as Array<Record<string, unknown>>) : []
+    const safeParse = (raw: string, fallback: unknown) => { try { return JSON.parse(raw) } catch { return fallback } }
+    const items = jobs.map((job) => { const parsedErr = job.error_json ? safeParse(String(job.error_json), undefined) : undefined; return { id: job.id, type: job.type, status: String(job.status ?? "unknown"), priority: Number(job.priority), attempts: Number(job.attempts), maxAttempts: Number(job.max_attempts), progress: Number(job.progress), updatedAt: job.updated_at, runAfter: Number(job.run_after), ...(parsedErr !== undefined ? { error: parsedErr } : {}) } })
     const stats: Record<string, number> = {}
     for (const item of items) stats[item.status] = (stats[item.status] || 0) + 1
-    const safeModeRow = deps.db.prepare("SELECT value FROM settings WHERE key='safe_mode'").get() as { value?: string } | undefined
-    const safeMode = safeModeRow?.value ? JSON.parse(safeModeRow.value) : { enabled: false, reasons: [] }
+    const safeModeRow = dbOk ? (deps.db.prepare("SELECT value FROM settings WHERE key='safe_mode'").get() as { value?: string } | undefined) : undefined
+    const safeMode = safeModeRow?.value ? safeParse(safeModeRow.value, { enabled: false, reasons: [] }) : { enabled: false, reasons: [] }
     const secretScan = await scanSecrets(deps.workspaceRoot)
-    const memoryCount = Number((deps.db.prepare("SELECT COUNT(*) c FROM memory_chunks").get() as { c?: number } | undefined)?.c || 0)
+    let memoryCount = -1
+    if (dbOk) { try { memoryCount = Number((deps.db.prepare("SELECT COUNT(*) c FROM memory_chunks").get() as { c?: number } | undefined)?.c || 0) } catch { memoryCount = -1 } }
     const pluginHealth = listBuiltinPluginHealth({ "tools.core-registry": { ok: deps.agent.registry.size > 0, status: deps.agent.registry.size > 0 ? "functional" : "partial" }, "workflow.agent-loop": { ok: defaultModel.configured, status: defaultModel.configured ? "functional" : "partial" } })
     const components = [
       { name: "gateway", status: "healthy" as const, message: `PID ${process.pid}` },
       { name: "agent-runtime", status: defaultModel.configured ? "healthy" as const : "degraded" as const, message: defaultModel.configured ? defaultModel.model : (defaultModel.reason || "No configured model") },
-      { name: "memory", status: memoryCount >= 0 ? "healthy" as const : "failed" as const, message: `${memoryCount} memory chunk(s)` },
+      { name: "memory", status: dbOk && memoryCount >= 0 ? "healthy" as const : "failed" as const, message: dbOk ? `${memoryCount} memory chunk(s)` : "Unavailable (SQLite check failed)" },
       { name: "plugins", status: Object.values(pluginHealth).every((v) => v.ok) ? "healthy" as const : "degraded" as const, message: `${Object.keys(pluginHealth).length} built-in capability checks` },
     ]
     const hasFailure = doctorChecks.some((c) => c.status === "fail")
     const hasWarn = doctorChecks.some((c) => c.status === "warn") || secretScan.findings.length > 0
     const remoteSetupEnabled = ["1", "true"].includes(String(process.env.MIKI_ALLOW_REMOTE_SETUP || "").trim().toLowerCase())
-    res.json({ status: hasFailure ? "failed" : hasWarn ? "degraded" : "healthy", checkedAt: deps.now(), security: { remote_setup_enabled: remoteSetupEnabled, warnings: remoteSetupEnabled ? ["Remote first-time setup is enabled; protect MIKI_SETUP_TOKEN and disable remote setup after initialization."] : [] }, doctor: { status: hasFailure ? "fail" : hasWarn ? "warn" : "pass", checkedAt: deps.now(), workspaceDir: deps.workspaceRoot, checks: doctorChecks }, memory: { available: true, dataDir: deps.dataRoot }, safeMode, backups: backups.map((b) => ({ id: b.id, createdAt: b.createdAt, entries: b.entries })), migrations: [], watchdog: { enabled: true, services: [{ name: "gateway", healthy: true, failures: 0, lastMessage: "Persistent gateway is running.", lastCheckedAt: deps.now() }, { name: "database", healthy: true, failures: 0, lastMessage: "SQLite reachable.", lastCheckedAt: deps.now() }] }, jobs: { items, stats }, performance: [{ name: "health-check", durationMs: 0 }], audit: [], secretScan, components })
+    res.json({ status: hasFailure ? "failed" : hasWarn ? "degraded" : "healthy", checkedAt: deps.now(), security: { remote_setup_enabled: remoteSetupEnabled, warnings: remoteSetupEnabled ? ["Remote first-time setup is enabled; protect MIKI_SETUP_TOKEN and disable remote setup after initialization."] : [] }, doctor: { status: hasFailure ? "fail" : hasWarn ? "warn" : "pass", checkedAt: deps.now(), workspaceDir: deps.workspaceRoot, checks: doctorChecks }, memory: { available: dbOk, dataDir: deps.dataRoot }, safeMode, backups: backups.map((b) => ({ id: b.id, createdAt: b.createdAt, entries: b.entries })), migrations: [], watchdog: { enabled: true, services: [{ name: "gateway", healthy: true, failures: 0, lastMessage: "Persistent gateway is running.", lastCheckedAt: deps.now() }, { name: "database", healthy: dbOk, failures: dbOk ? 0 : 1, lastMessage: dbMessage, lastCheckedAt: deps.now() }] }, jobs: { items, stats }, performance: [{ name: "health-check", durationMs: 0 }], audit: [], secretScan, components })
   })
   router.post("/enhancements/doctor/run", deps.requireAuth, async (_req, res) => {
     const secretScan = await scanSecrets(deps.workspaceRoot)
-    const report = { status: secretScan.findings.length ? "warn" : "pass", checkedAt: deps.now(), workspaceDir: deps.workspaceRoot, checks: [{ id: "database", label: "SQLite", status: "pass", message: "SQLite reachable." }, { id: "workspace", label: "Workspace", status: fs.existsSync(deps.workspaceRoot) ? "pass" : "fail", message: deps.workspaceRoot }, { id: "secrets", label: "Secret scan", status: secretScan.findings.length ? "warn" : "pass", message: `${secretScan.findings.length} finding(s).` }] }
+    let dbOk = false
+    let dbMessage = "SQLite reachable."
+    try {
+      const row = deps.db.prepare("SELECT 1 AS ok").get() as { ok?: number } | undefined
+      dbOk = row?.ok === 1
+      if (!dbOk) dbMessage = "SQLite health query did not return expected result."
+    } catch (error) {
+      dbOk = false
+      dbMessage = `SQLite check failed: ${error instanceof Error ? error.message : String(error)}`
+    }
+    const workspaceOk = fs.existsSync(deps.workspaceRoot)
+    const overallStatus = !dbOk || !workspaceOk ? "fail" : secretScan.findings.length ? "warn" : "pass"
+    const report = { status: overallStatus, checkedAt: deps.now(), workspaceDir: deps.workspaceRoot, checks: [{ id: "database", label: "SQLite", status: dbOk ? "pass" : "fail", message: dbMessage }, { id: "workspace", label: "Workspace", status: workspaceOk ? "pass" : "fail", message: deps.workspaceRoot }, { id: "secrets", label: "Secret scan", status: secretScan.findings.length ? "warn" : "pass", message: `${secretScan.findings.length} finding(s).` }] }
     res.json({ report })
   })
   router.post("/enhancements/safety/backups", deps.requireAuth, async (_req, res) => {
@@ -1382,8 +1406,8 @@ export function createDashboardExtendedRouter(deps: DashboardExtendedDeps): Rout
   router.post("/enhancements/safety/safe-mode/clear", deps.requireAuth, (_req, res) => { const value = { enabled: false, reasons: [], updatedAt: deps.now() }; deps.db.prepare("INSERT INTO settings(key,value) VALUES('safe_mode',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value").run(JSON.stringify(value)); res.json({ safeMode: value }) })
 
   router.delete("/enhancements/runtime/jobs/:id", deps.requireAuth, (req, res) => { const result = deps.db.prepare("UPDATE runtime_jobs SET status='cancelled',updated_at=? WHERE id=? AND status NOT IN ('completed','cancelled','dead_letter')").run(deps.now(), req.params.id); res.json({ cancelled: result.changes > 0 }) })
-  router.post("/enhancements/runtime/jobs/:id/retry", deps.requireAuth, (req, res) => { const result = deps.db.prepare("UPDATE runtime_jobs SET status='pending',attempts=0,progress=0,updated_at=?,error_json=NULL WHERE id=?").run(deps.now(), req.params.id); if (!result.changes) return res.status(404).json({ error: "Runtime job not found" }); const job = deps.db.prepare("SELECT * FROM runtime_jobs WHERE id=?").get(req.params.id) as Record<string, unknown>; res.json({ job: { id: job.id, type: job.type, status: String(job.status ?? "unknown"), priority: Number(job.priority), attempts: Number(job.attempts), maxAttempts: Number(job.max_attempts), progress: Number(job.progress), updatedAt: job.updated_at, runAfter: Number(job.run_after) } }) })
-  router.get("/enhancements/runtime/deliveries", deps.requireAuth, (_req, res) => { const rows = deps.db.prepare("SELECT payload_json FROM delivery_receipts ORDER BY updated_at DESC").all() as Array<{ payload_json: string }>; const receipts = rows.map((r) => JSON.parse(r.payload_json)); const stats: Record<string, number> = {}; for (const receipt of receipts) stats[receipt.status] = (stats[receipt.status] || 0) + 1; res.json({ receipts, stats }) })
+  router.post("/enhancements/runtime/jobs/:id/retry", deps.requireAuth, (req, res) => { const result = deps.db.prepare("UPDATE runtime_jobs SET status='pending',attempts=0,progress=0,updated_at=?,error_json=NULL WHERE id=? AND status IN ('failed','cancelled','dead_letter')").run(deps.now(), req.params.id); if (!result.changes) return res.status(409).json({ error: "Runtime job not found or not in a retryable state" }); const job = deps.db.prepare("SELECT * FROM runtime_jobs WHERE id=?").get(req.params.id) as Record<string, unknown>; res.json({ job: { id: job.id, type: job.type, status: String(job.status ?? "unknown"), priority: Number(job.priority), attempts: Number(job.attempts), maxAttempts: Number(job.max_attempts), progress: Number(job.progress), updatedAt: job.updated_at, runAfter: Number(job.run_after) } }) })
+  router.get("/enhancements/runtime/deliveries", deps.requireAuth, (_req, res) => { const rows = deps.db.prepare("SELECT payload_json FROM delivery_receipts ORDER BY updated_at DESC").all() as Array<{ payload_json: string }>; const receipts = rows.flatMap((r) => { try { return [JSON.parse(r.payload_json)] } catch { return [] } }); const stats: Record<string, number> = {}; for (const receipt of receipts) stats[receipt.status] = (stats[receipt.status] || 0) + 1; res.json({ receipts, stats }) })
 
   deps.registerShutdownHandler?.(async () => {
     dashboardShuttingDown = true

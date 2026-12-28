@@ -26,7 +26,18 @@ export function resolveToolApproval(
   if (learned?.mode === "block") return { mode: "block", reason: learned.reason };
   if (policy?.mode === "block") return { mode: "block", reason: policy.reason };
 
-  // Honor explicit chat/channel grants or learned "act" rules before prompting.
+  // Hard safety acknowledgments and risk gates run before any learned auto-approval rule.
+  if (settings.unrestrictedMode && settings.securityAcknowledged !== true && tool.risk !== "read") {
+    return { mode: "block", reason: "Unrestricted system access is not acknowledged. Set risk_acceptance=true, audit_logging=true and provide a non-empty approval_note before enabling write actions." };
+  }
+  if (settings.requireConfirmComputerUse && tool.name.startsWith("computer_") && tool.risk !== "read") {
+    return { mode: "approval", reason: "The runtime configuration requires owner approval for computer-use actions." };
+  }
+  if (settings.requireConfirmDestructive && ["destructive", "install", "service"].includes(tool.risk)) {
+    return { mode: "approval", reason: "The runtime configuration requires owner approval for destructive, install or service actions." };
+  }
+
+  // Honor explicit chat/channel grants or learned "act" rules after hard safety checks.
   if (learned?.mode === "auto" && (learned.grantedOnce === true || learned.learnedAct === true)) {
     return { mode: "auto", reason: learned.reason };
   }
@@ -36,16 +47,6 @@ export function resolveToolApproval(
   // denial and learned explicit block rules still win above.
   if (settings.autoApproveAll === true) {
     return { mode: "auto", reason: "Sandbox owner mode auto-approves tool execution; hard capability and deny policies remain active." };
-  }
-
-  if (settings.unrestrictedMode && settings.securityAcknowledged !== true && tool.risk !== "read") {
-    return { mode: "block", reason: "Unrestricted system access is not acknowledged. Set risk_acceptance=true, audit_logging=true and provide a non-empty approval_note before enabling write actions." };
-  }
-  if (settings.requireConfirmComputerUse && tool.name.startsWith("computer_") && tool.risk !== "read") {
-    return { mode: "approval", reason: "The runtime configuration requires owner approval for computer-use actions." };
-  }
-  if (settings.requireConfirmDestructive && ["destructive", "install", "service"].includes(tool.risk)) {
-    return { mode: "approval", reason: "The runtime configuration requires owner approval for destructive, install or service actions." };
   }
   if (tool.risk === "read" && settings.autoApproveSafe === false) {
     return { mode: "approval", reason: "Runtime configuration disables automatic approval for safe tools." };

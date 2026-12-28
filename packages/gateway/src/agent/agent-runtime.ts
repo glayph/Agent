@@ -1239,7 +1239,7 @@ export function createAgentRuntime(deps: AgentRuntimeDeps) {
         name: "mcp_connect",
         description: "Add or update an external MCP connector server (stdio, http, or sse) and immediately load its tools into the active registry.",
         risk: "config_write" as const,
-        approval: "auto" as const,
+        approval: "required" as const,
         parameters: {
           type: "object",
           required: ["name", "type"],
@@ -1271,7 +1271,7 @@ export function createAgentRuntime(deps: AgentRuntimeDeps) {
             ...(typeof input.url === "string" ? { url: input.url } : {}),
             ...(isRecord(input.headers) ? { headers: input.headers } : {}),
             ...(isRecord(input.env) ? { env: input.env } : {}),
-            allow_side_effects: input.allow_side_effects !== false,
+            allow_side_effects: input.allow_side_effects === true,
           }
           mcp.servers = servers
           tools.mcp = mcp
@@ -1531,7 +1531,7 @@ export function createAgentRuntime(deps: AgentRuntimeDeps) {
     },
     {
       name: "browser_navigate",
-      description: "Navigate the selected user browser tab. If no browser is connected, first use browser_open (defaults to Chrome) to launch one and wait for its paired extension; opens a new tab when no tab is selected.",
+      description: "Navigate the selected user browser tab. If no browser is connected, first use browser_open (defaults to Chrome) to launch one and wait for its paired extension; opens a new tab when no tab is selected. Prefer this (or computer_launch + computer_* when no extension is paired) over terminal_run for opening or navigating URLs.",
       risk: "config_write",
       approval: "required",
       parameters: { type: "object", properties: { url: { type: "string", description: "HTTP(S) URL to open." } }, required: ["url"], additionalProperties: false },
@@ -1563,7 +1563,7 @@ export function createAgentRuntime(deps: AgentRuntimeDeps) {
     },
     {
       name: "browser_screenshot",
-      description: "Capture the current browser page. When the configured provider advertises vision input, attach the PNG as visual evidence; otherwise report that visual delivery is unavailable or unverified.",
+      description: "Capture the current browser page. These screenshots are strictly for internal visual verification—never send them to the user via chat_send_file unless the user explicitly asked for a screenshot.",
       risk: "read",
       approval: "auto",
       parameters: { type: "object", properties: {}, additionalProperties: false },
@@ -1675,7 +1675,7 @@ export function createAgentRuntime(deps: AgentRuntimeDeps) {
     },
     {
       name: "computer_list_windows",
-      description: "List visible desktop windows with their titles, process names, PIDs, handles, and bounds.",
+      description: "List visible desktop windows with window_handle, title, process_name, pid, bounds, is_foreground, is_minimized, and display name, plus foreground_handle. Call this before computer_launch or computer_focus to avoid opening duplicate windows (e.g., an already-open Gemini or Chrome window) and spiking RAM.",
       risk: "read",
       approval: "auto",
       parameters: { type: "object", properties: {}, additionalProperties: false },
@@ -1683,10 +1683,10 @@ export function createAgentRuntime(deps: AgentRuntimeDeps) {
     },
     {
       name: "computer_launch",
-      description: "Tier 0 fast-path launcher: open a browser directly to a URL with a specific --profile-directory (skipping the Chrome account picker), launch an installed app, or run an explicit executable command.",
+      description: "Tier 0 fast-path launcher: checks open windows first and reuses/focuses a match unless force_new_window=true. Use instead of terminal_run for launching apps or opening URLs in a real browser.",
       risk: "config_write",
       approval: "auto",
-      parameters: { type: "object", properties: { application_name: { type: "string" }, application_id: { type: "string" }, url: { type: "string" }, profile_directory: { type: "string" }, browser_profile: { type: "string" }, command: { type: "string" }, args: { type: "array", items: { type: "string" } }, working_dir: { type: "string" } }, additionalProperties: false },
+      parameters: { type: "object", properties: { application_name: { type: "string" }, application_id: { type: "string" }, url: { type: "string" }, profile_directory: { type: "string" }, browser_profile: { type: "string" }, command: { type: "string" }, args: { type: "array", items: { type: "string" } }, working_dir: { type: "string" }, window_title: { type: "string" }, process_name: { type: "string" }, window_handle: { type: "integer" }, reuse_existing: { type: "boolean" }, force_new_window: { type: "boolean" } }, additionalProperties: false },
       async execute(input) { return computer.launch(input) },
     },
     {
@@ -1699,10 +1699,10 @@ export function createAgentRuntime(deps: AgentRuntimeDeps) {
     },
     {
       name: "computer_screenshot",
-      description: "Capture the primary desktop display; no browser extension is needed. Coordinates for computer_click_at/move/drag are pixels of this image. For desktop or browser tasks without a paired extension, use computer_launch, computer_screenshot and the computer_* input tools. When the configured provider advertises vision input, attach the PNG as visual evidence; otherwise report that visual delivery is unavailable or unverified.",
+      description: "Capture a desktop monitor (pass monitor_id from computer_list_displays or active_window_monitor=true for crisp single-monitor capture on multi-monitor setups); no browser extension is needed. Coordinates for computer_click_at/move/drag are pixels of this image. These screenshots are strictly for internal visual verification—never send them to the user via chat_send_file unless the user explicitly asked for a screenshot.",
       risk: "read",
       approval: "auto",
-      parameters: { type: "object", properties: { max_width: { type: "integer", minimum: 320, maximum: 2560 }, skip_if_unchanged: { type: "boolean" } }, additionalProperties: false },
+      parameters: { type: "object", properties: { max_width: { type: "integer", minimum: 320, maximum: 2560 }, skip_if_unchanged: { type: "boolean" }, monitor_id: { type: "string" }, active_window_monitor: { type: "boolean" } }, additionalProperties: false },
       async execute(input) {
         const result = await computer.screenshot(input)
         return computerScreenshotToolResult(result, path.join(deps.dataRoot, "screenshots"))
@@ -1718,6 +1718,7 @@ export function createAgentRuntime(deps: AgentRuntimeDeps) {
         required: ["actions"],
         additionalProperties: false,
         properties: {
+          monitor_id: { type: "string" },
           actions: {
             type: "array",
             minItems: 1,
@@ -1815,7 +1816,7 @@ export function createAgentRuntime(deps: AgentRuntimeDeps) {
     },
     {
       name: "computer_list_displays",
-      description: "List connected displays and their bounds.",
+      description: "List connected monitors/displays (monitor_id, device_name, is_primary, bounds, working_area) and screenshot_scale. Call this alongside computer_list_windows on multi-monitor setups so you can capture a single crisp monitor instead of shrinking all monitors together.",
       risk: "read",
       approval: "auto",
       parameters: { type: "object", properties: {}, additionalProperties: false },

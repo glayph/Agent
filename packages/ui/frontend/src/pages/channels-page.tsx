@@ -917,7 +917,7 @@ export function ChannelConfigPage({ channelName }: ChannelConfigPageProps) {
 
       {!loading && !fetchError && isDirty && (
         <div className="border-[var(--topbar-border)] bg-[var(--topbar-bg)] text-[var(--topbar-text)] shrink-0 border-t px-4 py-3 shadow-[0_-12px_30px_rgba(15,23,42,0.10)] backdrop-blur-md sm:px-6">
-          <div className="mx-auto flex w-full max-w-4xl justify-end gap-2">
+          <div className="mx-auto flex w-full max-w-4xl flex-wrap justify-end gap-2">
             <Button
               variant="outline"
               onClick={handleReset}

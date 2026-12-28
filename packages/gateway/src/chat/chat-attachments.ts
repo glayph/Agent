@@ -297,15 +297,8 @@ export function sentPathsFromToolCall(call: ToolCallLike): string[] {
 export function candidatePathsFromToolCall(call: ToolCallLike): string[] {
   if (call.status !== "succeeded") return []
   const paths: string[] = []
-  if (call.name === "browser_screenshot") {
-    const match = /Screenshot saved to:\s*(.+?\.png)/i.exec(call.resultPreview || "")
-    if (match?.[1]) paths.push(match[1].trim())
-  } else if (call.name === "computer_screenshot" || call.name === "computer_actions") {
-    const parsed = safeJson(call.resultPreview)
-    if (typeof parsed.filePath === "string" && parsed.filePath.trim()) {
-      paths.push(parsed.filePath.trim())
-    }
-  } else if (call.name === "file_write") {
+  // Internal observation screenshots are for agent self-verification only, never auto-dumped to users.
+  if (call.name === "file_write") {
     const args = safeJson(call.arguments)
     // Source code and config written during a task are not deliverables; chat_send_file sends those on request.
     if (typeof args.path === "string" && args.path.trim() && !CODE_LIKE_EXTENSIONS.has(path.extname(args.path.trim()).toLowerCase())) {

@@ -43,10 +43,10 @@ const identifierValue = (value: unknown): string => typeof value === "string" ? 
 const safeError = (error: unknown): string => (error instanceof Error ? error.message : String(error)).replace(/(?:xox[baprs]-|xapp-|[0-9]{6,}:[A-Za-z0-9_-]{20,})[A-Za-z0-9._-]*/g, "[redacted]").slice(0, 300)
 
 /** Per-message size limit of each platform; a longer reply is queued as several ordered parts. */
-const CHANNEL_PART_LIMIT: Record<ChannelName, number> = { telegram: 4000, discord: 1900, slack: 39000 }
+const CHANNEL_PART_LIMIT: Record<ChannelName, number> = { telegram: 4000, discord: 1900, slack: 3500 }
 
-/** HTTP 400/403 from a platform means this message can never be delivered (blocked bot, bad request); other failures are retried. */
-function deliveryFailure(message: string, status: number, permanentStatuses: readonly number[] = [400, 403]): Error {
+/** Permanent HTTP failures (bad request, unauthorized, forbidden, not found, payload too large) should not retry forever. */
+function deliveryFailure(message: string, status: number, permanentStatuses: readonly number[] = [400, 401, 403, 404, 413]): Error {
   return permanentStatuses.includes(status) ? new PermanentDeliveryError(message) : new Error(message)
 }
 
@@ -532,9 +532,6 @@ export class ChannelRuntimeManager {
   }): Promise<void> {
     const attachments = Array.isArray(input.attachments) ? input.attachments : []
     const text = input.text.trim() || (attachments.length > 0 ? "[User sent attachment(s)]" : "")
-    if (input.cursor && (input.channel === "discord" || input.channel === "slack")) {
-      try { this.ensureDelivery().setCursor(input.channel, input.address, input.cursor, input.channel === "discord" ? (a, b) => BigInt(a) > BigInt(b) : (a, b) => Number(a) > Number(b)) } catch { /* a bad cursor never blocks the message */ }
-    }
     if (!text || !input.senderId) return
     if (!isChannelSenderAllowed(input.allowFrom, input.senderId)) {
       // Deny by default, but say so once per sender instead of dropping silently.
@@ -1022,10 +1019,12 @@ export class ChannelRuntimeManager {
       }
       if (files.length > 0) {
         const form = new FormData()
-        const content = text.trim().slice(0, 1900)
+        const trimmed = text.trim()
+        const fitsAsCaption = Boolean(trimmed) && trimmed.length <= 1900
+        const content = fitsAsCaption ? trimmed : ""
         form.set("payload_json", JSON.stringify({ ...(content ? { content } : {}), allowed_mentions: { parse: [] } }))
         files.forEach((f, idx) => form.set(`files[${idx}]`, new Blob([new Uint8Array(f.bytes)], { type: f.contentType }), f.filename))
-        if (content && text.trim().length <= 1900) captionSent = true
+        if (fitsAsCaption) captionSent = true
         const response = await this.fetchImpl(`https://discord.com/api/v10/channels/${encodeURIComponent(channelId)}/messages`, {
           method: "POST", headers: { authorization: `Bot ${token}` }, body: form, signal: AbortSignal.timeout(30_000),
         })

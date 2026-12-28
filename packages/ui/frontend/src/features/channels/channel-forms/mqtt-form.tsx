@@ -36,7 +36,7 @@ function asNumber(value: unknown): string {
 
 function CodeLine({ children }: { children: string }) {
   return (
-    <code className="bg-muted text-foreground block rounded px-3 py-1 font-mono text-xs">
+    <code className="bg-muted text-foreground block overflow-x-auto break-all rounded px-3 py-1 font-mono text-xs">
       {children}
     </code>
   )

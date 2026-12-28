@@ -51,7 +51,7 @@ function validateAudio(value: unknown): boolean {
   if (!isObject(value) || Object.keys(value).some((key) => !["data", "mimeType", "filename"].includes(key))) return false;
   if (typeof value.data !== "string" || !value.data || value.data.length > LIMITS.audioBase64Characters) return false;
   if (!/^[A-Za-z0-9+/]*={0,2}$/.test(value.data)) return false;
-  if (typeof value.mimeType !== "string" || value.mimeType.length > LIMITS.contentTypeCharacters || !/^audio\/[a-z0-9.+-]+$/i.test(value.mimeType)) return false;
+  if (typeof value.mimeType !== "string" || value.mimeType.length > LIMITS.contentTypeCharacters || !/^audio\/[a-z0-9.+-]+(?:\s*;\s*[a-z0-9.+-]+=[a-z0-9._"+-]+)*$/i.test(value.mimeType.trim())) return false;
   return value.filename === undefined || (typeof value.filename === "string" && value.filename.length <= LIMITS.attachmentFilenameCharacters);
 }
 

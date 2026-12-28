@@ -72,21 +72,33 @@ function tryDeterministicVerification(input: VerifyActionInput): ActionVerificat
         };
       }
       const status = typeof parsed.status === "string" ? parsed.status.trim().toLowerCase() : "";
-      const hasConcreteSuccessField =
-        parsed.exitCode === 0 ||
+      const hasArtifactEvidence =
+        typeof parsed.path === "string" ||
+        typeof parsed.file === "string" ||
+        typeof parsed.id === "string" ||
+        (typeof parsed.bytes === "number" && parsed.bytes > 0) ||
+        (Array.isArray(parsed.files) && parsed.files.length > 0);
+      const hasConcreteStateEffect =
         parsed.written === true ||
         parsed.saved === true ||
         parsed.deleted === true ||
         parsed.created === true ||
         parsed.updated === true ||
-        ["ok", "created", "updated", "completed", "deleted"].includes(status) ||
+        ["created", "updated", "deleted"].includes(status) ||
         (parsed.ok === true && typeof parsed.path === "string");
-      if (hasConcreteSuccessField) {
+      const hasAmbiguousSuccessOnly =
+        (parsed.exitCode === 0 || ["ok", "completed"].includes(status)) &&
+        !hasConcreteStateEffect &&
+        !hasArtifactEvidence;
+      if (hasConcreteStateEffect) {
         return {
           status: "verified",
-          reason: "Deterministic post-condition confirmed structured tool success.",
+          reason: "Deterministic post-condition confirmed concrete state change evidence.",
           evidence: [truncate(redactSecrets(raw), 240)],
         };
+      }
+      if (hasAmbiguousSuccessOnly) {
+        return null; // Fall through to the independent LLM verifier for goal-level evidence check.
       }
     }
   } catch { /* non-JSON tool output falls through to LLM verifier */ }

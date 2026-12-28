@@ -3,58 +3,91 @@ package main
 import "github.com/charmbracelet/lipgloss"
 
 var (
-	colorInk      = lipgloss.Color("#E9EDF1")
-	colorMuted    = lipgloss.Color("#8A96A6")
-	colorBlue     = lipgloss.Color("#6CB6FF")
-	colorGreen    = lipgloss.Color("#7EE787")
-	colorYellow   = lipgloss.Color("#F2CC60")
-	colorRed      = lipgloss.Color("#FF7B72")
-	colorPanel    = lipgloss.Color("#161B22")
-	colorBorder   = lipgloss.Color("#30363D")
-	colorSelected = lipgloss.Color("#1F6FEB")
+	// Adaptive minimal palette — calm and legible on both dark and light terminals.
+	colorInk         = lipgloss.AdaptiveColor{Light: "#1F2328", Dark: "#E6EDF3"}
+	colorMuted       = lipgloss.AdaptiveColor{Light: "#656D76", Dark: "#7D8590"}
+	colorBlue        = lipgloss.AdaptiveColor{Light: "#0969DA", Dark: "#58A6FF"}
+	colorGreen       = lipgloss.AdaptiveColor{Light: "#1A7F37", Dark: "#3FB950"}
+	colorYellow      = lipgloss.AdaptiveColor{Light: "#9A6700", Dark: "#D29922"}
+	colorRed         = lipgloss.AdaptiveColor{Light: "#CF222E", Dark: "#F85149"}
+	colorBorder      = lipgloss.AdaptiveColor{Light: "#D0D7DE", Dark: "#30363D"}
+	colorBorderFocus = lipgloss.AdaptiveColor{Light: "#0969DA", Dark: "#58A6FF"}
+	colorSelectedBg  = lipgloss.AdaptiveColor{Light: "#EBF4FF", Dark: "#162436"}
+	colorBarBg       = lipgloss.AdaptiveColor{Light: "#F6F8FA", Dark: "#161B22"}
 
-	appStyle = lipgloss.NewStyle().
+	// Slim borderless chrome bars.
+	headerBarStyle = lipgloss.NewStyle().
 			Foreground(colorInk).
-			Background(lipgloss.Color("#0D1117"))
-
-	headerStyle = lipgloss.NewStyle().
-			Foreground(colorInk).
-			Background(colorPanel).
-			Border(lipgloss.RoundedBorder()).
-			BorderForeground(colorBorder).
+			Background(colorBarBg).
 			Padding(0, 1)
 
-	titleStyle = lipgloss.NewStyle().
+	footerBarStyle = lipgloss.NewStyle().
+			Foreground(colorMuted).
+			Background(colorBarBg).
+			Padding(0, 1)
+
+	brandStyle = lipgloss.NewStyle().
 			Foreground(colorBlue).
 			Bold(true)
 
-	pillStyle = lipgloss.NewStyle().
-			Foreground(lipgloss.Color("#0D1117")).
-			Background(colorGreen).
-			Bold(true).
-			Padding(0, 1)
+	breadcrumbStyle = lipgloss.NewStyle().
+			Foreground(colorMuted)
 
-	panelStyle = lipgloss.NewStyle().
-			Background(colorPanel).
+	// Compact split panes — single border, tight padding(0, 1).
+	paneStyle = lipgloss.NewStyle().
 			Border(lipgloss.RoundedBorder()).
 			BorderForeground(colorBorder).
-			Padding(1, 2)
-
-	menuItemStyle = lipgloss.NewStyle().
-			Border(lipgloss.NormalBorder(), false, false, false, true).
-			BorderForeground(colorBorder).
 			Padding(0, 1)
 
-	menuItemSelectedStyle = menuItemStyle.Copy().
-				BorderForeground(colorSelected).
+	paneFocusedStyle = lipgloss.NewStyle().
+				Border(lipgloss.RoundedBorder()).
+				BorderForeground(colorBorderFocus).
+				Padding(0, 1)
+
+	paneTitleStyle = lipgloss.NewStyle().
+			Foreground(colorMuted).
+			Bold(false)
+
+	paneTitleFocusedStyle = lipgloss.NewStyle().
+				Foreground(colorBlue).
+				Bold(true)
+
+	sectionLabelStyle = lipgloss.NewStyle().
+				Foreground(colorMuted)
+
+	// Single-line menu rows — no per-item borders.
+	menuRowStyle = lipgloss.NewStyle().
+			Foreground(colorInk)
+
+	menuRowDimStyle = lipgloss.NewStyle().
+			Foreground(colorMuted)
+
+	menuRowSelectedStyle = lipgloss.NewStyle().
 				Foreground(colorInk).
-				Background(lipgloss.Color("#10233F"))
+				Background(colorSelectedBg).
+				Bold(true)
+
+	menuRowSelectedUnfocusedStyle = lipgloss.NewStyle().
+					Foreground(colorBlue).
+					Bold(false)
+
+	menuKeyStyle = lipgloss.NewStyle().
+			Foreground(colorMuted)
+
+	menuKeySelectedStyle = lipgloss.NewStyle().
+				Foreground(colorBlue).
+				Background(colorSelectedBg).
+				Bold(true)
 
 	labelStyle = lipgloss.NewStyle().
+			Foreground(colorInk).
 			Bold(true)
 
 	descStyle = lipgloss.NewStyle().
 			Foreground(colorMuted)
+
+	keyHintStyle = lipgloss.NewStyle().
+			Foreground(colorBlue)
 
 	errorTextStyle = lipgloss.NewStyle().
 			Foreground(colorRed).
@@ -66,25 +99,36 @@ var (
 	successTextStyle = lipgloss.NewStyle().
 				Foreground(colorGreen)
 
-	logStyle = lipgloss.NewStyle().
-			Foreground(lipgloss.Color("#C9D1D9"))
+	// Structured log styles.
+	logTimeStyle = lipgloss.NewStyle().
+			Foreground(colorMuted)
 
-	logErrorStyle = lipgloss.NewStyle().
-			Foreground(colorRed)
-
-	logWarnStyle = lipgloss.NewStyle().
-			Foreground(colorYellow)
+	logBodyStyle = lipgloss.NewStyle().
+			Foreground(colorInk)
 
 	logHealthStyle = lipgloss.NewStyle().
 			Foreground(colorMuted)
 
-	footerStyle = lipgloss.NewStyle().
-			Foreground(colorMuted).
-			Background(colorPanel).
-			Padding(0, 1)
+	logTagErrStyle = lipgloss.NewStyle().
+			Foreground(colorRed).
+			Bold(true)
+
+	logTagWarnStyle = lipgloss.NewStyle().
+			Foreground(colorYellow).
+			Bold(true)
+
+	logTagOkStyle = lipgloss.NewStyle().
+			Foreground(colorGreen).
+			Bold(true)
+
+	logTagInfoStyle = lipgloss.NewStyle().
+			Foreground(colorBlue)
+
+	logTagDebugStyle = lipgloss.NewStyle().
+				Foreground(colorMuted)
 )
 
-func statusColor(state RuntimeState) lipgloss.Color {
+func statusColor(state RuntimeState) lipgloss.TerminalColor {
 	switch state {
 	case stateRunning:
 		return colorGreen

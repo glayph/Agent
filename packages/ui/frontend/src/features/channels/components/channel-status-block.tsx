@@ -121,7 +121,7 @@ export function ChannelStatusBlock({
       aria-label={t("channels.page.statusBlock")}
       className="bg-card text-card-foreground border-border/60 rounded-xl border shadow-sm"
     >
-      <div className="flex items-center justify-between gap-4 px-4 py-3 sm:px-5">
+      <div className="flex flex-col items-start gap-3 px-4 py-3 sm:flex-row sm:items-center sm:justify-between sm:gap-4 sm:px-5">
         <div className="min-w-0 space-y-1">
           <p className="text-sm font-medium">
             {t("channels.page.statusBlock")}

@@ -49,7 +49,7 @@ export function ToolsPage() {
 
       <div
         ref={scrollContainerRef}
-        className="flex-1 overflow-auto px-4 py-4 pb-20 sm:px-6 sm:py-6"
+        className="flex-1 overflow-auto px-4 py-4 pb-8 sm:pb-10 sm:px-6 sm:py-6"
         data-miki-page-body="true"
       >
         <div

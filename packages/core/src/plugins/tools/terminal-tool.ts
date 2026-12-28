@@ -429,7 +429,7 @@ export function createTerminalTools(options: TerminalToolOptions): EngineTool[] 
   const run: EngineTool = {
     name: "terminal_run",
     description:
-      "Run any shell command like a human at a terminal (builds, tests, git, package managers, scripts, installs, system inspection). " +
+      "Run any shell command like a human at a terminal (builds, tests, git, package managers, scripts, installs, system inspection). Reserve for shell, file, build, git, and code tasks—do not use shell commands to open, browse, or interact with web pages or desktop GUIs; use browser_* or computer_* instead. " +
       `This machine runs ${process.platform === "win32" ? "Windows: commands run in cmd.exe, so use Windows commands (or powershell -Command) and Windows paths" : process.platform === "darwin" ? "macOS: commands run in sh (zsh-compatible), so use POSIX commands" : "Linux: commands run in sh (POSIX)"}. ` +
       `It waits up to wait_seconds (default ${MAX_WAIT_SECONDS}) for the command to finish and returns stdout, stderr and the exit code. ` +
       "A foreground command that is still running after wait_seconds is not killed yet: you get status \"running\" with a process_id and the output so far; then use terminal_status to wait again, " +

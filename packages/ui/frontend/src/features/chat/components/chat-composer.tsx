@@ -474,7 +474,9 @@ export function ChatComposer({
     ? t("chat.transcribingVoice", { defaultValue: "Transcribing…" })
     : isRecording
       ? t("chat.stopVoice", { defaultValue: "Stop recording" })
-      : t("chat.startVoice", { defaultValue: "Record voice message" })
+      : !audioSupported
+        ? t("chat.voiceModelUnsupported", { defaultValue: "Voice input is not supported by the selected model" })
+        : t("chat.startVoice", { defaultValue: "Record voice message" })
   const stopLabel = t("chat.stopGenerating", { defaultValue: "Stop generating" })
   const actionLabel = showStopAction
     ? stopLabel
@@ -650,6 +652,7 @@ export function ChatComposer({
 
             <Tooltip delayDuration={700}>
               <TooltipTrigger asChild>
+                <span className="inline-flex">
                 <Button
                   type="button"
                   size="icon"
@@ -708,6 +711,7 @@ export function ChatComposer({
                     )}
                   </span>
                 </Button>
+                </span>
               </TooltipTrigger>
               <TooltipContent
                 className="bg-muted text-foreground border-transparent text-center whitespace-pre-line shadow-none"

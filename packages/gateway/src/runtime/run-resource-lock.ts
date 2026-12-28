@@ -143,6 +143,8 @@ export class RunScopedSerialExecutor {
       if (signal.aborted) throw this.abortError(signal.reason);
       return await execute();
     } finally {
+      // Never release our slot until `previous` has settled, so an aborted waiter cannot break mutual exclusion.
+      await previous.then(() => undefined, () => undefined);
       release();
       if (this.tails.get(runId) === current) this.tails.delete(runId);
     }

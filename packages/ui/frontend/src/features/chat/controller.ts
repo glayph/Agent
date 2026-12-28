@@ -1,4 +1,5 @@
 import { getDefaultStore } from "jotai"
+import { showBrowserNotification } from "../../lib/browser-notifications"
 import { notify } from "@/lib/notify"
 
 import {
@@ -403,6 +404,16 @@ export async function connectChat() {
               : ""
           // Progress and warning notices are status noise. Result and discovery
           // notices are user-facing Agent messages and belong in the transcript.
+          if (notificationKind === "result" || notificationKind === "discovery" || notificationKind === "warning") {
+            const noticeText = typeof proactivePayload.content === "string" ? proactivePayload.content : ""
+            if (noticeText.trim()) {
+              showBrowserNotification({
+                title: notificationKind === "warning" ? "Agent Miki Warning" : "Agent Miki",
+                body: noticeText,
+                tag: `miki:${notificationKind}:${typeof proactivePayload.message_id === "string" ? proactivePayload.message_id : sessionId}`,
+              })
+            }
+          }
           if (notificationKind !== "result" && notificationKind !== "discovery") {
             return
           }

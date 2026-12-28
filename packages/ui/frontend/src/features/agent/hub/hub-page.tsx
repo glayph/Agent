@@ -15,7 +15,7 @@ export function HubPage() {
 
   return (
     <div className="flex h-full flex-col" data-miki-page="skills-discover">
-      <PageHeader title={t("navigation.hub")}>
+      <PageHeader title={t("navigation.hub")} description={t("pages.agent.skills.marketplace_description")}>
         <Button
           asChild
           variant="outline"

@@ -20,6 +20,7 @@ import type { FileMemoryService, retrieveRelevantTurns } from "@miki/memory/file
 import { ProviderRequestError } from "../providers/provider-error.js"
 import { charsPerToken, TokenBudgetManager } from "@miki/core/token-budget-manager"
 import { imageDataUrlFromMediaUrl, workspaceRelativePathFromMediaUrl } from "./chat-attachments.js"
+import { verifyOutboundAttachments } from "./outbound-verifier.js"
 import { DEFAULT_CHAT_QUEUE_WAIT_MS, resolveChatInactivityTimeoutMs, resolveChatQueueWaitMs, resolveMaxWallTimeMs, resolveToolFeedbackMaxArgsLength, type resolveContextWindowTokens } from "../runtime/runtime-settings.js"
 import { createKeyedLane, LaneWaitAbortedError, LaneWaitTimeoutError, type KeyedLane } from "../channels/session-lane.js"
 import type { RunStream, StreamHub, StreamStatus } from "./stream-hub.js"
@@ -1416,7 +1417,19 @@ export function createChatTurnRunner(deps: ChatTurnRunnerDeps): ChatTurnRunner {
             const id = finalIds[i] || item.id
             const createdAt = new Date(Date.now() + i).toISOString()
             const isLastChunk = i === chunks.length - 1
-            const proof = isLastChunk ? mapper.attachments() : []
+            const verifiedProof = isLastChunk
+              ? verifyOutboundAttachments({
+                  userPrompt: content,
+                  text: item.content,
+                  attachments: mapper.attachments(),
+                  source: "auto_proof",
+                  attachmentContext: { workspaceRoot, dataRoot },
+                })
+              : null
+            if (verifiedProof && verifiedProof.rejected.length > 0) {
+              appendGatewayLog(`[outbound-verifier] run=${runId} blocked ${verifiedProof.rejected.length} attachment(s): ${verifiedProof.rejected.map((r) => `${r.attachment.filename}(${r.reason})`).join(", ")}`)
+            }
+            const proof = verifiedProof?.allowed ?? []
             db.prepare("INSERT INTO chat_messages(id,session_id,role,content,created_at,kind,model_name,context_id,attachments_json,reply_to_message_id,tool_trace_json) VALUES(?,?,?,?,?,?,?,?,?,?,?)").run(id, sessionId, "assistant", item.content, createdAt, messageKind, modelName || null, contextId, proof.length > 0 ? JSON.stringify(proof) : null, persistedUserMessageId ?? null, isLastChunk ? toolTraceJson : null)
           }
           db.prepare("UPDATE chat_sessions SET updated_at=? WHERE id=?").run(now(), sessionId)

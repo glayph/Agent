@@ -43,6 +43,8 @@ function connectionFingerprint(config: McpServerConfig): string {
     headers: config.headers ?? {},
     headerEnv: config.headerEnv ?? {},
     env: config.env ?? {},
+    envFile: config.envFile ?? null,
+    deferred: config.deferred === true,
     enabled: config.enabled,
     allowSideEffects: config.allowSideEffects === true,
   });
@@ -89,13 +91,16 @@ function mergeEnv(
   baseDir: string,
   config: McpServerConfig,
 ): Record<string, string> | undefined {
-  const fileEnv = config.envFile
-    ? parseEnvFile(
-        path.isAbsolute(config.envFile)
-          ? config.envFile
-          : path.resolve(baseDir, config.envFile),
-      )
-    : {};
+  let fileEnv: Record<string, string> = {};
+  if (config.envFile) {
+    const resolvedBase = path.resolve(baseDir);
+    const resolvedEnvFile = path.resolve(baseDir, config.envFile);
+    if (resolvedEnvFile === resolvedBase || resolvedEnvFile.startsWith(resolvedBase + path.sep)) {
+      fileEnv = parseEnvFile(resolvedEnvFile);
+    } else {
+      throw new Error("MCP envFile must stay within the workspace directory.");
+    }
+  }
   const merged = {
     ...fileEnv,
     ...(config.env || {}),
@@ -322,13 +327,16 @@ export class ExternalMcpConnectorManager {
     if (!config.command) {
       throw new Error(`MCP stdio server ${config.name} needs command`);
     }
-    return new StdioClientTransport({
+    const transport = new StdioClientTransport({
       command: config.command,
       args: config.args || [],
       env: mergeEnv(this.workspaceDir, config),
       cwd: this.workspaceDir,
       stderr: "pipe",
     });
+    // Drain stderr pipe continuously so verbose stdio MCP servers cannot deadlock on a full OS pipe buffer.
+    transport.stderr?.on("data", () => undefined);
+    return transport;
   }
 
   private async withMcpTimeout<T>(

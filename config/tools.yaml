@@ -70,11 +70,11 @@ runtime:
     allow_network: true
     allow_secrets: false
     allow_filesystem_write: true
-    allow_shell: true
+    allow_shell: false
     # No filesystem-rooted sandbox is implemented yet; executable contracts remain blocked
     # unless the owner explicitly opts into unsafe host execution.
-    require_os_sandbox: false
-    allow_unsafe_host_execution: true
+    require_os_sandbox: true
+    allow_unsafe_host_execution: false
   mcp:
     enabled: true
     discovery:

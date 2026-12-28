@@ -979,7 +979,7 @@ export function ActivityView() {
             ))}
           </ul>
         )}
-        <div className="mt-3 flex items-center justify-between gap-2">
+        <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
           <span className="text-muted-foreground text-[11px]">Showing {toolCalls.length} most recent recorded nodes</span>
           <button type="button" disabled={monitorHistoryLoading || monitorHistoryCursor === null} onClick={() => { setToolCallLimit((current) => current + 20); if (monitorHistoryCursor) void loadMonitorHistory(monitorHistoryCursor) }} className="border-border rounded-md border px-2.5 py-1 text-xs disabled:opacity-50">
             {monitorHistoryLoading ? "Loading history…" : monitorHistoryCursor ? "Load older activity" : "No older history"}

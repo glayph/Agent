@@ -394,7 +394,7 @@ export function MemoryPage() {
           </div>
         )}
         {loading && !stats ? (
-          <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-4">
+          <div className="grid grid-cols-2 gap-3 md:gap-4 xl:grid-cols-4">
             {Array.from({ length: 4 }).map((_, index) => (
               <Skeleton key={index} className="h-28 rounded-lg" />
             ))}
@@ -412,7 +412,7 @@ export function MemoryPage() {
           </div>
         ) : (
           <div className="flex min-w-0 flex-col gap-5">
-            <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-4">
+            <div className="grid grid-cols-2 gap-3 md:gap-4 xl:grid-cols-4">
               <Metric
                 label={t("pages.memory.metrics.chunks", { defaultValue: "Chunks" })}
                 value={stats?.chunks ?? 0}
@@ -431,7 +431,7 @@ export function MemoryPage() {
                     />
             </div>
 
-            <div className="inline-flex flex-wrap items-center gap-1 rounded-full border border-[var(--topbar-border)] bg-[var(--topbar-control-bg)] p-1" role="tablist" aria-label={t("pages.memory.sectionsLabel", { defaultValue: "Memory sections" })}>
+            <div className="flex w-full flex-wrap items-center gap-1 rounded-2xl sm:inline-flex sm:w-auto sm:rounded-full border border-[var(--topbar-border)] bg-[var(--topbar-control-bg)] p-1" role="tablist" aria-label={t("pages.memory.sectionsLabel", { defaultValue: "Memory sections" })}>
               <button
                 type="button"
                 role="tab"
@@ -663,7 +663,7 @@ export function MemoryPage() {
               )}
             </SectionPanel>
 
-            <div className="grid gap-5 xl:grid-cols-[1.3fr_0.7fr]">
+            <div className="grid min-w-0 gap-5 xl:grid-cols-[1.3fr_0.7fr]">
               <SectionPanel
                 title={t("pages.memory.chunks_title", {
                   defaultValue: "Memory chunks",

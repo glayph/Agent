@@ -73,7 +73,7 @@ export function ResultsPanel({
               </div>
             ) : marketResults.length ? (
               <div className="space-y-4">
-                <div className="border-border/40 flex items-center justify-between border-b pb-4">
+                <div className="border-border/40 flex flex-wrap items-baseline justify-between gap-2 border-b pb-4">
                   <h3 className="text-foreground/85 text-base font-semibold">
                     {t("pages.agent.skills.marketplace_results_title", {
                       query: submittedQuery,

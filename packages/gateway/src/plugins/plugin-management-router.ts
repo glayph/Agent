@@ -346,7 +346,7 @@ export function createPluginManagementRouter(options: PluginManagementOptions) {
       path.join(packageRoot, ".miki-plugin-runner.mjs"), entry]
     let child: ChildProcessWithoutNullStreams
     const pluginEnv = guestMode
-      ? { ...process.env, HOME: process.env.HOME || packageRoot, NODE_ENV: "production", MIKI_PLUGIN_ID: manifest.id, MIKI_PLUGIN_VERSION: manifest.version, MIKI_PLUGIN_PERMISSIONS: JSON.stringify(granted) }
+      ? { PATH: process.env.PATH || "/usr/bin:/bin", HOME: process.env.HOME || packageRoot, LANG: process.env.LANG || "C.UTF-8", NODE_ENV: "production", MIKI_PLUGIN_ID: manifest.id, MIKI_PLUGIN_VERSION: manifest.version, MIKI_PLUGIN_PERMISSIONS: JSON.stringify(granted) }
       : { PATH: "/usr/bin:/bin", HOME: packageRoot, NODE_ENV: "production", MIKI_PLUGIN_ID: manifest.id, MIKI_PLUGIN_VERSION: manifest.version, MIKI_PLUGIN_PERMISSIONS: JSON.stringify(granted) }
     if (guestMode) {
       // The outer disposable VM/container is the security boundary in owner mode.
@@ -631,7 +631,7 @@ export function createPluginManagementRouter(options: PluginManagementOptions) {
     return { removed: true, id, cleanup_pending: existsSync(stagedPath) }
   }
 
-  router.get("/installed", (_req, res) => res.json({ plugins: listRows().map(publicRow), total: db.prepare("SELECT COUNT(*) AS n FROM plugin_installations").get() && (db.prepare("SELECT COUNT(*) AS n FROM plugin_installations").get() as { n: number }).n, sandbox_supported: sandboxAvailable && !unrestrictedGuestPlugins(), execution_mode: pluginExecutionMode() }))
+  router.get("/installed", (_req, res) => { const plugins = listRows().map(publicRow); return res.json({ plugins, total: plugins.length, sandbox_supported: sandboxAvailable && !unrestrictedGuestPlugins(), execution_mode: pluginExecutionMode() }) })
 
   router.get("/marketplace", (_req, res) => {
     const registry = readTrustedRegistry(configDir)

@@ -106,8 +106,8 @@ export function createSkillsRouter(options: SkillsRouterOptions): Router {
       res.json(
         await registry.search(
           query,
-          Number(req.query.limit) || 20,
-          Number(req.query.offset) || 0,
+          Math.min(Math.max(1, Math.trunc(Number(req.query.limit) || 20)), 100),
+          Math.max(0, Math.trunc(Number(req.query.offset) || 0)),
         ),
       );
     }),

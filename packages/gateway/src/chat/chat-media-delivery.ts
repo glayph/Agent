@@ -2,6 +2,8 @@ import { randomUUID } from "node:crypto"
 import type Database from "@miki/sqlite"
 import type { ChatMediaDelivery } from "./chat-send-file-tool.js"
 import type { RunStream } from "./stream-hub.js"
+import type { AttachmentContext } from "./chat-attachments.js"
+import { verifyOutboundAttachments, type RejectedAttachment } from "./outbound-verifier.js"
 
 interface SocketLike {
   readyState: number
@@ -20,6 +22,10 @@ export interface ChatMediaDeliveryDeps {
   proactiveSockets: Iterable<SocketLike>
   /** Optional hook to mirror delivered media into external channels (e.g. Telegram). */
   onDelivered?: (info: { messageId: string; sessionId: string; caption: string; attachments: ChatMediaDelivery["attachments"] }) => void
+  /** Optional outbound verification context to block unrequested internal screenshots. */
+  getAttachmentContext?: () => AttachmentContext
+  getUserPrompt?: (runId: string) => string | undefined
+  onBlocked?: (info: { runId: string; sessionId: string; rejected: RejectedAttachment[]; warnings: string[] }) => void
 }
 
 /**
@@ -30,10 +36,31 @@ export interface ChatMediaDeliveryDeps {
  */
 export function createChatMediaDelivery(deps: ChatMediaDeliveryDeps): (delivery: ChatMediaDelivery) => Promise<void> {
   return async (delivery) => {
+    const stream = deps.getStream(delivery.runId)
+    const userPrompt = delivery.userPrompt ?? deps.getUserPrompt?.(delivery.runId)
+    const verified = deps.getAttachmentContext
+      ? verifyOutboundAttachments({
+          userPrompt,
+          text: delivery.caption,
+          attachments: delivery.attachments,
+          source: stream && !stream.done ? "chat_send_file" : "proactive",
+          attachmentContext: deps.getAttachmentContext(),
+          modelAllowScreenshot: delivery.allowScreenshot,
+        })
+      : { allowed: delivery.attachments, rejected: [], userRequestedScreenshot: false, warnings: [] }
+    if (verified.rejected.length > 0 || verified.warnings.length > 0) {
+      deps.onBlocked?.({
+        runId: delivery.runId,
+        sessionId: stream?.sessionId ?? delivery.sessionId ?? "miki-main-chat",
+        rejected: verified.rejected,
+        warnings: verified.warnings,
+      })
+    }
+    if (verified.allowed.length === 0 && !delivery.caption.trim()) return
+
     const messageId = randomUUID()
     const createdAt = deps.now()
-    const attachmentsJson = JSON.stringify(delivery.attachments)
-    const stream = deps.getStream(delivery.runId)
+    const attachmentsJson = JSON.stringify(verified.allowed)
 
     if (stream && !stream.done) {
       deps.db.prepare("INSERT INTO chat_messages(id,session_id,role,content,created_at,kind,model_name,context_id,attachments_json,reply_to_message_id) VALUES(?,?,?,?,?,?,?,?,?,?)")
@@ -43,9 +70,9 @@ export function createChatMediaDelivery(deps: ChatMediaDeliveryDeps): (delivery:
         message_id: messageId,
         content: delivery.caption,
         kind: "normal",
-        attachments: delivery.attachments,
+        attachments: verified.allowed,
       })
-      deps.onDelivered?.({ messageId, sessionId: stream.sessionId, caption: delivery.caption, attachments: delivery.attachments })
+      deps.onDelivered?.({ messageId, sessionId: stream.sessionId, caption: delivery.caption, attachments: verified.allowed })
       return
     }
 
@@ -66,13 +93,13 @@ export function createChatMediaDelivery(deps: ChatMediaDeliveryDeps): (delivery:
         proactive: true,
         source: "chat_send_file",
         run_id: delivery.runId,
-        attachments: delivery.attachments,
+        attachments: verified.allowed,
       },
     })
     for (const socket of deps.proactiveSockets) {
       if (socket.readyState !== socket.OPEN) continue
       try { socket.send(frame) } catch { /* a dead socket must not lose the stored message */ }
     }
-    deps.onDelivered?.({ messageId, sessionId, caption: delivery.caption, attachments: delivery.attachments })
+    deps.onDelivered?.({ messageId, sessionId, caption: delivery.caption, attachments: verified.allowed })
   }
 }

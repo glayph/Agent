@@ -56,7 +56,7 @@ export function MobileNavTrigger({ className }: { className?: string }) {
       title={label}
       aria-expanded={open}
       className={cn(
-        "relative inline-flex size-8 shrink-0 items-center justify-center rounded-full border border-[var(--topbar-border)] bg-[var(--topbar-input-bg)] text-[var(--topbar-icon)] transition-colors hover:bg-[var(--topbar-icon-hover-bg)] hover:text-[var(--topbar-icon-hover-text)] focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none md:hidden",
+        "relative inline-flex size-9 md:size-8 shrink-0 items-center justify-center rounded-full border border-[var(--topbar-border)] bg-[var(--topbar-input-bg)] text-[var(--topbar-icon)] transition-colors hover:bg-[var(--topbar-icon-hover-bg)] hover:text-[var(--topbar-icon-hover-text)] focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none md:hidden",
         className,
       )}
     >

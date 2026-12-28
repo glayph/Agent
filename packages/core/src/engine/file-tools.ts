@@ -118,7 +118,12 @@ export function createFileManagementTools(options: FileToolsOptions): EngineTool
     const protectedFile = (name: string) => {
       const lower = name.toLowerCase();
       if (lower === ".env.example" || lower === ".env.sample" || lower === ".env.template") return false;
-      return lower === ".env" || lower.startsWith(".env.") || /^(id_rsa|id_ed25519|credentials\.json|secrets\.json)$/.test(lower) || /\.(pem|key|p12|pfx|keystore)$/i.test(lower);
+      return (
+        lower === ".env" ||
+        lower.startsWith(".env.") ||
+        /^(id_rsa|id_ed25519|credentials\.json|secrets\.json|secret-vault\.json|auth\.json|token\.json|\.npmrc)$/.test(lower) ||
+        /\.(pem|key|p12|pfx|keystore|sqlite|sqlite3|db)$/i.test(lower)
+      );
     };
     if (segments.some((segment, index) => protectedDirectories.has(segment) || (index === segments.length - 1 && protectedFile(segment)))) {
       throw new Error("Access to sensitive files and directories is blocked.");
@@ -190,6 +195,7 @@ export function createFileManagementTools(options: FileToolsOptions): EngineTool
       parameters: { type: "object", required: ["path"], properties: { path: { type: "string" } }, additionalProperties: false },
       execute(input) {
         const abs = resolve(input.path);
+        assertNotSensitive(abs);
         requireExisting(abs);
         const stat = fs.lstatSync(abs);
         return {

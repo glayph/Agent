@@ -139,14 +139,14 @@ export async function verifyGoalAcceptance(
               : `Tool '${check.name}' finished but did not confirm its effect.`;
         checks.push({ type: check.type, passed, detail });
       } else if (check.type === "http_status") {
-        const url = await validateNetworkUrl(check.url);
+        const url = await validateNetworkUrl(check.url, { allowPrivateNetworks: false, allowLocalhost: false });
         const controller = new AbortController();
         const timeout = setTimeout(() => controller.abort(), Math.max(1000, Math.min(30000, check.timeoutMs ?? 10000)));
         try {
           const response = await fetch(url, { redirect: "manual", signal: controller.signal });
           if (response.status >= 300 && response.status < 400) throw new Error("Redirects are not accepted by HTTP acceptance checks");
           const expected = check.expectedStatus ?? 200;
-          const body = check.bodyContains === undefined ? "" : await response.text();
+          const body = check.bodyContains === undefined ? "" : (await response.text()).slice(0, 1_048_576);
           const passed = response.status === expected && (check.bodyContains === undefined || matchesText(body, check.bodyContains));
           checks.push({ type: check.type, passed, detail: passed ? `HTTP ${response.status} matched the acceptance criteria.` : `HTTP ${response.status} did not match expected status/body criteria.` });
         } finally {

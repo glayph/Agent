@@ -227,7 +227,7 @@ export class ChannelDeliveryStore {
         // trusted recipient, otherwise the first channel would suppress all subsequent recipients.
         const key = input.idempotencyScope
           ? `${kind}:${input.chatMessageId}:${input.idempotencyScope}:${index}`
-          : `${kind}:${input.chatMessageId}:${index}`
+          : `${kind}:${input.channel}:${input.address}:${input.chatMessageId}:${index}`
         written += insert.run(key, input.channel, input.address, input.chatMessageId, index, body, index === 0 ? attachmentsJson : null, kind, stamp, stamp).changes
       })
     })
@@ -296,7 +296,9 @@ export class ChannelDeliveryStore {
     const permanent = Boolean(error && typeof error === "object" && (error as { permanent?: boolean }).permanent)
     // Replies may expire according to their delivery policy. A proactive notice is owner-facing
     // durable work and must not disappear simply because the owner was offline for a day.
-    const expired = row.kind !== "notice" && this.ttlMs > 0 && Date.parse(this.now()) - Date.parse(row.created_at) > this.ttlMs
+    // Notices stay durable longer than chat replies, but cap at 7x TTL (default 7 days) so broken channels cannot stall FIFO queues forever.
+    const maxAgeMs = row.kind === "notice" ? Math.max(this.ttlMs, 86_400_000) * 7 : this.ttlMs
+    const expired = this.ttlMs > 0 && Date.parse(this.now()) - Date.parse(row.created_at) > maxAgeMs
     if (permanent || expired) {
       this.db.prepare("UPDATE channel_outbox SET status='failed', attempts=attempts+1, last_error=? WHERE id=?").run(expired && !permanent ? `Gave up: older than the delivery time limit. ${message}` : message, row.id)
       return "failed"

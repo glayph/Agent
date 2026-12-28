@@ -731,16 +731,16 @@ export class OpenAICompatibleAdapter implements LLMProviderAdapter {
     // Gemini's OpenAI-compatible endpoint does not accept OpenAI reasoning
     // controls or stream usage metadata, even though it accepts the rest of
     // the chat-completions shape.
-    if (provider.id === "gemini") {
-      delete requestBody.thinking_level;
-      delete requestBody.reasoning_effort;
-      delete requestBody.stream_options;
-    }
     // Local models always stream: idle detection replaces a total timeout that would cut off long generations.
     let streaming = typeof request.onTextDelta === "function" || isLocalProvider(provider);
     if (streaming) {
       requestBody.stream = true;
       requestBody.stream_options = { include_usage: true };
+    }
+    if (provider.id === "gemini") {
+      delete requestBody.thinking_level;
+      delete requestBody.reasoning_effort;
+      delete requestBody.stream_options;
     }
     for (const key of Object.keys(requestBody)) {
       if (requestBody[key] === undefined) delete requestBody[key];

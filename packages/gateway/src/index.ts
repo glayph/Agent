@@ -411,6 +411,7 @@ const vectorMemorySearch = async (query: string, limit: number) => {
 }
 
 const gatewayRole = "primary-node-gateway"
+let drainRequested = false
 let shutdownRequested = false
 const shutdownHandlers: Array<() => void | Promise<void>> = []
 const lifecycleOwner = process.env.MIKI_24_7_RUNTIME === "1" ? "24-7-supervisor" : "launcher"
@@ -567,8 +568,8 @@ app.post("/api/gateway/restart", (_req, res) => {
   return undefined
 })
 app.post("/api/gateway/shutdown", (_req, res) => {
-  if (shutdownRequested) return res.status(202).json({ status: "pending_shutdown", supported: true, pending: true, pid: process.pid })
-  shutdownRequested = true
+  if (drainRequested || shutdownRequested) return res.status(202).json({ status: "pending_shutdown", supported: true, pending: true, pid: process.pid })
+  drainRequested = true
   appendGatewayLog("Gateway shutdown requested by dashboard.")
   const stopRequestPath = (process.env.MIKI_GATEWAY_STOP_FILE || process.env.MIKI_24_7_STOP_FILE)?.trim()
   if (stopRequestPath) {
@@ -680,8 +681,21 @@ const modelSecrets = () => createWorkspaceSecretVault(configDir)
 const storedModels = () => db.prepare("SELECT id,payload,is_default FROM model_configs ORDER BY id").all() as { id: number; payload: string; is_default: number }[]
 const modelSupportsAudio = (model: Record<string, unknown>): boolean => {
   if (model.supports_audio === true) return true
+  if (model.supports_audio === false) return false
+  const inputCaps = Array.isArray(model.input)
+    ? model.input
+    : Array.isArray(model.modalities)
+      ? model.modalities
+      : Array.isArray(model.capabilities)
+        ? model.capabilities
+        : []
+  if (inputCaps.some((cap) => String(cap || "").trim().toLowerCase() === "audio")) return true
   const provider = String(model.provider || "").trim().toLowerCase()
-  return provider === "gemini" || provider === "google"
+  const modelId = String(model.model || model.model_name || model.runtime_model || "").trim().toLowerCase()
+  if (/embedding|imagen|veo|text-embedding|moderation/i.test(modelId)) return false
+  if (/(?:^|[/:])gemini(?:[-_.\s]|$)|gpt-4o(?:-[a-z0-9-]+)?-audio|gpt-audio|gpt-realtime|qwen.*audio/i.test(modelId)) return true
+  if (["gemini", "google", "google-gemini", "google_genai", "gemini-api"].includes(provider) && !modelId) return true
+  return false
 }
 const hydrateStoredModel = (id: number, source: Record<string, unknown>): Record<string, unknown> => {
   const hydrated = { ...source }
@@ -759,7 +773,7 @@ const envModel = () => {
     api_base: providerDefaultApiBase(provider) || process.env.OPENAI_API_BASE || "https://api.openai.com/v1",
     api_key_set: Boolean(providerEnvironmentApiKey(provider)),
     enabled: true,
-    supports_audio: provider === "gemini" || provider === "google",
+    supports_audio: modelSupportsAudio({ provider, model: configuredModel() }),
   }
 }
 const providerOptions = () => [
@@ -3665,6 +3679,7 @@ async function shutdownWith(exitCode: number) {
   for (const handler of shutdownHandlers) {
     try { await handler() } catch (error) { appendGatewayLog(`Gateway shutdown handler failed: ${error instanceof Error ? error.message : String(error)}`) }
   }
+  try { await externalMcpManager.close() } catch (error) { appendGatewayLog(`MCP manager close failed during shutdown: ${error instanceof Error ? error.message : String(error)}`) }
   try { await autonomy.stop() } catch (error) { appendGatewayLog(`Autonomy stop failed during shutdown: ${error instanceof Error ? error.message : String(error)}`) }
   await serverClosed
   try { db.close() } catch (error) { appendGatewayLog(`Database close failed during shutdown: ${error instanceof Error ? error.message : String(error)}`) }

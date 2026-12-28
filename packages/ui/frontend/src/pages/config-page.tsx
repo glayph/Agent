@@ -783,7 +783,7 @@ function ConfigFormView() {
   )
 
   const actionButtons = (
-    <div className="flex justify-end gap-2">
+    <div className="flex flex-wrap justify-end gap-2">
       {factoryResetButton}
       <Button
         variant="outline"

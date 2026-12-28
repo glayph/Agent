@@ -15,8 +15,15 @@ export function webhookSecret(config: unknown, env: NodeJS.ProcessEnv = process.
 export function webhookAuthorized(secret: string, headers: { authorization?: string | string[]; "x-miki-webhook-secret"?: string | string[] }): boolean {
   if (!secret) return false
   const first = (v: string | string[] | undefined) => (Array.isArray(v) ? v[0] : v) ?? ""
-  const auth = first(headers.authorization)
-  const supplied = (/^Bearer\s+(.+)$/i.exec(auth)?.[1] ?? first(headers["x-miki-webhook-secret"])).trim()
+  const auth = first(headers.authorization).trim()
+  let supplied = ""
+  if (auth) {
+    const match = /^Bearer\s+(.+)$/i.exec(auth)
+    if (!match) return false
+    supplied = match[1].trim()
+  } else {
+    supplied = first(headers["x-miki-webhook-secret"]).trim()
+  }
   const a = Buffer.from(supplied)
   const b = Buffer.from(secret)
   return a.length === b.length && timingSafeEqual(a, b)

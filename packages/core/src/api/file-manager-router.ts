@@ -1580,7 +1580,7 @@ export function createFileManagerRouter({
         const targetPath = resolveInputPath(body.path);
         await assertCurrentMutableTarget(targetPath);
         await assertSafeFilesystemNode(targetPath);
-        const stat = await fsp.stat(targetPath);
+        const stat = await fsp.lstat(targetPath);
         if (stat.isDirectory() && body.recursive !== true) {
           throw new FileManagerError(
             400,
@@ -1591,7 +1591,7 @@ export function createFileManagerRouter({
           recursive: stat.isDirectory(),
           force: false,
         });
-        res.json({ status: "ok" });
+        res.json({ status: "ok", path: body.path, deleted: true });
       } catch (err) {
         if (err instanceof FileManagerError) {
           res.status(err.status).json({ error: err.message });

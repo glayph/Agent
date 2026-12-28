@@ -40,7 +40,7 @@ export function FilterBar({
   const { t } = useTranslation()
 
   return (
-    <div className="flex flex-wrap items-center gap-3 rounded-[1.75rem] border border-zinc-200/90 bg-white/95 px-3 py-1.5 shadow-xs backdrop-blur-md dark:border-zinc-800/90 dark:bg-zinc-900/95">
+    <div className="flex flex-wrap items-center gap-3 rounded-2xl sm:rounded-[1.75rem] border border-zinc-200/90 bg-white/95 px-3 py-1.5 shadow-xs backdrop-blur-md dark:border-zinc-800/90 dark:bg-zinc-900/95">
       <div className="relative min-w-[200px] flex-1">
         <IconSearch className="text-muted-foreground absolute top-1/2 left-3 size-4 -translate-y-1/2" />
         <Input
@@ -57,7 +57,7 @@ export function FilterBar({
       <div className="bg-border/60 hidden h-6 w-px sm:block" />
 
       <Select value={sourceFilter} onValueChange={onSourceFilterChange}>
-        <SelectTrigger className="hover:bg-background/50 focus:bg-background h-9 w-[140px] rounded-full border-transparent bg-transparent shadow-none hover:ring-1 focus:ring-1">
+        <SelectTrigger className="hover:bg-background/50 focus:bg-background h-9 w-full sm:w-auto sm:min-w-[140px] rounded-full border-transparent bg-transparent shadow-none hover:ring-1 focus:ring-1">
           <SelectValue placeholder={t("pages.agent.skills.source_label")} />
         </SelectTrigger>
         <SelectContent align="end">
@@ -78,7 +78,7 @@ export function FilterBar({
         value={sortOrder}
         onValueChange={(value) => onSortOrderChange(value as SkillSortOption)}
       >
-        <SelectTrigger className="hover:bg-background/50 focus:bg-background h-9 w-[160px] rounded-full border-transparent bg-transparent shadow-none hover:ring-1 focus:ring-1">
+        <SelectTrigger className="hover:bg-background/50 focus:bg-background h-9 w-full sm:w-auto sm:min-w-[160px] rounded-full border-transparent bg-transparent shadow-none hover:ring-1 focus:ring-1">
           <div className="flex items-center gap-2">
             <span className="text-muted-foreground text-xs">
               {t("pages.agent.skills.sort_label", {

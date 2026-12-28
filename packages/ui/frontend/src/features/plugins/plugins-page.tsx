@@ -303,7 +303,7 @@ function Row({
           )}
         </div>
       </div>
-      <div className="flex shrink-0 items-center gap-2 sm:pl-4">
+      <div className="flex shrink-0 flex-wrap items-center gap-2 sm:pl-4">
         {status && <StatusBadge status={status} />}
         {action}
       </div>
@@ -859,7 +859,7 @@ export function PluginsPage() {
             aria-label={t("pages.plugins.sectionNavigation", {
               defaultValue: "Plugin sections",
             })}
-            className="inline-flex flex-wrap items-center gap-1 rounded-full border border-[var(--topbar-border)] bg-[var(--topbar-control-bg)] p-1"
+            className="flex max-w-full flex-wrap items-center gap-1 rounded-2xl sm:inline-flex sm:rounded-full border border-[var(--topbar-border)] bg-[var(--topbar-control-bg)] p-1"
           >
             {NAVIGATION.map((item) => {
               const NavIcon = item.icon

@@ -201,7 +201,14 @@ export class MemoryGovernanceStore {
     if (input.sourceType === "verified_outcome" && !verified) status = "review"
     const id = randomUUID()
     let conflictKey = safeText(input.conflictKey ?? (input.kind === "preference" ? preferenceConflictKey(content) : ""), 256) || null
-    const expiresAt = input.expiresAt ? new Date(input.expiresAt).toISOString() : null
+    let expiresAt: string | null = null
+    if (input.expiresAt) {
+      const parsedExpires = new Date(input.expiresAt)
+      if (!Number.isFinite(parsedExpires.getTime())) {
+        throw new Error("Invalid expiresAt timestamp.")
+      }
+      expiresAt = parsedExpires.toISOString()
+    }
     const metadataJson = safeJson(input.metadata ?? {})
 
     const transaction = this.db.transaction(() => {

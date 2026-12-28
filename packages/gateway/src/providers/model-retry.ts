@@ -44,16 +44,33 @@ function retryAfterMsFrom(value: unknown, now = Date.now()): number | undefined 
 }
 
 /** Resolves after `ms`, or as soon as `signal` aborts, whichever comes first. */
+const MAX_TIMER_DELAY_MS = 2_147_000_000
+
 export function sleepUnlessAborted(ms: number, signal: AbortSignal): Promise<void> {
   return new Promise((resolve) => {
-    if (signal.aborted) return resolve()
-    const finish = () => {
-      clearTimeout(timer)
-      signal.removeEventListener("abort", finish)
+    if (signal.aborted || ms <= 0) return resolve()
+    let remaining = Math.ceil(ms)
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const cleanup = () => {
+      if (timer) clearTimeout(timer)
+      signal.removeEventListener("abort", onAbort)
+    }
+    const onAbort = () => {
+      cleanup()
       resolve()
     }
-    const timer = setTimeout(finish, ms)
-    signal.addEventListener("abort", finish, { once: true })
+    const step = () => {
+      if (signal.aborted) return onAbort()
+      if (remaining <= 0) {
+        cleanup()
+        return resolve()
+      }
+      const chunk = Math.min(remaining, MAX_TIMER_DELAY_MS)
+      remaining -= chunk
+      timer = setTimeout(step, chunk)
+    }
+    signal.addEventListener("abort", onAbort, { once: true })
+    step()
   })
 }
 

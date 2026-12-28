@@ -366,7 +366,7 @@ export function PluginReadinessPanel({
         ) : null}
       </div>
 
-      <div className="grid gap-3 md:grid-cols-5">
+      <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 xl:grid-cols-5">
         <SummaryTile
           label={t("pages.agent.skills.plugin_readiness.candidates", {
             defaultValue: "Candidates",

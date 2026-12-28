@@ -6,12 +6,12 @@ agent:
   thinking_level: adaptive
   language: bn
   timezone: Asia/Dhaka
-  verify_actions: false
-  always_plan: false
-  pre_action_verify: false
+  verify_actions: true
+  always_plan: true
+  pre_action_verify: true
   pre_action_double_check: false
   verification_scope: risky
-  pre_action_updates: false
+  pre_action_updates: true
   browser:
     clear_state_every_n_navigations: 1000000
     chrome_path: null
@@ -111,11 +111,11 @@ self_improvement:
     max_prompt_drift_percent: 20
   behavior_learning:
     enabled: true
-    mode: observe
+    mode: apply
     exploration_rate: 0.1
     exploration_floor: 0.02
     exploration_decay: 0.995
-    min_samples: 3
+    min_samples: 2
     max_draft_notes: 5
     retention_days: 90
     edge_credit_eta: 0.05
@@ -193,6 +193,11 @@ autonomy:
     capability_profile: operator
     allowed_tools:
       - web_search
+      - cron_create
+      - cron_list
+      - cron_pause
+      - cron_resume
+      - cron_cancel
     allowed_external_side_effect_tools:
       - computer_invoke
       - computer_set_text
@@ -248,7 +253,7 @@ agents:
     tool_feedback:
       enabled: true
       max_args_length: 300
-      separate_messages: true
+      separate_messages: false
     turn_profile:
       enabled: true
       history:

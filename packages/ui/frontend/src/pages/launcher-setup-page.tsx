@@ -73,7 +73,7 @@ export function LauncherSetupPage() {
     <LauncherAuthShell
       page="setup"
       actions={
-        <div className="launcher-auth-actions gap-2">
+        <div className="flex flex-wrap items-center gap-2">
         <DropdownMenu>
           <DropdownMenuTrigger asChild>
             <Button

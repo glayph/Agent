@@ -313,10 +313,11 @@ func (r *Runtime) forceStop() error {
 		case <-time.After(10 * time.Second):
 			r.mu.Lock()
 			r.state = stateError
-			r.err = "the gateway did not exit within 10 seconds"
-			r.appendLocked("Stop failed: " + r.err)
+			errMsg := "the gateway did not exit within 10 seconds"
+			r.err = errMsg
+			r.appendLocked("Stop failed: " + errMsg)
 			r.mu.Unlock()
-			return errors.New(r.err)
+			return errors.New(errMsg)
 		}
 	}
 	return nil
@@ -416,6 +417,14 @@ func (r *Runtime) DashboardURL() string {
 
 func (r *Runtime) Logs() []string {
 	return r.logs.Lines()
+}
+
+func (r *Runtime) LogsTotal() int {
+	return r.logs.Total()
+}
+
+func (r *Runtime) ClearLogs() {
+	r.logs.Reset()
 }
 
 func (r *Runtime) LogChannel() <-chan string {

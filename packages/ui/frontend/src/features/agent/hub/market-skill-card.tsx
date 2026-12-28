@@ -57,7 +57,7 @@ export function MarketSkillCard({
         <div className="absolute inset-x-0 top-0 h-1 bg-emerald-500/20" />
       )}
       <CardHeader className="pb-3">
-        <div className="flex items-start justify-between gap-4">
+        <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between sm:gap-4">
           <div className="min-w-0 flex-1 space-y-2">
             <div className="mb-1 flex flex-wrap items-center gap-2">
               <CardTitle className="text-base font-semibold tracking-tight">

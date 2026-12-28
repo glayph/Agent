@@ -564,7 +564,7 @@ export function ChatPage() {
           requestedModel: defaultModelId,
           requestedModelIndex: defaultModelIndex ? Number(defaultModelIndex) : undefined,
           allowCloudFallbackForRun,
-          audio: { data: await blobToBase64(blob), mimeType: blob.type || "audio/webm", filename },
+          audio: { data: await blobToBase64(blob), mimeType: (blob.type || "audio/webm").split(";", 1)[0].trim().toLowerCase(), filename },
         })
         if (!sent) {
           throw new Error("The voice message could not be sent to Agent Miki.")

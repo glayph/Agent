@@ -14,7 +14,12 @@ export function splitChannelConfig(raw: PlainRecord): { common: PlainRecord; set
     if (["enabled", "type", "allow_from", "group_trigger", "placeholder", "reasoning_channel_id", "typing"].includes(key)) common[key] = value
     else settings[key] = value
   }
-  if (isRecord(raw.settings)) Object.assign(settings, raw.settings)
+  if (isRecord(raw.settings)) {
+    for (const [k, v] of Object.entries(raw.settings)) {
+      if (v === "" && typeof settings[k] === "string" && settings[k] !== "") continue
+      settings[k] = v
+    }
+  }
   return { common, settings }
 }
 

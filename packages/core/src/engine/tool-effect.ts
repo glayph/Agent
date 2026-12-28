@@ -5,7 +5,7 @@
  * object, or that says nothing either way, is "unknown" (`undefined`), never "confirmed". Natural-language
  * text in a result is never interpreted. A call that merely finished is not proof its effect happened.
  */
-const EFFECT_FIELDS = ["delivered", "confirmed", "success", "ok"] as const;
+const EFFECT_FIELDS = ["delivered", "confirmed", "success", "ok", "deleted", "created", "updated"] as const;
 
 export function toolEffectConfirmation(output: unknown): boolean | undefined {
   let value = output;

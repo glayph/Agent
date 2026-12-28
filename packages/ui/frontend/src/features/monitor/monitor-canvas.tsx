@@ -257,7 +257,7 @@ function MonitorWorkspace() {
           value={nodeSearch}
           onChange={(e) => setNodeSearch(e.target.value)}
           placeholder={t("pages.monitor.searchNodes", { defaultValue: "Search nodes, tools, runs…" })}
-          className="border-border/50 bg-transparent text-foreground placeholder:text-muted-foreground h-7 min-h-0! w-48 rounded-md border px-2.5 text-[11px] shadow-none outline-none focus-visible:border-ring"
+          className="border-border/50 bg-transparent text-foreground placeholder:text-muted-foreground h-7 min-h-0! w-full sm:w-48 rounded-md border px-2.5 text-[11px] shadow-none outline-none focus-visible:border-ring"
         />
         <Select
           value={statusFilter}
@@ -293,7 +293,7 @@ function MonitorWorkspace() {
             ))}
           </SelectContent>
         </Select>
-        <div className="ml-auto flex items-center gap-1.5">
+        <div className="flex flex-wrap items-center gap-1.5 sm:ml-auto">
           {nextBefore !== null && (
             <Button
               size="xs"
@@ -324,7 +324,7 @@ function MonitorWorkspace() {
         </ReactFlowProvider>
       </div>
       {showNodeList && (
-        <div className="border-border/70 bg-card/60 max-h-56 min-h-32 overflow-x-auto overflow-y-auto border-t">
+        <div className="border-border/70 bg-card/60 max-h-[40svh] min-h-24 sm:max-h-56 overflow-x-auto overflow-y-auto border-t">
           <table className="w-full text-left text-[11px]">
             <thead className="bg-muted/60 text-muted-foreground sticky top-0 text-[10px] uppercase">
               <tr>

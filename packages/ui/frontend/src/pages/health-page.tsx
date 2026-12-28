@@ -131,7 +131,7 @@ function StatCard({
         </CardTitle>
       </CardHeader>
       <CardContent>
-        <div className="text-2xl font-semibold">{value}</div>
+        <div className="break-words text-xl font-semibold tabular-nums sm:text-2xl">{value}</div>
       </CardContent>
     </Card>
   )

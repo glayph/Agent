@@ -241,7 +241,7 @@ function ToolCard({
     >
       <CardContent className="flex h-full flex-col px-5 py-1">
         <div className="mb-0.5 flex items-start justify-between gap-4">
-          <div className="flex min-w-0 flex-1 items-center gap-3">
+          <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-2 gap-y-1">
             <h4 className="text-foreground/90 min-w-0 font-mono text-sm font-semibold tracking-tight break-all">
               {tool.name}
             </h4>

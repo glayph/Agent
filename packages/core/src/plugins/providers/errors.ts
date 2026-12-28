@@ -40,7 +40,17 @@ export class LLMProviderError extends Error {
       diagnostic?: LLMProviderDiagnostic;
     } = {},
   ) {
-    super(message, { cause: options.cause });
+    super(message, {
+      cause: options.cause && typeof options.cause === "object"
+        ? {
+            name: (options.cause as { name?: unknown }).name,
+            code: (options.cause as { code?: unknown }).code,
+            status: (options.cause as { status?: unknown }).status,
+            retryAfterMs: (options.cause as { retryAfterMs?: unknown }).retryAfterMs,
+            message: message,
+          }
+        : undefined,
+    });
     this.name = "LLMProviderError";
     this.providerId = options.providerId;
     this.status = options.status;

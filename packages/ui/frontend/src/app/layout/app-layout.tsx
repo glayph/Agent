@@ -68,7 +68,6 @@ export function AppLayout({ children }: { children: ReactNode }) {
     select: (state) => state.location.pathname,
   })
 
-  const isChatPage = pathname === "/"
   const isPluginSurface = [
     "/plugins",
     "/models",
@@ -78,9 +77,13 @@ export function AppLayout({ children }: { children: ReactNode }) {
     "/agent/tools",
     "/agent/activity",
     "/memory",
+    "/goals",
+    "/drive",
     "/config",
     "/health",
   ].some((path) => pathname === path || pathname.startsWith(`${path}/`))
+  const normalizedPath = pathname.length > 1 && pathname.endsWith("/") ? pathname.slice(0, -1) : pathname
+  const isChatPage = normalizedPath === "/" && !isPluginSurface
 
   return (
     <TooltipProvider delayDuration={150} skipDelayDuration={100}>
@@ -89,7 +92,7 @@ export function AppLayout({ children }: { children: ReactNode }) {
         onOpenChange={setMobileNavigationOpen}
       >
         <OfflineBanner />
-        <div className="bg-background text-foreground relative flex h-full min-h-0 w-full flex-col overflow-hidden">
+        <div className="bg-background text-foreground relative flex h-dvh max-h-dvh min-h-0 w-full flex-col overflow-hidden">
           <a
             href="#app-main"
             className="border-border bg-card text-foreground focus-visible:ring-ring fixed top-2 left-2 z-[100] -translate-y-16 rounded-xl border px-3 py-2 text-xs font-medium shadow-md transition-transform focus-visible:translate-y-0 focus-visible:ring-2 focus-visible:outline-none"
@@ -116,6 +119,10 @@ export function AppLayout({ children }: { children: ReactNode }) {
                 user={{ name: "Miki" }}
                 mobileNavigationOpen={mobileNavigationOpen}
                 onMobileNavigationOpenChange={setMobileNavigationOpen}
+                className={cn(
+                  "transition-[padding] duration-250 ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none",
+                  desktopSidebarOpen ? "md:pl-[14.75rem]" : "md:pl-14",
+                )}
               />
             ) : null}
             <main
@@ -125,10 +132,10 @@ export function AppLayout({ children }: { children: ReactNode }) {
               data-layout="route-content"
               className={cn(
                 cn(
-                  "relative z-10 flex min-h-0 w-full flex-1 flex-col overflow-y-auto bg-transparent pr-3 pb-0 pl-3 sm:pr-6",
-                  desktopSidebarOpen ? "md:pl-[14.75rem]" : "md:pl-3",
+                  "relative z-10 flex min-h-0 min-w-0 w-full flex-1 flex-col overflow-y-auto bg-transparent pr-[max(0.75rem,env(safe-area-inset-right))] pb-0 pl-[max(0.75rem,env(safe-area-inset-left))] transition-[padding] duration-250 ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none sm:pr-6",
+                  desktopSidebarOpen ? "md:pl-[14.75rem]" : "md:pl-14",
                 ),
-                isChatPage ? "pt-1" : "pt-3",
+                isChatPage ? "pt-1" : "pt-[max(0.75rem,env(safe-area-inset-top))]",
               )}
             >
               <RouteErrorBoundary>{children}</RouteErrorBoundary>

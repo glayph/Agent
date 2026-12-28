@@ -145,7 +145,7 @@ func discoverWorkspaceDir() string {
 		return "."
 	}
 	for dir := wd; ; dir = filepath.Dir(dir) {
-		if fileExists(filepath.Join(dir, "package.json")) && fileExists(filepath.Join(dir, "bin", "Miki.js")) {
+		if fileExists(filepath.Join(dir, "package.json")) && (fileExists(filepath.Join(dir, "bin", "miki.js")) || fileExists(filepath.Join(dir, "bin", "Miki.js"))) {
 			return dir
 		}
 		parent := filepath.Dir(dir)

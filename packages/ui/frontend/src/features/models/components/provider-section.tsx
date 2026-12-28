@@ -61,7 +61,7 @@ export function ProviderSection({
 
       {open && (
         <>
-          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-3">
+          <div className="grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-3">
             {models.map((model) => (
               <ModelCard
                 key={model.index}

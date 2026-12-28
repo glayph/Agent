@@ -70,7 +70,7 @@ export interface FloatingTopBarProps {
 }
 
 const MICRO_INTERACTION_CLASS =
-  "transition-all duration-200 ease-out active:scale-95"
+  "transition-[background-color,color,transform] duration-150 ease-out active:scale-95 motion-reduce:transition-none"
 
 const FOCUS_RING_CLASS =
   "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background"
@@ -321,7 +321,7 @@ export function FloatingTopBar({
       <header
         data-floating-topbar="true"
         className={cn(
-          "sticky top-0 z-20 flex min-h-11 w-full shrink-0 items-center justify-between gap-1.5 border-b border-border/60 bg-transparent px-2 py-1 select-none sm:min-h-12 sm:gap-2 sm:px-4 sm:py-1.5",
+          "sticky top-0 z-20 flex min-h-11 w-full shrink-0 items-center justify-between gap-2 border-b border-border/50 bg-background/80 px-2.5 py-1 backdrop-blur-md select-none sm:min-h-12 sm:px-4 sm:py-1.5",
           className,
         )}
       >
@@ -391,7 +391,7 @@ export function FloatingTopBar({
                   title={option.label}
                   onClick={() => handleSegmentSelect(option.id)}
                   className={cn(
-                      "inline-flex h-6 shrink-0 items-center gap-1 rounded-md px-1.5 text-xs font-medium whitespace-nowrap transition-all duration-200 ease-out active:scale-95 sm:h-7 sm:px-2.5",
+                      "inline-flex h-6 shrink-0 items-center gap-1 rounded-md px-1.5 text-xs font-medium whitespace-nowrap transition-[background-color,color,transform] duration-150 ease-out active:scale-95 motion-reduce:transition-none sm:h-7 sm:px-2.5",
                     FOCUS_RING_CLASS,
                     isActive
                       ? "bg-[var(--topbar-active-bg)] text-[var(--topbar-active-text)] shadow-xs"
@@ -447,18 +447,33 @@ export function FloatingTopBar({
                     FOCUS_RING_CLASS,
                   )}
                 >
-                  {user.avatarUrl ? (
-                    <img
-                      src={user.avatarUrl}
-                      alt={user.name}
-                      referrerPolicy="no-referrer"
-                      className="h-6 w-6 shrink-0 rounded-full border border-[var(--topbar-border)] object-cover"
+                  <span className="relative inline-flex shrink-0">
+                    {user.avatarUrl ? (
+                      <img
+                        src={user.avatarUrl}
+                        alt={user.name}
+                        referrerPolicy="no-referrer"
+                        className="h-6 w-6 shrink-0 rounded-full border border-[var(--topbar-border)] object-cover"
+                      />
+                    ) : (
+                      <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-[var(--topbar-active-bg)] text-[var(--topbar-active-text)] sm:h-6 sm:w-6">
+                        <IconUser className="h-3.5 w-3.5" aria-hidden="true" />
+                      </span>
+                    )}
+                    <span
+                      aria-hidden="true"
+                      className={cn(
+                        "ring-background absolute -right-0.5 -bottom-0.5 size-2 rounded-full ring-2",
+                        isRunning
+                          ? "bg-emerald-500"
+                          : isStarting || isRestarting
+                            ? "bg-amber-500"
+                            : gwState === "error"
+                              ? "bg-rose-500"
+                              : "bg-muted-foreground/60",
+                      )}
                     />
-                  ) : (
-                    <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-[var(--topbar-active-bg)] text-[var(--topbar-active-text)] sm:h-6 sm:w-6">
-                      <IconUser className="h-3.5 w-3.5" aria-hidden="true" />
-                    </span>
-                  )}
+                  </span>
                   <span className="hidden max-w-[76px] truncate text-[var(--topbar-text)] md:inline">
                     {user.name}
                   </span>
@@ -577,21 +592,7 @@ export function FloatingTopBar({
               </DropdownMenuContent>
             </DropdownMenu>
 
-            <button
-              type="button"
-              onClick={() => setShowLogoutDialog(true)}
-              aria-label={t("header.logout.confirm", {
-                defaultValue: "Sign out",
-              })}
-              title={t("header.logout.confirm", { defaultValue: "Sign out" })}
-              className={cn(
-                "hidden h-7 w-7 items-center justify-center rounded-full text-[var(--topbar-icon)] hover:bg-[var(--topbar-icon-hover-bg)] hover:text-[var(--topbar-icon-hover-text)] sm:inline-flex",
-                MICRO_INTERACTION_CLASS,
-                FOCUS_RING_CLASS,
-              )}
-            >
-              <IconLogout className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-            </button>
+
           </div>
         </div>
       </header>

@@ -296,7 +296,7 @@
     @apply bg-background text-foreground;
     margin: 0;
     min-width: 280px;
-    overflow-x: hidden;
+    overflow-x: clip;
     font-family: var(--font-sans);
     font-size: 0.9375rem;
     line-height: 1.55;
@@ -769,8 +769,9 @@ select:focus-visible {
 .launcher-auth-shell {
   position: relative;
   isolation: isolate;
-  min-height: 100svh;
-  overflow: hidden;
+  min-height: 100dvh;
+  overflow-x: hidden;
+  overflow-y: auto;
   background:
     radial-gradient(
       ellipse at 76% 50%,
@@ -2247,7 +2248,8 @@ body,
    like one workspace rather than a collection of unrelated screens.
    ============================================================================= */
 [data-page-header="true"] {
-  position: relative;
+  position: sticky;
+  top: 0;
 }
 
 [data-page-title="true"] {
@@ -4667,27 +4669,19 @@ main[data-motion-surface="route"] > * {
   }
 
   [data-floating-sidebar-nav="true"] {
-    max-height: 100dvh;
     opacity: 1;
-    transform: translateY(0) scale(1);
-    transform-origin: top left;
-    transition:
-      max-height 240ms cubic-bezier(0.2, 0.8, 0.2, 1),
-      opacity 160ms ease,
-      transform 220ms cubic-bezier(0.2, 0.8, 0.2, 1);
+    transition: opacity 160ms ease;
   }
 
   [data-floating-sidebar="true"][data-mobile-collapsed="true"]
     [data-floating-sidebar-nav="true"] {
-    max-height: 0;
-    overflow: hidden;
     opacity: 0;
     pointer-events: none;
-    transform: translateY(-0.5rem) scale(0.98);
   }
 }
 
 @media (prefers-reduced-motion: reduce) {
+  [data-floating-sidebar-nav="true"],
   .floating-sidebar__nav,
   .floating-sidebar__toggle-chevron,
   .floating-status-dot {

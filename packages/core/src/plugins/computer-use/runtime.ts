@@ -33,6 +33,7 @@ import {
 import { parseTier0Command } from "./tier0-fastpath.js";
 import os from "node:os";
 import { WIN_DESK_SCRIPT } from "./win-desk-script.js";
+import { LiveStreamBridge, type LiveStreamConfig, type RawFrameInput } from "./live-stream-bridge.js";
 
 export {
   detectAccountOrProfilePicker,
@@ -69,8 +70,8 @@ export interface ComputerElementLocator {
 /** Validate finite screen coordinates before injection. */
 export function requireScreenCoordinate(value: unknown, label = "coordinate"): number {
   const num = Number(value);
-  if (!Number.isFinite(num) || num < 0 || num > 32_768) {
-    throw new Error(`Invalid screen ${label}: expected a finite non-negative number.`);
+  if (!Number.isFinite(num) || num < -32_768 || num > 32_768) {
+    throw new Error(`Invalid screen ${label}: expected a finite virtual-desktop number.`);
   }
   return Math.round(num);
 }
@@ -191,9 +192,14 @@ class PersistentSidecarClient {
   }
 
   private onSafetyNotification?: (params: Record<string, unknown>) => void;
+  private onFrameNotification?: (params: Record<string, unknown>) => void;
 
   setSafetyHandler(handler: (params: Record<string, unknown>) => void): void {
     this.onSafetyNotification = handler;
+  }
+
+  setFrameHandler(handler: (params: Record<string, unknown>) => void): void {
+    this.onFrameNotification = handler;
   }
 
   private spawnSidecar(): ChildProcessWithoutNullStreams {
@@ -226,6 +232,8 @@ class PersistentSidecarClient {
         const notif = msg as { method?: string; params?: Record<string, unknown> };
         if (notif.method === "safety.triggered" && notif.params && this.onSafetyNotification) {
           this.onSafetyNotification(notif.params);
+        } else if (notif.method === "screen.frame" && notif.params && this.onFrameNotification) {
+          this.onFrameNotification(notif.params);
         }
         return;
       }
@@ -299,6 +307,45 @@ export class ComputerAgent {
   private readonly safety = new ComputerSafetyGate();
   private readonly elementCache = new Map<string, ComputerElementLocator>();
   private lastCommand: { method: string; args: Record<string, unknown> } | undefined;
+  private lastFrame: { frameId?: string; monitorId: string | null; originX: number; originY: number; scale: number; width?: number; height?: number } | undefined;
+  private readonly streamBridge: LiveStreamBridge;
+
+  constructor() {
+    this.streamBridge = new LiveStreamBridge({
+      targetFps: 2,
+      maxWidth: 1280,
+      diffThreshold: 0.015,
+      pullFrame: async (opts) => {
+        const res = JSON.parse(await this.screenshot({ max_width: opts.maxWidth, skip_if_unchanged: opts.skipIfUnchanged, ...(this.lastFrame?.monitorId ? { monitor_id: this.lastFrame.monitorId } : {}) })) as { ok: boolean; data?: RawFrameInput };
+        return res.ok ? (res.data ?? null) : null;
+      },
+    });
+    this.sidecar.setFrameHandler((params) => {
+      this.streamBridge.ingestFrame(params as RawFrameInput, true);
+    });
+    this.sidecar.setSafetyHandler((params) => {
+      const state = String(params.state ?? params.action ?? "");
+      if (state === "killed" || state === "stopped") this.streamBridge.stop({ clearBuffer: true });
+      else this.streamBridge.pause();
+    });
+  }
+
+  startLiveStream(config?: Partial<Pick<LiveStreamConfig, "targetFps" | "maxWidth" | "diffThreshold">>): void {
+    if (typeof config?.targetFps === "number") this.streamBridge.setTargetFps(config.targetFps);
+    this.streamBridge.start();
+  }
+
+  pauseLiveStream(): void {
+    this.streamBridge.pause();
+  }
+
+  stopLiveStream(): void {
+    this.streamBridge.stop({ clearBuffer: true });
+  }
+
+  getLiveStream(): LiveStreamBridge {
+    return this.streamBridge;
+  }
 
   private ok<T>(data: T, extra: Partial<ComputerResult<T>> = {}): string {
     return JSON.stringify({ ok: true, data, ...extra });
@@ -317,7 +364,7 @@ export class ComputerAgent {
       controlType: typeof el.control_type === "string" ? el.control_type : undefined,
       windowTitle: typeof el.window_title === "string" ? el.window_title : undefined,
       processName: typeof el.process_name === "string" ? el.process_name : undefined,
-      windowHandle: typeof el.pid === "number" ? el.pid : undefined,
+      windowHandle: typeof el.window_handle === "number" ? el.window_handle : undefined,
     });
   }
 
@@ -342,7 +389,9 @@ export class ComputerAgent {
   }
 
   async reconcileAfterCrash(): Promise<string> {
+    this.streamBridge.pause();
     this.elementCache.clear();
+    this.lastFrame = undefined;
     this.sidecar.close();
     let health: Record<string, unknown> | undefined;
     try {
@@ -472,6 +521,32 @@ export class ComputerAgent {
       const appId = typeof args.application_id === "string" ? args.application_id.trim() : "";
       const appName = typeof args.application_name === "string" ? args.application_name.trim() : appId;
       const lowerApp = appName.toLowerCase();
+      const reuseExisting = args.reuse_existing !== false && args.force_new_window !== true;
+      if (reuseExisting && (appName || rawUrl || args.window_title || args.process_name || args.window_handle)) {
+        try {
+          const listRes = await this.sidecar.call<{ windows?: Array<Record<string, unknown>> }>("list_windows", {}, 5_000);
+          const wins = Array.isArray(listRes.windows) ? listRes.windows : [];
+          const urlHint = rawUrl ? new URL(rawUrl).hostname.replace(/^www\./, "").split(".")[0] : "";
+          const wantedHandle = typeof args.window_handle === "number" ? args.window_handle : undefined;
+          const wantedTitle = String(args.window_title ?? urlHint ?? "").trim().toLowerCase();
+          const wantedProc = String(args.process_name ?? (lowerApp && !rawUrl ? lowerApp : "")).replace(/\.exe$/i, "").trim().toLowerCase();
+          const matched = wins
+            .filter((w) => {
+              if (wantedHandle !== undefined && w.window_handle === wantedHandle) return true;
+              const title = String(w.title ?? "").toLowerCase();
+              const proc = String(w.process_name ?? "").replace(/\.exe$/i, "").toLowerCase();
+              if (wantedTitle && wantedProc) return title.includes(wantedTitle) && proc.includes(wantedProc);
+              if (wantedTitle) return title.includes(wantedTitle);
+              if (wantedProc) return proc === wantedProc;
+              return false;
+            })
+            .sort((a, b) => Number(Boolean(b.is_foreground)) - Number(Boolean(a.is_foreground)) || Number(!b.is_minimized) - Number(!a.is_minimized))[0];
+          if (matched && typeof matched.window_handle === "number") {
+            await this.sidecar.call("focus", { window_handle: matched.window_handle }, 5_000);
+            return this.ok({ reused: true, launched: false, window: matched }, { tier: 1, elapsedMs: Date.now() - start });
+          }
+        } catch { /* fall through to normal launch when window listing is unavailable */ }
+      }
       const requestedBrowser: BrowserProfileInfo["browser"] | undefined =
         lowerApp.includes("edge") ? "edge"
           : lowerApp.includes("brave") ? "brave"
@@ -523,7 +598,7 @@ export class ComputerAgent {
       }
 
       if (appName && usesBuiltInWindowsDesk()) {
-        return this.ok(await this.sidecar.call("launch", { name: appName }, 20_000), { tier: 1, elapsedMs: Date.now() - start });
+        return this.ok(await this.sidecar.call("launch", { name: appName, ...(args.force_new_window === true ? { force_new_window: true } : {}) }, 20_000), { tier: 1, elapsedMs: Date.now() - start });
       }
 
       return this.fail(`Could not resolve executable for '${appName || "unknown"}'. Pass command or a supported browser name.`);
@@ -535,16 +610,41 @@ export class ComputerAgent {
   async screenshot(args: Record<string, unknown> = {}): Promise<string> {
     const start = Date.now();
     try {
+      const params: Record<string, unknown> = {
+        max_width: typeof args.max_width === "number" ? args.max_width : 1280,
+        skip_if_unchanged: Boolean(args.skip_if_unchanged),
+      };
+      if (typeof args.monitor_id === "string" && args.monitor_id.trim()) {
+        params.monitor_id = args.monitor_id.trim();
+      }
+      if (args.active_window_monitor !== undefined) {
+        params.active_window_monitor = Boolean(args.active_window_monitor);
+      }
       const res = await this.sidecar.call<{
+        frame_id?: string;
+        monitor_id?: string | null;
+        origin_x?: number;
+        origin_y?: number;
+        scale?: number;
         screenshot?: string;
+        data_b64?: string;
         width?: number;
         height?: number;
         unchanged?: boolean;
+        changed?: boolean;
         bytes?: number;
-      }>("screenshot", {
-        max_width: typeof args.max_width === "number" ? args.max_width : 1280,
-        skip_if_unchanged: Boolean(args.skip_if_unchanged),
-      }, 15_000);
+      }>("screenshot", params, 15_000);
+      if (typeof res.origin_x === "number" && typeof res.origin_y === "number" && typeof res.scale === "number") {
+        this.lastFrame = {
+          frameId: res.frame_id,
+          monitorId: res.monitor_id ?? null,
+          originX: res.origin_x,
+          originY: res.origin_y,
+          scale: res.scale,
+          width: res.width,
+          height: res.height,
+        };
+      }
       return this.ok(res, { tier: 2, elapsedMs: Date.now() - start });
     } catch (err) {
       return this.fail(err instanceof Error ? err.message : String(err));
@@ -687,8 +787,22 @@ export class ComputerAgent {
       if (!result.ok) { error = result.message ?? `${name} failed.`; break; }
       completed += 1;
     }
-    if (!signal?.aborted) await new Promise((resolve) => setTimeout(resolve, 300));
-    const shot = JSON.parse(await this.screenshot({})) as { ok: boolean; data?: Record<string, unknown>; message?: string };
+    let shot: { ok: boolean; data?: Record<string, unknown>; message?: string };
+    const latestLive = this.streamBridge.getStats().state === "running" ? this.streamBridge.getLatestFrame() : undefined;
+    if (latestLive && Date.now() - latestLive.capturedAtMs < 400) {
+      if (typeof latestLive.originX === "number" && typeof latestLive.originY === "number" && typeof latestLive.scale === "number") {
+        this.lastFrame = { frameId: latestLive.frameId !== undefined ? String(latestLive.frameId) : undefined, monitorId: latestLive.monitorId ?? null, originX: latestLive.originX, originY: latestLive.originY, scale: latestLive.scale, width: latestLive.width, height: latestLive.height };
+      }
+      shot = { ok: true, data: { frame_id: latestLive.frameId, monitor_id: latestLive.monitorId, origin_x: latestLive.originX, origin_y: latestLive.originY, scale: latestLive.scale, width: latestLive.width, height: latestLive.height, screenshot: latestLive.dataB64 } };
+    } else {
+      if (!signal?.aborted) await new Promise((resolve) => setTimeout(resolve, 300));
+      const shotArgs: Record<string, unknown> = typeof args.monitor_id === "string" && args.monitor_id.trim()
+        ? { monitor_id: args.monitor_id.trim() }
+        : this.lastFrame?.monitorId
+          ? { monitor_id: this.lastFrame.monitorId }
+          : {};
+      shot = JSON.parse(await this.screenshot(shotArgs)) as { ok: boolean; data?: Record<string, unknown>; message?: string };
+    }
     return this.ok(
       { ...(shot.data ?? {}), completed, total: steps.length, ...(error ? { error } : {}), ...(shot.ok ? {} : { screenshotError: shot.message }) },
       { tier: 2 },
@@ -769,6 +883,7 @@ export class ComputerAgent {
     if (cmd.kind === "stop") {
       this.safety.recordEscape();
       this.safety.recordEscape();
+      this.streamBridge.stop({ clearBuffer: true });
       this.reconcileAfterCrash();
       return this.ok({ stopped: true }, { tier: 0 });
     }
@@ -784,6 +899,7 @@ export class ComputerAgent {
   }
 
   close(): void {
+    this.streamBridge.stop({ clearBuffer: true });
     this.sidecar.close();
   }
 }

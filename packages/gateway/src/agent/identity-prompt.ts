@@ -135,7 +135,7 @@ export function buildIdentityContext(input: {
   const files = readIdentityFiles(input.identityDirs ?? [], specialistId)
     || "[No identity files found. Do not invent an identity or owner preferences.]"
 
-  const maxChars = Math.max(400, input.maxChars ?? 2_400)
+  const maxChars = Math.max(400, input.maxChars ?? 6_000)
   const fixedLen = liveBlock.length + (personaBlock ? personaBlock.length + 2 : 0) + 2
   const filesBudget = Math.max(250, maxChars - fixedLen)
   const boundedFiles = files.length > filesBudget

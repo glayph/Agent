@@ -212,7 +212,7 @@ export async function probeProviderCompletion(
             message: error instanceof Error ? error.message : String(error),
           };
     try {
-      classifyError(classifiedInput, input.provider.id, diagnostic);
+      classifyError(classifiedInput, input.provider.id, diagnostic, [input.apiKey, input.provider.baseUrl].filter((v): v is string => typeof v === "string" && v.length > 0));
     } catch (classified) {
       const providerError = classified as LLMProviderError;
       return {

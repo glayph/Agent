@@ -129,9 +129,10 @@ export class ReplaySweeper {
   }
 
   private candidates(): ReplayCandidate[] {
+    const nowIso = new Date(this.now()).toISOString()
     return this.deps.db.prepare(
-      "SELECT id,session_id,context_id,status,status_detail,failure_kind,created_at,replay_attempts,next_retry_at FROM chat_messages WHERE role='user' AND replay_state IS NULL AND status IN ('queued','processing','retrying','failed') ORDER BY created_at ASC LIMIT 500",
-    ).all() as ReplayCandidate[]
+      "SELECT id,session_id,context_id,status,status_detail,failure_kind,created_at,replay_attempts,next_retry_at FROM chat_messages WHERE role='user' AND replay_state IS NULL AND (status IN ('queued','processing','retrying') OR (status='failed' AND failure_kind IN ('transient','rate_limit','network','provider_unavailable'))) AND (next_retry_at IS NULL OR next_retry_at <= ?) ORDER BY created_at ASC LIMIT 500",
+    ).all(nowIso) as ReplayCandidate[]
   }
 
   private async run(reason: string): Promise<SweepResult> {
@@ -239,6 +240,11 @@ export class ReplaySweeper {
         ? new Date(this.now() + this.rateLimitCooldownMs(nextAttempts, retryAfterMs)).toISOString()
         : null
       db.prepare("UPDATE chat_messages SET status='failed', status_detail=?, failure_kind=?, next_retry_at=? WHERE id=? AND status IN ('queued','processing','retrying')").run(`Replay failed: ${(error instanceof Error ? error.message : String(error)).slice(0, 300)}`, kind, nextRetryAt, message.id)
+      try {
+        if (this.deps.taskStore && this.deps.taskStore.get(durableId)?.status === "running") {
+          this.deps.taskStore.transition(durableId, "retrying", { now: new Date(this.now()).toISOString(), reason: `Replay threw: ${(error instanceof Error ? error.message : String(error)).slice(0, 180)}`, ...(nextRetryAt ? { nextRetryAt } : {}) })
+        }
+      } catch { /* best effort */ }
       return false
     }
   }

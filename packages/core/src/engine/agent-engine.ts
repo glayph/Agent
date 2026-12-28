@@ -2504,7 +2504,10 @@ export class AgentEngine {
           record.resultPreview = previous.resultPreview;
           record.traceResult = previous.traceResult;
           if (previous.effectConfirmed !== undefined) record.effectConfirmed = previous.effectConfirmed;
-          if (previous.actionVerification) record.actionVerification = structuredClone(previous.actionVerification);
+          if (previous.actionVerification) {
+            record.actionVerification = structuredClone(previous.actionVerification);
+            record.verificationStatus = previous.verificationStatus ?? record.actionVerification.status;
+          }
           this.snapshot(state, turn, record);
           if (record.actionVerification?.status === "verified") this.markPlanDone(state, tool.name, record.planStepId);
           this.pushToolResult(state, call, previousResult.content);
@@ -2818,6 +2821,7 @@ export class AgentEngine {
           reason: "The independent verifier did not return a verdict; execution success is not proof of goal completion.",
           evidence: [],
         };
+        record.verificationStatus = record.actionVerification.status;
         record.status = verification?.status === "failed" ? "failed" : "succeeded";
         if (verification?.status === "failed") record.error = verification.reason;
         const verificationDetail = verification?.reason ?? "The independent verifier was unavailable; this is not a negative finding.";
@@ -2989,7 +2993,7 @@ export class AgentEngine {
     );
     for (const step of plan.steps) {
       if (status === "completed" && !step.tool && (step.status === "pending" || step.status === "running")) {
-        step.status = "done";
+        step.status = "skipped";
       } else if (step.status === "running") {
         if (failedStepIds.has(step.id)) step.status = "failed";
         else if (needsReviewStepIds.has(step.id)) step.status = "needs_review";
