@@ -351,6 +351,7 @@ describe("ProviderPluginRegistry", () => {
       "openai",
       "openai-compatible",
       "openrouter",
+      "opencode",
     ]);
     expect(
       builtinProviderPlugins.every(

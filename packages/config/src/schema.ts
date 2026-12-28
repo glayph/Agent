@@ -875,6 +875,11 @@ const PROACTIVE_SETTING_TYPES: Record<string, "boolean" | "number" | "string" | 
   share_min_gap_minutes: "number",
   observe_computer: "boolean",
   observation_timeout_ms: "number",
+  quota_backoff_max_seconds: "number",
+  idle_decision_max_seconds: "number",
+  ambient_token_budget_per_hour: "number",
+  ambient_thinking_level: "string",
+  idle_after_minutes: "number",
 };
 const THINKING_LEVELS = new Set(["adaptive", "auto", "off", "low", "medium", "high"]);
 

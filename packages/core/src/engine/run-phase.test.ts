@@ -24,7 +24,7 @@ describe("RunPhaseTracker", () => {
     const tracker = new RunPhaseTracker(undefined, now);
     tracker.observe(ev({ type: "tool.started", runId: "silent", tool: "terminal_run", callId: "a" }));
     tracker.observe(ev({ type: "tool.started", runId: "alive", tool: "file_run", callId: "b" }));
-    t += 340_000;
+    t += 370_000;
     tracker.observe(ev({ type: "tool.heartbeat", runId: "alive" }));
     const stalled = tracker.stalled();
     expect(stalled.map((s) => s.run_id)).toEqual(["silent"]);
@@ -43,10 +43,10 @@ describe("RunPhaseTracker", () => {
     expect(tracker.snapshot()).toEqual([]);
   });
 
-  it("flags a run that waits for an execution slot longer than 30 s", () => {
+  it("flags a run that waits for an execution slot longer than 120 s", () => {
     const tracker = new RunPhaseTracker(undefined, now);
     tracker.mark("fg", "waiting_slot", "behind goal #4");
-    t += 31_000;
+    t += 121_000;
     expect(tracker.stalled()[0]).toMatchObject({ run_id: "fg", phase: "waiting_slot" });
   });
 });

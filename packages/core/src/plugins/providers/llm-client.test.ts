@@ -196,7 +196,7 @@ describe("createFetchLLMClient streaming", () => {
       }),
     } as unknown as Response;
     try {
-      const client = createFetchLLMClient({ baseUrl: "http://127.0.0.1:8000/v1", model: "m", fetchImpl: jest.fn(async () => response) as never });
+      const client = createFetchLLMClient({ baseUrl: "http://127.0.0.1:8000/v1", model: "m", retries: 0, fetchImpl: jest.fn(async () => response) as never });
       await expect(client.complete([{ role: "user", content: "slow prefill" }], { onTextDelta: () => undefined })).rejects.toThrow(/first-token timeout/i);
     } finally {
       if (previousFirst === undefined) delete process.env.MIKI_LOCAL_LLM_FIRST_TOKEN_TIMEOUT_MS;

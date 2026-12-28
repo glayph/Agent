@@ -71,6 +71,7 @@ describe("skill tools", () => {
   it("declares approval for run/install/delete and none for read-only tools", () => {
     const byName = Object.fromEntries(tools.map((tool) => [tool.name, tool]));
     expect(Object.keys(byName).sort()).toEqual([
+      "skill_create",
       "skill_delete",
       "skill_install",
       "skill_list",
@@ -140,7 +141,7 @@ describe("skill tools", () => {
 
   it("skill_read pages through long Unicode instructions without splitting characters", async () => {
     const header = SKILL_MD("long-skill", "Paged instructions");
-    const longInstructions = `${header}${"x".repeat(19_999 - header.length)}🙂${"y".repeat(45_000)}`;
+    const longInstructions = `${header}${"x ".repeat(10_000).slice(0, 19_999 - header.length)}🙂${"y ".repeat(22_500)}`;
     await store.importBuffer(
       makeZip([{ name: "long/SKILL.md", data: longInstructions }]),
       "long.zip",
@@ -325,7 +326,7 @@ describe("agent engine with skills", () => {
       history: [{ role: "user", content: "greet the world" }],
     });
     expect(result.status).toBe("completed");
-    const system = String(llm.requests[0].messages[0].content);
+    const system = llm.requests[0].messages.filter((message) => message.role === "system").map((message) => String(message.content)).join("\n");
     expect(system).toContain("Installed skills");
     expect(system).toContain("demo-skill: Greets people from a script.");
     expect(approvalsSeen).toEqual(["skill_run"]);

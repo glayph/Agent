@@ -58,7 +58,7 @@ describe("provider gateway boundary", () => {
     ).rejects.toBeInstanceOf(LLMMissingCredentialError);
   });
 
-  it("classifies payment blocks as entitlement errors", () => {
+  it("treats a 401 as a credential problem even when the text mentions payment", () => {
     expect(() =>
       classifyError(
         {
@@ -74,7 +74,7 @@ describe("provider gateway boundary", () => {
           requestShape: { messageCount: 1, toolCount: 0, payloadBytes: 32 },
         },
       ),
-    ).toThrow(LLMEntitlementError);
+    ).toThrow(LLMMissingCredentialError);
   });
 
   it("keeps rate-limit errors retryable and provider-labelled", () => {

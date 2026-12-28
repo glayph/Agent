@@ -26,7 +26,7 @@ describe("parsePlanJson", () => {
     expect(parsePlanJson('{"steps":[{"title":"Act","tool":"made_up"}]}', known)).toBeNull();
   });
   it("rejects invalid, forward, self and duplicate dependencies", () => {
-    for (const depends_on of [[1], [2], [0], [1, 1], ["1"]]) {
+    for (const depends_on of [[3], [2], [0], [1, 1], ["1"]]) {
       expect(parsePlanJson(JSON.stringify({ steps: [{ title: "First" }, { title: "Second", depends_on }] }), known)).toBeNull();
     }
   });

@@ -522,7 +522,7 @@ describe("runtime config schema", () => {
 
   it("accepts agent.dynamic_budget and rejects out-of-range values", () => {
     expect(validateRuntimeConfig({ agent: { dynamic_budget: { enabled: true, extension_turns: 8, max_extensions: 3 } } }).valid).toBe(true);
-    expect(validateRuntimeConfig({ agent: { dynamic_budget: { max_extensions: 50 } } }).valid).toBe(false);
+    expect(validateRuntimeConfig({ agent: { dynamic_budget: { max_extensions: -1 } } }).valid).toBe(false);
   });
   it("requires risk acceptance, audit logging, and a note for unrestricted security overrides", () => {
     const missingAcknowledgement = validateRuntimeConfig({ agent: { security: { bypass_restrictions: true, sandbox_mode: false } } });

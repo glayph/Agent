@@ -436,7 +436,7 @@ function validateToolImageUrls(value: unknown): string[] {
   }).slice(0, 2);
 }
 
-function estimateContext(messages: EngineMessage[], toolSchemas: unknown): number {
+export function estimateContext(messages: EngineMessage[], toolSchemas: unknown): number {
   return contextEstimator.estimateMessagesTokens(messages, toolSchemas);
 }
 
@@ -1161,6 +1161,11 @@ export class AgentEngine {
                 query,
                 exposed_tools: exposed,
                 total_registered_tools: configuredSchemas.length,
+                // Word matching only works when the query shares a language with the
+                // tool metadata, so let the model pick an exact name when it fails.
+                ...(exposed.length === 0
+                  ? { available_tool_names: candidates.slice(0, 80).map((schema) => schema.function.name), hint: "Search again with the exact name of the tool you need." }
+                  : {}),
                 ...(selected.length && exposed.length < selected.length ? { not_exposed_context_budget: selected.filter((name) => !exposed.includes(name)) } : {}),
                 note: exposed.length
                   ? "The selected tool schemas are now available in the next model turn. Call them only when their described capability is relevant to the user's task."
@@ -1785,9 +1790,9 @@ export class AgentEngine {
           // or cloud models and newly rotated credentials without restarting the run.
           const failedRouteKey = llm.routeKey ?? llm.model;
           triedRoutes.add(failedRouteKey);
-          if (failureKind === "rate_limit" || authenticationFailure || entitlementFailure || modelUnavailableFailure || failureKind === "provider_unavailable" || failureKind === "network") {
+          if (failureKind === "rate_limit" || authenticationFailure || entitlementFailure || modelUnavailableFailure) {
             const explicitCooldown = Number(error && typeof error === "object" ? (error as { retryAfterMs?: unknown }).retryAfterMs : undefined);
-            const defaultCooldownMs = (failureKind === "provider_unavailable" || failureKind === "network") ? 60_000 : 5 * 60_000;
+            const defaultCooldownMs = 5 * 60_000;
             const cooldownMs = Number.isFinite(explicitCooldown) && explicitCooldown > 0 ? Math.min(3_600_000, explicitCooldown) : defaultCooldownMs;
             routeCooldownUntil.set(failedRouteKey, Date.now() + cooldownMs);
           }
@@ -2123,7 +2128,9 @@ export class AgentEngine {
         state.blockedStreak = 0;
         state.stagnantStreak = 0;
         if (loopRecoveries > 4) {
-          return finish("limit_reached", "", "Repeated duplicate/blocked tool calls exceeded the loop-recovery limit.");
+          // Leave through the wrap-up path so the user still gets an answer.
+          limitReason = "Repeated duplicate/blocked tool calls exceeded the loop-recovery limit.";
+          break turnLoop;
         }
         state.messages.push({
           role: "user",
@@ -2501,7 +2508,13 @@ export class AgentEngine {
           this.snapshot(state, turn, record);
           if (record.actionVerification?.status === "verified") this.markPlanDone(state, tool.name, record.planStepId);
           this.pushToolResult(state, call, previousResult.content);
-          state.blockedStreak = 0;
+          // Reusing a result once or twice is harmless; asking again and again is a loop.
+          if (seen > this.duplicateCallLimit + 1) {
+            state.blockedStreak += 1;
+            if (state.blockedStreak >= 3) state.loopDetected = true;
+          } else {
+            state.blockedStreak = 0;
+          }
           return;
         }
         if (tool.risk === "read" && seen <= this.duplicateCallLimit + 1) {

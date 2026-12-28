@@ -133,8 +133,8 @@ describe("file management tools", () => {
     const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "miki-owner-files-")));
     fs.writeFileSync(path.join(root, ".env"), "GUEST_TOKEN=value");
     const tools = Object.fromEntries(createFileManagementTools({ root, allowSensitivePaths: true }).map((t) => [t.name, t]));
-    await expect(tools.file_read.execute({ path: ".env" }, ctx())).resolves.toMatchObject({ content: "GUEST_TOKEN=value" });
-    await expect(tools.file_delete.execute({ path: ".env" }, ctx())).resolves.toMatchObject({ deleted: true });
+    expect(await tools.file_read.execute({ path: ".env" }, ctx())).toMatchObject({ content: "GUEST_TOKEN=value" });
+    expect(await tools.file_delete.execute({ path: ".env" }, ctx())).toMatchObject({ deleted: true });
     expect(fs.existsSync(path.join(root, ".env"))).toBe(false);
   });
 

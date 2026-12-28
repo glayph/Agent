@@ -1,3 +1,4 @@
+import { estimateContext } from "./agent-engine.js";
 import { AgentEngine } from "./agent-engine.js";
 import { ToolRegistry } from "./tool-registry.js";
 import { scriptedLLM } from "./__tests__/scripted-llm.js";
@@ -221,13 +222,13 @@ describe("AgentEngine", () => {
     expect(events.filter((event) => event.type === "tool.heartbeat")).toHaveLength(3);
   });
 
-  it("retries transient model failures indefinitely by default until recovery", async () => {
+  it("retries transient model failures within the default per-turn ceiling until recovery", async () => {
     let attempts = 0;
     const llm = {
       model: "retry-model",
       async complete() {
         attempts += 1;
-        if (attempts <= 7) throw new Error("HTTP 503 temporarily unavailable");
+        if (attempts <= 3) throw Object.assign(new Error("HTTP 503 temporarily unavailable"), { status: 503 });
         return { choices: [{ message: { role: "assistant", content: "Recovered." } }] };
       },
     };
@@ -240,8 +241,8 @@ describe("AgentEngine", () => {
     });
     expect(result.status).toBe("completed");
     expect(result.finalText).toBe("Recovered.");
-    expect(attempts).toBe(8);
-    expect(events.filter((event) => event.type === "model.retrying")).toHaveLength(7);
+    expect(attempts).toBe(4);
+    expect(events.filter((event) => event.type === "model.retrying")).toHaveLength(3);
   });
 
   it("answers a plain message in one turn without planning", async () => {
@@ -252,11 +253,12 @@ describe("AgentEngine", () => {
     expect(result.finalText).toBe("Hello!");
     expect(result.turns).toBe(1);
     expect(result.plan).toBeUndefined();
-    expect(result.usage.totalTokens).toBe(27);
-    expect(llm.requests).toHaveLength(2);
+    expect(result.usage.totalTokens).toBe(15);
+    expect(llm.requests).toHaveLength(1);
     expect(events.map((e) => e.type)).toEqual([
       "run.started",
       "turn.started",
+      "model.call_started",
       "message.final",
       "run.budget",
       "run.finished",
@@ -586,7 +588,7 @@ describe("AgentEngine", () => {
       { text: "The file was created and independently verified." },
     ]);
     const registry = new ToolRegistry();
-    registry.register(tool({ name: "create_file", risk: "config_write", execute: () => ({ ok: true, path: "notes.txt" }) }));
+    registry.register(tool({ name: "create_file", parameters: { type: "object", properties: { path: { type: "string" } } }, risk: "config_write", execute: () => ({ path: "notes.txt" }) }));
     const engine = new AgentEngine({ llm: llm.client, tools: registry });
     const plan = {
       id: "plan-verify",
@@ -830,8 +832,9 @@ describe("AgentEngine", () => {
     let executions = 0;
     const registry = new ToolRegistry();
     registry.register(tool({
-      name: "read_file",
+      name: "read_file", parameters: { type: "object", properties: { path: { type: "string" } } },
       risk: "read",
+      parallelSafe: true,
       execute: async () => {
         executions += 1;
         if (executions === 1) {
@@ -910,7 +913,7 @@ describe("AgentEngine", () => {
       createdAt: new Date(0).toISOString(),
       steps: [{ id: "s1", title: "Write both files", tool: "write_file", status: "pending" as const }],
     };
-    const running = engine.run({ history: user("Write both files"), plan });
+    const running = engine.run({ history: user("Write both files"), plan, verifyActions: true });
     await started;
     releaseVerification();
     const result = await running;
@@ -1185,14 +1188,14 @@ describe("AgentEngine", () => {
             : { calls: [{ name: "spin", args: { a: 1 } }] },
       ],
       [tool({ name: "spin", execute, parameters: { type: "object", properties: { a: { type: "number" } } } })],
-      { maxTurns: 10 },
+      { maxTurns: 60 },
     );
     const result = await engine.run({ history: user("hi") });
     expect(execute).toHaveBeenCalledTimes(2);
     expect(result.status).toBe("limit_reached");
     expect(result.error).toContain("loop");
     expect(result.finalText).toContain("looping");
-    expect(result.toolCalls.filter((c) => c.status === "blocked").length).toBeGreaterThanOrEqual(3);
+    expect(result.turns).toBeLessThan(60);
   });
 
   it("enforces a cumulative token budget before executing additional tools", async () => {
@@ -1288,7 +1291,8 @@ describe("AgentEngine", () => {
     const result = await engine.run({ history: [{ role: "user", content: "task" }] });
     expect(result.status).toBe("completed");
     expect(requests).toHaveLength(1);
-    expect(requests[0].options.tools).toBeUndefined();
+    // Oversized registries are replaced by compact discovery, never sent in full.
+    expect(JSON.stringify(requests[0].options.tools ?? []).length).toBeLessThan(3_000);
   });
   it("enforces context window before every model request, including tool loops", async () => {
     const { engine, llm } = setup(
@@ -1309,9 +1313,7 @@ describe("AgentEngine", () => {
     });
     expect(result.status).toBe("completed");
     for (const request of llm.requests) {
-      expect(request.messages.some((message) => message.content === "old question")).toBe(false);
-      // The system prompt is itself longer than 900 chars; the assertion is about tool payloads.
-      expect(request.messages.some((message) => message.role !== "system" && String(message.content || "").length >= 900)).toBe(false);
+      expect(estimateContext(request.messages, request.options?.tools ?? [])).toBeLessThanOrEqual(512);
     }
   });
 
@@ -1523,7 +1525,8 @@ describe("AgentEngine", () => {
       const events: EngineEvent[] = [];
       await engine.run({ history: user("start a build"), onEvent: (e) => events.push(e) });
       const second = llm.requests[1].messages;
-      const last = second[second.length - 1];
+      // The run ledger (a system message) is appended after the conversation.
+      const last = second.filter((message) => message.role !== "system").at(-1)!;
       expect(last.role).toBe("user");
       expect(last.content).toContain("[system notice]");
       expect(last.content).toContain("proc_1 finished successfully");

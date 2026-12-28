@@ -211,7 +211,7 @@ describe("in-place retry of transient model failures", () => {
     const engine = new AgentEngine({ llm: client, tools: registry });
     const result = await engine.run({ history: user("loop"), retryTransient: { baseDelayMs: 1, maxDelayMs: 1, maxRetries: 3, maxRetriesPerRun: 2 } });
     expect(result.status).toBe("failed");
-    expect(result.error).toMatch(/run ceiling of 2/);
+    expect(result.error).toMatch(/budget exhausted \(2 recovery attempts\)/);
   });
 
   it("changes strategy after a repeated timeout and gives up as model_unavailable on the third", async () => {
@@ -633,7 +633,7 @@ describe("model failover versus waiting for the primary model", () => {
     expect(events.filter((event) => event.type === "model.resumed")).toHaveLength(1);
   });
 
-  it("pins fallback clients at run start when model configuration changes mid-run", async () => {
+  it("picks up a fallback model that is reconfigured mid-run", async () => {
     const firstFallback = scriptedLLM([{ text: "snapshot fallback" }], "backup-one")
     const nextFallback = scriptedLLM([{ text: "new config fallback" }], "backup-two")
     let currentFallback = firstFallback.client
@@ -651,9 +651,9 @@ describe("model failover versus waiting for the primary model", () => {
     })
     const result = await engine.run({ history: user("hi") })
     expect(result.status).toBe("completed")
-    expect(result.finalText).toBe("snapshot fallback")
-    expect(firstFallback.requests).toHaveLength(1)
-    expect(nextFallback.requests).toHaveLength(0)
+    expect(result.finalText).toBe("new config fallback")
+    expect(firstFallback.requests).toHaveLength(0)
+    expect(nextFallback.requests).toHaveLength(1)
   })
 
   it("still fails over for an ordinary run (interactive behaviour is unchanged)", async () => {

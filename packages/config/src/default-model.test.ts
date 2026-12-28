@@ -1,10 +1,10 @@
 import {
-  DEFAULT_GEMINI_MODEL,
-  DEFAULT_GEMINI_PROVIDER,
+  DEFAULT_OPENAI_MODEL,
+  DEFAULT_OPENAI_PROVIDER,
   settings,
 } from "./index.js";
 
-describe("centralized Gemini default model", () => {
+describe("centralized OpenAI default model", () => {
   const originalModel = process.env.MIKI_MODEL;
   const originalProvider = process.env.MIKI_PROVIDER;
   const originalSettingsModel = settings.defaultModel;
@@ -19,10 +19,10 @@ describe("centralized Gemini default model", () => {
     settings.provider = originalSettingsProvider;
   });
 
-  it("exposes Gemini as the canonical default", () => {
-    expect(DEFAULT_GEMINI_MODEL).toBe("gemini/gemini-3.5-flash-lite");
-    expect(DEFAULT_GEMINI_PROVIDER).toBe("gemini");
-    expect(settings.getSupportedModels()[0]).toBe(DEFAULT_GEMINI_MODEL);
+  it("exposes OpenAI as the canonical default", () => {
+    expect(DEFAULT_OPENAI_MODEL).toBe("gpt-5-mini");
+    expect(DEFAULT_OPENAI_PROVIDER).toBe("openai");
+    expect(settings.getSupportedModels()[0]).toBe(DEFAULT_OPENAI_MODEL);
   });
 
   it("keeps an explicit model selection as an override", () => {
