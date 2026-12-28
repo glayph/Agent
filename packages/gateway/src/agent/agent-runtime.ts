@@ -2300,9 +2300,10 @@ export function createAgentRuntime(deps: AgentRuntimeDeps) {
     // Every draft is checked against the user's request and collected evidence before
     // it is returned. The judge is advisory when its own provider call is unavailable;
     // an explicit configuration opt-out remains supported.
+    verifyBeforeReport: () => (deps.getAppConfig() as LooseConfig)?.agent?.self_check?.enabled !== false,
     selfCheck: () => {
       const cfg = (deps.getAppConfig() as LooseConfig)?.agent?.self_check
-      if (cfg?.enabled !== true) return false
+      if (cfg?.enabled === false) return false
       const maxRevisions = Number(cfg?.max_revisions)
       const minToolCalls = Number(cfg?.min_tool_calls)
       return {

@@ -85,7 +85,7 @@ export async function verifyAnswer(input: VerifyAnswerInput): Promise<AnswerVerd
         {
           role: "system",
           content:
-            "Draft verifier: check the draft against the request and tool evidence for concrete errors (unsupported claims, hidden tool failures, missed requirements). " +
+            "Draft verifier: check the draft against the request and tool evidence for concrete errors (unsupported claims, hidden tool failures, missed requirements). A claim that something was done or works, with no tool evidence showing the result, is an unsupported claim. " +
             'Do not nitpick style. Reply ONLY JSON: {"ok":true|false,"issues":["short problem"]}.',
         },
         {

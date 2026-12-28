@@ -320,6 +320,11 @@ export interface AgentEngineOptions {
    * call); hosts enable it. Never inspects wording: the model judges.
    */
   selfCheck?: SelfCheckConfig | (() => SelfCheckConfig);
+  /**
+   * Observe -> act -> verify: after a state-changing tool call, require a later observation
+   * of the result before the run may report back. Off by default.
+   */
+  verifyBeforeReport?: boolean | (() => boolean);
   /** Run independent read-only tool calls of one turn concurrently (default true). */
   parallelToolCalls?: boolean | (() => boolean);
   /** Upper bound of concurrently running tool calls per turn (default 6). */
@@ -596,6 +601,21 @@ const DESKTOP_INPUT_TOOLS = new Set([
   "computer_actions", "computer_launch", "computer_focus", "computer_click_at", "computer_move",
   "computer_drag", "computer_scroll", "computer_type", "computer_hotkey", "computer_invoke", "computer_set_text",
 ]);
+
+/** The latest state-changing call whose result nothing has looked at since. */
+function uncheckedChange(records: readonly ToolCallRecord[], seesImages: boolean): ToolCallRecord | undefined {
+  let change: ToolCallRecord | undefined;
+  for (const record of records) {
+    if (record.status !== "succeeded" && record.status !== "failed") continue;
+    if (record.name === TOOL_DISCOVERY_NAME || record.name === "computer_wait") continue;
+    // A desktop input hands back the resulting screen, which a vision model has then seen.
+    const sawResult = record.actionVerification?.status === "verified"
+      || (seesImages && record.status === "succeeded" && DESKTOP_INPUT_TOOLS.has(record.name));
+    if (sawResult || (record.risk === "read" && record.status === "succeeded")) change = undefined;
+    else if (record.risk !== "read") change = record;
+  }
+  return change;
+}
 
 export class AgentEngine {
   /**
@@ -1273,6 +1293,8 @@ export class AgentEngine {
     let nudged = request.resume?.nudged ?? false;
     let loopRecoveries = 0;
     let revisions = request.resume?.revisions ?? 0;
+    let reportChecks = 0;
+    let checkedChangeId: string | undefined;
     let limitReason = request.resume?.limitReason;
     let toolIterations = request.resume?.toolIterations ?? 0;
     let preActionNoticeAttempted = request.resume?.preActionNoticeAttempted ?? false;
@@ -2065,6 +2087,27 @@ export class AgentEngine {
           // The user already read this streamed text, so it stays as a message of its own.
           emit({ type: "thought", runId, turn, content: finalText, interim: true });
           state.messages.push({ role: "assistant", content: finalText });
+          await persistCheckpoint(turn);
+          continue;
+        }
+
+        // The loop is act -> observe -> verify -> report. Decided from tool records only, never from wording.
+        const verifyFirst = typeof this.options.verifyBeforeReport === "function" ? this.options.verifyBeforeReport() : this.options.verifyBeforeReport === true;
+        const unchecked = verifyFirst && runToolsEnabled && reportChecks < 2 ? uncheckedChange(state.records, state.supportsVision === true) : undefined;
+        if (unchecked && unchecked.id !== checkedChangeId) {
+          reportChecks += 1;
+          checkedChangeId = unchecked.id;
+          emit({ type: "run.phase", runId, turn, phase: "verification", status: "started", detail: `Checking the result of ${unchecked.name}` });
+          emit({ type: "thought", runId, turn, content: finalText });
+          state.messages.push({ role: "assistant", content: finalText });
+          state.messages.push({
+            role: "user",
+            content:
+              `[Runtime check, not from the user] You have not looked at the result of ${unchecked.name}. Do not report yet. ` +
+              "Use a tool to inspect the real state now (read the file back, run the check, fetch the page, take a screenshot). " +
+              "If it is wrong, fix it and check again. Then answer in the user's language, saying what you verified; " +
+              "if it cannot be checked, say plainly that it is unverified.",
+          });
           await persistCheckpoint(turn);
           continue;
         }

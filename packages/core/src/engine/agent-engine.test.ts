@@ -1545,3 +1545,38 @@ describe("AgentEngine", () => {
     });
   });
 });
+
+describe("verify before report", () => {
+  const write = tool({ name: "change_thing", risk: "config_write" });
+  const read = tool({ name: "read_thing" });
+
+  it("makes the model observe the result of a change before reporting", async () => {
+    const { engine } = setup(
+      [
+        { calls: [{ name: "change_thing" }] },
+        { text: "Done." },
+        { calls: [{ name: "read_thing" }] },
+        { text: "Verified." },
+      ],
+      [write, read],
+      { verifyBeforeReport: true },
+    );
+    const result = await engine.run({ history: user("change it"), plan: false });
+    expect(result.finalText).toBe("Verified.");
+    expect(result.toolCalls.map((call) => call.name)).toEqual(["change_thing", "read_thing"]);
+  });
+
+  it("does not add a turn when the result was already observed", async () => {
+    const { engine } = setup(
+      [
+        { calls: [{ name: "change_thing" }] },
+        { calls: [{ name: "read_thing" }] },
+        { text: "Verified." },
+      ],
+      [write, read],
+      { verifyBeforeReport: true },
+    );
+    const result = await engine.run({ history: user("change it"), plan: false });
+    expect(result.finalText).toBe("Verified.");
+  });
+});
