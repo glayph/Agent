@@ -204,6 +204,7 @@ autonomy:
       - computer_move
       - computer_drag
       - computer_scroll
+      - computer_actions
       - browser_click
       - browser_type
       - terminal_run

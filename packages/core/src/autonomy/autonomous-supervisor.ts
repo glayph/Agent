@@ -127,6 +127,7 @@ const AUTONOMOUS_COMPUTER_TOOLS = [
   "computer_click_at",
   "computer_drag",
   "computer_scroll",
+  "computer_actions",
   "computer_type",
   "computer_move",
   "computer_wait",
@@ -1123,7 +1124,7 @@ export class AutonomousSupervisor {
     return [
       {
         name: "cron_create",
-        description: "Schedule a persistent recurring Cron job, fixed-interval task, or one-shot future task. For Cron jobs, pass a 5-field cron_expression (e.g. '0 9 * * *') and optional IANA timezone (defaults to agent.timezone). Requires deterministic acceptance checks inside safe_write_roots, or omits acceptance to auto-generate a safe verification report check.",
+        description: "Schedule a persistent recurring Cron job, fixed-interval task, or one-shot future task. For Cron jobs, pass a 5-field cron_expression (e.g. '0 9 * * *') and optional IANA timezone (defaults to agent.timezone). Requires deterministic acceptance checks inside safe_write_roots, or omits acceptance to auto-generate a safe verification report check. The scheduled run can operate this desktop with the computer_* tools, so put the full steps and expected result in description.",
         risk: "config_write",
         approval: "required",
         parameters: {

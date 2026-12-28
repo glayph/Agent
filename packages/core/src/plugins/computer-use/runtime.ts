@@ -660,6 +660,41 @@ export class ComputerAgent {
     }
   }
 
+  /** Run several input steps in one model turn, stop at the first failure, then return one fresh screenshot. */
+  async actions(args: Record<string, unknown> = {}, signal?: AbortSignal): Promise<string> {
+    const steps = Array.isArray(args.actions) ? (args.actions as Array<Record<string, unknown>>) : [];
+    if (steps.length === 0 || steps.length > 10) return this.fail("actions must contain 1 to 10 steps.");
+    const run: Record<string, (step: Record<string, unknown>) => Promise<string>> = {
+      launch: (s) => this.launch(s),
+      focus: (s) => this.focus(s),
+      click: (s) => this.clickAt(s),
+      move: (s) => this.move(s),
+      drag: (s) => this.drag(s),
+      scroll: (s) => this.scroll(s),
+      type: (s) => this.type(s, signal),
+      hotkey: (s) => this.hotkey(s),
+      invoke: (s) => this.invoke(s),
+      set_text: (s) => this.setText(s),
+      wait: (s) => this.wait(s, signal),
+    };
+    let completed = 0;
+    let error: string | undefined;
+    for (const step of steps) {
+      if (signal?.aborted) { error = "Aborted."; break; }
+      const name = String(step?.action ?? "");
+      if (!Object.hasOwn(run, name)) { error = `Unknown action '${name}'.`; break; }
+      const result = JSON.parse(await run[name](step)) as { ok: boolean; message?: string };
+      if (!result.ok) { error = result.message ?? `${name} failed.`; break; }
+      completed += 1;
+    }
+    if (!signal?.aborted) await new Promise((resolve) => setTimeout(resolve, 300));
+    const shot = JSON.parse(await this.screenshot({})) as { ok: boolean; data?: Record<string, unknown>; message?: string };
+    return this.ok(
+      { ...(shot.data ?? {}), completed, total: steps.length, ...(error ? { error } : {}), ...(shot.ok ? {} : { screenshotError: shot.message }) },
+      { tier: 2 },
+    );
+  }
+
   async wait(args: Record<string, unknown> = {}, signal?: AbortSignal): Promise<string> {
     const ms = Math.min(30_000, Math.max(0, typeof args.milliseconds === "number" ? args.milliseconds : (typeof args.seconds === "number" ? args.seconds * 1_000 : 500)));
     await new Promise<void>((resolve, reject) => {

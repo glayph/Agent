@@ -1709,6 +1709,39 @@ export function createAgentRuntime(deps: AgentRuntimeDeps) {
       },
     },
     {
+      name: "computer_actions",
+      description: "Fastest way to operate the desktop: run up to 10 steps in order in one turn, then get a fresh screenshot. Use it whenever the next steps are predictable (open app, wait, type, press enter). Stops at the first failed step. Coordinates are pixels of the latest screenshot.",
+      risk: "config_write",
+      approval: "auto",
+      parameters: {
+        type: "object",
+        required: ["actions"],
+        additionalProperties: false,
+        properties: {
+          actions: {
+            type: "array",
+            minItems: 1,
+            maxItems: 10,
+            items: {
+              type: "object",
+              required: ["action"],
+              properties: {
+                action: { type: "string", enum: ["launch", "focus", "click", "move", "drag", "scroll", "type", "hotkey", "invoke", "set_text", "wait"] },
+                x: { type: "number" }, y: { type: "number" }, button: { type: "string" }, double_click: { type: "boolean" },
+                from_x: { type: "number" }, from_y: { type: "number" }, to_x: { type: "number" }, to_y: { type: "number" },
+                direction: { type: "string" }, amount: { type: "integer" }, text: { type: "string", maxLength: 4000 }, keys: { type: "string" },
+                url: { type: "string" }, application_name: { type: "string" }, window_title: { type: "string" }, process_name: { type: "string" },
+                element_id: { type: "string" }, name: { type: "string" }, milliseconds: { type: "integer" },
+              },
+            },
+          },
+        },
+      },
+      async execute(input, context) {
+        return computerScreenshotToolResult(await computer.actions(input, context.signal), path.join(deps.dataRoot, "screenshots"))
+      },
+    },
+    {
       name: "computer_click_at",
       description: "Click a desktop screen coordinate, optionally double-clicking or choosing a mouse button.",
       risk: "config_write",

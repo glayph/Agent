@@ -300,7 +300,7 @@ export function candidatePathsFromToolCall(call: ToolCallLike): string[] {
   if (call.name === "browser_screenshot") {
     const match = /Screenshot saved to:\s*(.+?\.png)/i.exec(call.resultPreview || "")
     if (match?.[1]) paths.push(match[1].trim())
-  } else if (call.name === "computer_screenshot") {
+  } else if (call.name === "computer_screenshot" || call.name === "computer_actions") {
     const parsed = safeJson(call.resultPreview)
     if (typeof parsed.filePath === "string" && parsed.filePath.trim()) {
       paths.push(parsed.filePath.trim())
