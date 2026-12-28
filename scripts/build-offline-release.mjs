@@ -601,7 +601,7 @@ function stageLauncher() {
   if (isWindows) {
     const commandWrapper = `@echo off
 set "SCRIPT_DIR=%~dp0"
-"%SCRIPT_DIR%..\runtime\node\bin\node.exe" "%SCRIPT_DIR%miki-offline.js" %*
+"%SCRIPT_DIR%..\\runtime\\node\\bin\\node.exe" "%SCRIPT_DIR%miki-offline.js" %*
 exit /b %ERRORLEVEL%
 `;
     writeText(path.join(stageDir, "bin", "miki.cmd"), commandWrapper);
