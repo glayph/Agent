@@ -21,6 +21,9 @@ const expected = [
   `agent-miki-windows-x64-offline-${version}.zip`,
   `agent-miki-windows-x64-offline-${version}.tgz`,
   `SHA256SUMS-windows-x64`,
+  `agent-miki_${version}_amd64.deb`,
+  `agent-miki_${version}_arm64.deb`,
+  `agent-miki-setup-${version}-x64.exe`,
 ].sort();
 
 function filesUnder(directory) {
@@ -66,8 +69,8 @@ for (const manifestName of [
     .trim()
     .split(/\r?\n/)
     .filter(Boolean);
-  if (manifest.length !== 2)
-    fail(`${manifestName} must contain exactly two archive checksums`);
+  if (manifest.length !== 3)
+    fail(`${manifestName} must contain two archive checksums and one installer checksum`);
   for (const line of manifest) {
     const match = line.match(/^([a-f0-9]{64})\s+(.+)$/);
     if (!match || !byName.has(path.basename(match[2])))

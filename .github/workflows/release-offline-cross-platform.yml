@@ -202,6 +202,37 @@ jobs:
           finally { Pop-Location }
           Copy-Item (Join-Path $env:MIKI_RELEASE_DIR "SHA256SUMS") (Join-Path $env:MIKI_RELEASE_DIR "SHA256SUMS-windows-x64")
 
+      - name: Build and test .deb installer
+        if: startsWith(matrix.platform, 'linux-')
+        run: |
+          set -euo pipefail
+          version=$(node -p "require('./package.json').version")
+          arch=$(dpkg --print-architecture)
+          bash scripts/installers/build-deb.sh "$MIKI_RELEASE_DIR/package" "$version" "$arch" "$MIKI_RELEASE_DIR"
+          sudo apt-get install -y "$MIKI_RELEASE_DIR/agent-miki_${version}_${arch}.deb"
+          miki doctor
+          (cd "$MIKI_RELEASE_DIR" && sha256sum "agent-miki_${version}_${arch}.deb" >> "SHA256SUMS-${{ matrix.platform }}")
+
+      - name: Build and test Windows .exe installer
+        if: matrix.platform == 'windows-x64'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $version = node -p "require('./package.json').version"
+          $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          if (-not (Test-Path $iscc)) { choco install innosetup -y --no-progress }
+          if (-not (Test-Path $iscc)) { throw "Inno Setup compiler not found" }
+          & $iscc "/DAppVersion=$version" "/DSourceDir=$env:MIKI_RELEASE_DIR\package" "/DOutputDir=$env:MIKI_RELEASE_DIR" scripts\installers\windows.iss
+          if ($LASTEXITCODE -ne 0) { throw "Installer build failed" }
+          $setup = Join-Path $env:MIKI_RELEASE_DIR "agent-miki-setup-$version-x64.exe"
+          $target = Join-Path $env:RUNNER_TEMP "miki-installed"
+          $p = Start-Process $setup -ArgumentList "/VERYSILENT","/SUPPRESSMSGBOXES","/NORESTART","/DIR=$target" -Wait -PassThru
+          if ($p.ExitCode -ne 0) { throw "Installer exited with $($p.ExitCode)" }
+          & "$target\bin\miki.cmd" doctor
+          if ($LASTEXITCODE -ne 0) { throw "miki doctor failed after install" }
+          $hash = (Get-FileHash $setup -Algorithm SHA256).Hash.ToLower()
+          Add-Content (Join-Path $env:MIKI_RELEASE_DIR "SHA256SUMS-windows-x64") "$hash  $(Split-Path $setup -Leaf)"
+
       - name: Upload Linux artifacts
         if: startsWith(matrix.platform, 'linux-')
         uses: actions/upload-artifact@v4
@@ -211,6 +242,7 @@ jobs:
           path: |
             ${{ runner.temp }}/agent-miki-${{ matrix.platform }}-offline/*.tgz
             ${{ runner.temp }}/agent-miki-${{ matrix.platform }}-offline/*.tar.gz
+            ${{ runner.temp }}/agent-miki-${{ matrix.platform }}-offline/*.deb
             ${{ runner.temp }}/agent-miki-${{ matrix.platform }}-offline/SHA256SUMS-${{ matrix.platform }}
 
       - name: Upload Windows artifacts
@@ -221,6 +253,7 @@ jobs:
           if-no-files-found: error
           path: |
             ${{ runner.temp }}/agent-miki-windows-x64-offline/*.tgz
+            ${{ runner.temp }}/agent-miki-windows-x64-offline/agent-miki-setup-*.exe
             ${{ runner.temp }}/agent-miki-windows-x64-offline/agent-miki-windows-x64-offline-*.zip
             ${{ runner.temp }}/agent-miki-windows-x64-offline/SHA256SUMS-windows-x64
 
@@ -258,9 +291,9 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          mapfile -t assets < <(find release-assets -type f \( -name 'SHA256SUMS-*' -o -name '*.tar.gz' -o -name '*.tgz' -o -name '*.zip' \) -print | sort)
+          mapfile -t assets < <(find release-assets -type f \( -name 'SHA256SUMS-*' -o -name '*.tar.gz' -o -name '*.tgz' -o -name '*.zip' -o -name '*.deb' -o -name '*.exe' \) -print | sort)
           title="Agent Miki ${RELEASE_TAG}"
-          notes="This release contains separate Windows x64, Linux x64, and Linux ARM64 offline packages. The embedded Node.js runtime, dashboard, gateway, core, memory, skills, llama.cpp server executable, and production dependencies are included for each platform. No answer-model GGUF or voice-to-text runtime/model is bundled; configure user-provided local assets or use an approved audio-capable cloud model. Each platform has its own SHA256 manifest."
+          notes="Install without npm: Windows: run agent-miki-setup-*-x64.exe. Debian/Ubuntu: sudo apt install ./agent-miki_*.deb (amd64 or arm64), then run miki. The Windows installer is not code-signed, so SmartScreen may warn. This release contains separate Windows x64, Linux x64, and Linux ARM64 offline packages. The embedded Node.js runtime, dashboard, gateway, core, memory, skills, llama.cpp server executable, and production dependencies are included for each platform. No answer-model GGUF or voice-to-text runtime/model is bundled; configure user-provided local assets or use an approved audio-capable cloud model. Each platform has its own SHA256 manifest."
           if gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
             echo "Release exists; replacing its allow-listed assets: $RELEASE_TAG"
             gh release upload "$RELEASE_TAG" "${assets[@]}" --repo "$GITHUB_REPOSITORY" --clobber
