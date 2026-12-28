@@ -1,7 +1,7 @@
 {
   "name": "miki-web",
   "private": true,
-  "version": "1.3.20",
+  "version": "1.3.21",
   "type": "module",
   "engines": {
     "node": ">=22.19.0"

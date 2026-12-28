@@ -53,7 +53,7 @@ describe("runtime settings defaults", () => {
     expect(resolveBackgroundTaskInactivityTimeoutMs({}, { MIKI_BACKGROUND_TASK_INACTIVITY_TIMEOUT_MS: "120000" })).toBe(120_000);
     expect(resolveBackgroundTaskInactivityTimeoutMs({}, {})).toBe(DEFAULT_BACKGROUND_TASK_INACTIVITY_TIMEOUT_MS);
     expect(resolveChatInactivityTimeoutMs({ inactivity_timeout_ms: 60_000 }, {})).toBe(60_000);
-    expect(resolveChatInactivityTimeoutMs({}, { MIKI_CHAT_INACTIVITY_TIMEOUT_MS: "90_000" })).toBe(90_000);
+    expect(resolveChatInactivityTimeoutMs({}, { MIKI_CHAT_INACTIVITY_TIMEOUT_MS: "90000" })).toBe(90_000);
     expect(resolveChatInactivityTimeoutMs({}, {})).toBe(DEFAULT_CHAT_INACTIVITY_TIMEOUT_MS);
     expect(resolveChatInactivityTimeoutMs({ inactivity_timeout_ms: 0 }, {})).toBe(0);
   });
