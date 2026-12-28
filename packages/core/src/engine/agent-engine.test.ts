@@ -577,7 +577,7 @@ describe("AgentEngine", () => {
       onEvent: (e) => events.push(e),
     });
     expect(result.plan?.source).toBe("llm");
-    expect(result.plan?.steps.map((s) => s.status)).toEqual(["done", "done"]);
+    expect(result.plan?.steps.map((s) => s.status)).toEqual(["done", "skipped"]);
     expect(events.filter((e) => e.type === "plan.created")).toHaveLength(1);
   });
 
@@ -1578,5 +1578,30 @@ describe("verify before report", () => {
     );
     const result = await engine.run({ history: user("change it"), plan: false });
     expect(result.finalText).toBe("Verified.");
+  });
+});
+
+describe("screen actions in the ReAct loop", () => {
+  it("executes a repeated key press every time instead of reusing an old result", async () => {
+    const execute = jest.fn(() => ({ ok: true }));
+    const registry = new ToolRegistry();
+    registry.register(tool({ name: "computer_hotkey", risk: "config_write", execute }));
+    const press = () => ({ calls: [{ name: "computer_hotkey", args: {} }] });
+    const llm = scriptedLLM([press(), press(), press(), press(), { text: "Done." }]);
+    await new AgentEngine({ llm: llm.client, tools: registry }).run({ history: user("press tab four times") });
+    expect(execute).toHaveBeenCalledTimes(4);
+  });
+
+  it("keeps tool answers together when screenshots are attached", async () => {
+    const registry = new ToolRegistry();
+    registry.register(tool({ name: "computer_screenshot", execute: () => ({ kind: "engine_tool_result", content: "shot", imageUrls: ["data:image/png;base64,AA=="] }) }));
+    registry.register(tool({ name: "computer_list_windows", execute: () => ({ ok: true }) }));
+    const llm = scriptedLLM([{ calls: [{ name: "computer_screenshot", args: {}, id: "a" }, { name: "computer_list_windows", args: {}, id: "b" }] }, { text: "Done." }]);
+    (llm.client as { supportsVision?: boolean }).supportsVision = true;
+    await new AgentEngine({ llm: llm.client, tools: registry, parallelToolCalls: false }).run({ history: user("look") });
+    const messages = llm.requests[1].messages;
+    const first = messages.findIndex((message) => message.role === "tool");
+    expect(messages[first + 1].role).toBe("tool");
+    expect(messages.some((message) => message.image_urls?.length)).toBe(true);
   });
 });

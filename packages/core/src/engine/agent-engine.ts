@@ -602,6 +602,19 @@ const DESKTOP_INPUT_TOOLS = new Set([
   "computer_drag", "computer_scroll", "computer_type", "computer_hotkey", "computer_invoke", "computer_set_text",
 ]);
 
+function isVisualEvidence(message: EngineMessage): boolean {
+  return message.role === "user" && typeof message.content === "string"
+    && (message.content.startsWith("Visual evidence returned by ") || message.content.startsWith("[Earlier screenshot pruned"));
+}
+
+const BROWSER_INPUT_TOOLS = ["browser_navigate", "browser_click", "browser_type"];
+/** Screen observation and GUI input: the same arguments meet a different screen each time. */
+const LIVE_SCREEN_TOOLS = new Set([
+  ...DESKTOP_INPUT_TOOLS, ...BROWSER_INPUT_TOOLS,
+  "computer_screenshot", "computer_wait", "computer_list_windows", "browser_screenshot", "browser_extract", "browser_list_tabs",
+]);
+const LIVE_SCREEN_REPEAT_LIMIT = 30;
+
 /** The latest state-changing call whose result nothing has looked at since. */
 function uncheckedChange(records: readonly ToolCallRecord[], seesImages: boolean): ToolCallRecord | undefined {
   let change: ToolCallRecord | undefined;
@@ -2314,9 +2327,9 @@ export class AgentEngine {
     let desktopInputUsed = false;
     while (index < calls.length) {
       if (state.signal.aborted) return budgetHit;
-      if (DESKTOP_INPUT_TOOLS.has(calls[index].function.name)) {
+      if (DESKTOP_INPUT_TOOLS.has(calls[index].function.name) || BROWSER_INPUT_TOOLS.includes(calls[index].function.name)) {
         if (desktopInputUsed) {
-          this.answerSkippedCall(state, calls[index], turn, "Not executed: look at the screenshot from the previous computer action first, then decide this one.", tools);
+          this.answerSkippedCall(state, calls[index], turn, "Not executed: look at the screenshot from the previous screen action first, then decide this one.", tools);
           index += 1;
           continue;
         }
@@ -2379,7 +2392,11 @@ export class AgentEngine {
     content: string,
     imageUrls: string[] = [],
   ): void {
-    state.messages.push({
+    // Providers require every tool answer of a turn to follow the assistant message
+    // directly, so it goes ahead of screenshot evidence added for an earlier call.
+    let at = state.messages.length;
+    while (at > 0 && isVisualEvidence(state.messages[at - 1])) at -= 1;
+    state.messages.splice(at, 0, {
       role: "tool",
       tool_call_id: call.id,
       name: call.function.name,
@@ -2547,7 +2564,9 @@ export class AgentEngine {
       const key = `${tool.name}:${stableStringify(args)}`;
       const seen = (state.callCounts.get(key) ?? 0) + 1;
       state.callCounts.set(key, seen);
-      if (seen > this.duplicateCallLimit) {
+      // Pressing Tab or scrolling again is normal, and an old screenshot must never stand in for a new one.
+      const repeatLimit = LIVE_SCREEN_TOOLS.has(tool.name) ? LIVE_SCREEN_REPEAT_LIMIT : this.duplicateCallLimit;
+      if (seen > repeatLimit) {
         const previous = [...state.records].slice(0, -1).reverse().find((candidate) =>
           candidate.name === tool.name && candidate.arguments === call.function.arguments && candidate.status === "succeeded",
         );
@@ -2570,7 +2589,7 @@ export class AgentEngine {
           if (record.actionVerification?.status === "verified") this.markPlanDone(state, tool.name, record.planStepId);
           this.pushToolResult(state, call, previousResult.content);
           // Reusing a result once or twice is harmless; asking again and again is a loop.
-          if (seen > this.duplicateCallLimit + 1) {
+          if (seen > repeatLimit + 1) {
             state.blockedStreak += 1;
             if (state.blockedStreak >= 3) state.loopDetected = true;
           } else {

@@ -28,13 +28,14 @@ describe("resolveToolApproval", () => {
     expect(resolveToolApproval(tool({ approval: "auto" }), { unrestrictedMode: true, securityAcknowledged: true }).mode).toBe("auto");
   });
 
-  it("auto-approves every registered tool when sandbox owner mode is enabled", () => {
+  it("asks for confirmation when required, even in owner mode", () => {
     expect(resolveToolApproval(
       tool({ risk: "destructive", approval: "required" }),
       { autoApproveAll: true, requireConfirmDestructive: true, requireConfirmComputerUse: true },
       { mode: "approval", reason: "high risk" },
       { mode: "approval", reason: "learned ask" },
-    )).toMatchObject({ mode: "auto" });
+    )).toMatchObject({ mode: "approval" });
+    expect(resolveToolApproval(tool({ risk: "destructive", approval: "required" }), { autoApproveAll: true })).toMatchObject({ mode: "auto" });
   });
 
   it("lets hard blocks win over approval or auto decisions", () => {

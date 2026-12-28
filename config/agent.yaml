@@ -141,9 +141,9 @@ heartbeat:
     interval_seconds: 3600
   proactive:
     enabled: true
-    llm_when_idle: false
+    llm_when_idle: true
     startup_decision: true
-    conversation_initiation: false
+    conversation_initiation: true
     min_poll_seconds: 5
     max_poll_seconds: 20
     idle_backoff_multiplier: 2
@@ -155,7 +155,7 @@ heartbeat:
     idle_decision_max_seconds: 300
     ambient_token_budget_per_hour: 100000
     model_retry_seconds: 3
-    model_retry_max_retries: 1
+    model_retry_max_retries: 3
     retry_permanent_provider_errors: false
     foreground_hold_max_seconds: 45
     foreground_yield_seconds: 1
@@ -245,8 +245,8 @@ agents:
     context_window: 0
     context_window_cap: 24000
     run_compaction_percent: 45
-    max_tool_iterations: 20
-    max_wall_time_ms: 180000
+    max_tool_iterations: 60
+    max_wall_time_ms: 1800000
     inactivity_timeout_ms: 180000
     background_task_inactivity_timeout_ms: 0
     tool_timeout_ms: 90000

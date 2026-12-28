@@ -672,7 +672,7 @@ export class AutonomousSupervisor {
     // Idle decisions are enabled by default so a fresh or partially migrated install
     // can wake itself without a chat message. An explicit false remains an opt-out;
     // queued/active goals continue through tick() either way.
-    const llmWhenIdle = proactive.llm_when_idle === true;
+    const llmWhenIdle = proactive.llm_when_idle !== false;
     // concurrency.maxConcurrentTasks: how many goals may run at the same time (each holds its own goal lease).
     const concurrency = record(root.concurrency);
     const availableParallelism = Math.max(1, os.availableParallelism());
@@ -3172,7 +3172,9 @@ export class AutonomousSupervisor {
           const parsed = typeof raw === "string" ? JSON.parse(raw) as JsonRecord : record(raw);
           const data = record(parsed.data);
           const actions = record(data.actions);
-          screenshotAvailable = actions.screenshot === true;
+          // A backend can be installed on a Linux server that has no screen to capture.
+          const headless = process.platform === "linux" && !process.env.DISPLAY && !process.env.WAYLAND_DISPLAY;
+          screenshotAvailable = actions.screenshot === true && !headless;
           processListingAvailable = actions.listProcesses === true;
         } catch (error) {
           this.options.log(`Computer capability probe failed; bootstrap will not require desktop evidence: ${errorText(error)}`);
@@ -3520,6 +3522,7 @@ ${memoryRows.map((row) => `- [${row.region}] ${row.summary || row.content.slice(
       recentChat.length ? `RECENT INTERACTIVE CONTEXT:
 ${recentChat.map((row) => `${row.role}: ${truncate(row.content, 800)}`).join("\n")}` : "RECENT INTERACTIVE CONTEXT: none",
       `You are a 24/7 agent, not a chatbot waiting for a query. This ambient lane is OBSERVE/RESEARCH/DECIDE only: do not mutate user workspace files, run shell commands, or invoke arbitrary external side effects here. The narrowly scoped autonomy_share_discovery, autonomy_send_message, and autonomy_drive_done tools are available for Miki-owned records and owner communication. You may use skill_list, skill_search and skill_read to understand how to perform an observation or research task, and use miki_find_tools when exposed if the current list is insufficient. When available and relevant, inspect the current computer/environment using the read-only observation tools before deciding; distinguish observed facts from assumptions. When useful work is found, create a durable goal with deterministic acceptance checks through autonomy_propose_goal; the separate goal-execution lane will perform it. If no execution work is useful, ${config.conversationInitiation ? "you may still choose a genuinely useful conversation topic from the live context, memory, interests, observations, or your own reasoning and initiate it with autonomy_send_message; do not wait for a user message and do not use a fixed topic list." : "stay quiet unless there is a concrete update worth sharing."} Use identity, memory, recent outcomes, recent conversation and the heartbeat checklist. ${config.curiosityEnabled ? "Curiosity is enabled: when INTERESTS.txt or memory provides a genuinely useful lead, consider a curiosity cycle, avoid repeating discoveries, and record verified findings under identity/memory/discoveries/." : "Curiosity is disabled by configuration: do not propose curiosity goals or run self-directed interest research; ordinary user-requested and operational autonomy remains enabled."}`,
+      `CONTINUE THE OWNER'S WORK without waiting to be asked. Review the recent conversation, memory, scheduled tasks and the current environment for anything unfinished, broken, unverified, or an obvious next step of what the owner was doing. When there is one you can carry out, propose one concrete goal with checkable acceptance criteria. Do not repeat completed work, invent busywork, or go beyond what the owner's work implies; if nothing is worth doing, do nothing.`,
       config.conversationInitiation
         ? `The owner welcomes self-initiated messages. Conversation initiation is enabled: the LLM chooses whether a topic is worth starting, what it is, and when to send it; no hard-coded keyword or subject rule decides this. You may send zero, one, or multiple concise timely updates whenever you judge them genuinely useful; there is no required message, fixed topic, or need to wait for a user message. Use autonomy_share_discovery for verified findings or autonomy_send_message for other useful updates. Avoid routine status chatter, noise, and repeating recent messages.`
         : `Conversation initiation is strictly disabled by configuration. Do NOT initiate new conversations, do NOT send unsolicited updates, and do NOT call autonomy_send_message unless reporting a direct failure/completion of an explicitly user-requested goal.`,

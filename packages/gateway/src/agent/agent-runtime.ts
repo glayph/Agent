@@ -199,6 +199,19 @@ function deepMerge(base: Json, patch: Json): Json {
 }
 
 export function createAgentRuntime(deps: AgentRuntimeDeps) {
+  /** Attach a screenshot of the page to a browser action, so the model sees what it did. */
+  const seeAfter = async (result: unknown): Promise<any> => {
+    try {
+      await new Promise((resolve) => setTimeout(resolve, 500))
+      assertCurrentBrowserDomain()
+      const shot: any = browserScreenshotToolResult(await browser.screenshot(), deps.dataRoot)
+      if (!shot || typeof shot !== "object" || !Array.isArray(shot.imageUrls)) return result
+      const actionResult = typeof result === "string" ? result : JSON.stringify(result)
+      return { ...shot, content: `${actionResult}\nScreenshot after this action is attached. Check it did what you intended before the next step.` }
+    } catch {
+      return result
+    }
+  }
   const { db } = deps
   const now = () => new Date().toISOString()
   const taskStore = new DurableTaskStore(db, now)
@@ -1535,7 +1548,7 @@ export function createAgentRuntime(deps: AgentRuntimeDeps) {
       risk: "config_write",
       approval: "required",
       parameters: { type: "object", properties: { url: { type: "string", description: "HTTP(S) URL to open." } }, required: ["url"], additionalProperties: false },
-      async execute(input, context) { return browser.navigate(String(input.url || ""), undefined, context.signal, context.heartbeat) },
+      async execute(input, context) { return seeAfter(await browser.navigate(String(input.url || ""), undefined, context.signal, context.heartbeat)) },
     },
     {
       name: "browser_click",
@@ -1543,7 +1556,7 @@ export function createAgentRuntime(deps: AgentRuntimeDeps) {
       risk: "config_write",
       approval: "required",
       parameters: { type: "object", properties: { selector: { type: "string" } }, required: ["selector"], additionalProperties: false },
-      async execute(input) { assertCurrentBrowserDomain(); return browser.click(String(input.selector || "")) },
+      async execute(input) { assertCurrentBrowserDomain(); return seeAfter(await browser.click(String(input.selector || ""))) },
     },
     {
       name: "browser_type",
@@ -1551,7 +1564,7 @@ export function createAgentRuntime(deps: AgentRuntimeDeps) {
       risk: "config_write",
       approval: "required",
       parameters: { type: "object", properties: { selector: { type: "string" }, text: { type: "string", maxLength: 4000 } }, required: ["selector", "text"], additionalProperties: false },
-      async execute(input) { assertCurrentBrowserDomain(); return browser.type(String(input.selector || ""), String(input.text || "")) },
+      async execute(input) { assertCurrentBrowserDomain(); return seeAfter(await browser.type(String(input.selector || ""), String(input.text || ""))) },
     },
     {
       name: "browser_extract",
