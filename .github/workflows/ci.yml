@@ -38,8 +38,7 @@ jobs:
         run: npx tsc -p packages/gateway/tsconfig.json --noEmit
       - name: Stuck-agent regression tests (retry, timeouts, tool deadlines, run phases)
         run: |
-          # "pins fallback clients" already failed before this work; excluded until fixed separately.
-          node --experimental-vm-modules node_modules/jest/bin/jest.js --config=jest.core.config.cjs --runInBand --forceExit --testNamePattern='^(?!.*pins fallback clients)' \
+          node --experimental-vm-modules node_modules/jest/bin/jest.js --config=jest.core.config.cjs --runInBand --forceExit \
             packages/core/src/engine/retry-policy.test.ts packages/core/src/engine/agent-engine-retry.test.ts \
             packages/core/src/engine/run-phase.test.ts packages/core/src/plugins/providers/provider-timeouts.test.ts
           node --experimental-vm-modules node_modules/jest/bin/jest.js --config=jest.config.cjs --runInBand --forceExit \
