@@ -206,6 +206,22 @@ function isRetryExhaustedRun(result: { failureKind?: unknown; error?: string }):
   return result.failureKind === "model_unavailable" || /retry budget exhausted/i.test(result.error ?? "");
 }
 
+/**
+ * Word-overlap test for two owner messages, in any script. It catches a reworded repeat; messages whose
+ * numbers differ (build 12 / build 13, 40% / 90%) are different updates.
+ */
+export function isRepeatMessage(left: string, right: string): boolean {
+  const words = (value: string) => new Set(value.toLowerCase().normalize("NFC").match(/[\p{L}\p{M}\p{N}]+/gu) ?? []);
+  const numbers = (value: string) => (value.match(/\p{N}+/gu) ?? []).join(",");
+  if (numbers(left) !== numbers(right)) return false;
+  const a = words(left);
+  const b = words(right);
+  if (!a.size || !b.size) return false;
+  let shared = 0;
+  for (const word of a) if (b.has(word)) shared += 1;
+  return shared / (a.size + b.size - shared) >= 0.8;
+}
+
 function truncate(value: string, max = 12_000): string {
   const text = value.trim();
   return text.length <= max ? text : `${text.slice(0, max - 1)}…`;
@@ -2946,15 +2962,15 @@ export class AutonomousSupervisor {
         const message = typeof input.message === "string" ? input.message.trim() : "";
         if (message.length < 3) throw new Error("message must be at least 3 characters.");
         const normalized = message.toLowerCase().replace(/\s+/g, " ").trim();
-        if (/^(?:no (?:useful )?(?:action|work) (?:is )?(?:needed|available)|nothing (?:new|to report)|all quiet|heartbeat ok|status ok)\b/i.test(normalized)) {
-          return { delivered: false, sent: false, suppressed: true, reason: "Routine status chatter suppressed; only send genuinely useful updates." };
-        }
         const msgHash = crypto.createHash("sha256").update(normalized).digest("hex").slice(0, 32);
         const stateKey = `proactive_msg:${msgHash}`;
         const existing = this.options.db.prepare("SELECT set_at FROM autonomy_notice_state WHERE key=?").get(stateKey) as { set_at?: string } | undefined;
         const nowMs = Date.parse(this.now()) || Date.now();
         if (existing?.set_at && nowMs - Date.parse(existing.set_at) < 24 * 60 * 60 * 1000) {
           return { delivered: false, sent: false, suppressed: true, reason: "Duplicate proactive message was already sent recently." };
+        }
+        if (this.recentSentMessages().some((sent) => isRepeatMessage(sent.content, message))) {
+          return { delivered: false, sent: false, suppressed: true, reason: "The owner already received essentially this message in the last 24 hours." };
         }
         const delivery = await this.notifySafe({ text: message, runId, kind: "result" });
         if (delivery.delivered > 0) {
@@ -2968,6 +2984,18 @@ export class AutonomousSupervisor {
         };
       },
     } as EngineTool;
+  }
+
+  /** What Miki itself sent the owner unprompted in the last 24 hours, oldest first. */
+  private recentSentMessages(limit = 8): Array<{ content: string; created_at: string }> {
+    const since = new Date((Date.parse(this.now()) || Date.now()) - 24 * 3600 * 1000).toISOString();
+    try {
+      const rows = this.options.db.prepare("SELECT content,created_at FROM chat_messages WHERE context_id LIKE 'proactive:result:%' AND created_at >= ? ORDER BY created_at DESC LIMIT ?")
+        .all(since, limit) as Array<{ content: string; created_at: string }>;
+      return rows.reverse();
+    } catch {
+      return [];
+    }
   }
 
   /** Marks one of Miki's drives as pursued (resets its urge). */
@@ -3496,6 +3524,7 @@ export class AutonomousSupervisor {
       .map(({ file, maxChars }) => this.heartbeatChecklist(file).trim().slice(0, maxChars))
       .filter(Boolean)
       .join("\n\n");
+    const sentMessages = this.recentSentMessages();
     const driveBlock = this.driveBrief();
     const goalLessons = this.pastGoalLessons();
     const recentDiscoveries = (db.prepare("SELECT title FROM autonomy_discoveries ORDER BY id DESC LIMIT 10").all() as Array<{ title: string }>).map((row) => row.title);
@@ -3527,6 +3556,7 @@ ${memoryRows.map((row) => `- [${row.region}] ${row.summary || row.content.slice(
         : latestUserAnswered ? "NOTE: The latest user request in the interactive context below has ALREADY been answered. Do not redo or repeat it; only act on genuinely new or unfinished work." : "",
       recentChat.length ? `RECENT INTERACTIVE CONTEXT:
 ${recentChat.map((row) => `${row.role}: ${truncate(row.content, 800)}`).join("\n")}` : "RECENT INTERACTIVE CONTEXT: none",
+      sentMessages.length ? `MESSAGES YOU ALREADY SENT THE OWNER (last 24h; do not send the same information again, even reworded):\n${sentMessages.map((m) => `- [${m.created_at}] ${truncate(m.content, 300)}`).join("\n")}` : "MESSAGES YOU ALREADY SENT THE OWNER (last 24h): none",
       `You are a 24/7 agent, not a chatbot waiting for a query. This ambient lane is OBSERVE/RESEARCH/DECIDE only: do not mutate user workspace files, run shell commands, or invoke arbitrary external side effects here. The narrowly scoped autonomy_share_discovery, autonomy_send_message, and autonomy_drive_done tools are available for Miki-owned records and owner communication. You may use skill_list, skill_search and skill_read to understand how to perform an observation or research task, and use miki_find_tools when exposed if the current list is insufficient. When available and relevant, inspect the current computer/environment using the read-only observation tools before deciding; distinguish observed facts from assumptions. When useful work is found, create a durable goal with deterministic acceptance checks through autonomy_propose_goal; the separate goal-execution lane will perform it. If no execution work is useful, ${config.conversationInitiation ? "you may still choose a genuinely useful conversation topic from the live context, memory, interests, observations, or your own reasoning and initiate it with autonomy_send_message; do not wait for a user message and do not use a fixed topic list." : "stay quiet unless there is a concrete update worth sharing."} Use identity, memory, recent outcomes, recent conversation and the heartbeat checklist. ${config.curiosityEnabled ? "Curiosity is enabled: when INTERESTS.txt or memory provides a genuinely useful lead, consider a curiosity cycle, avoid repeating discoveries, and record verified findings under identity/memory/discoveries/." : "Curiosity is disabled by configuration: do not propose curiosity goals or run self-directed interest research; ordinary user-requested and operational autonomy remains enabled."}`,
       `CONTINUE THE OWNER'S WORK without waiting to be asked. Review the recent conversation, memory, scheduled tasks and the current environment for anything unfinished, broken, unverified, or an obvious next step of what the owner was doing. When there is one you can carry out, propose one concrete goal with checkable acceptance criteria. Do not repeat completed work, invent busywork, or go beyond what the owner's work implies; if nothing is worth doing, do nothing.`,
       config.conversationInitiation
