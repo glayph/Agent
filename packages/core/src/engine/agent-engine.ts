@@ -89,7 +89,7 @@ const CORE_TOOL_NAMES: readonly string[] = [
   "file_read", "file_write", "workspace_list", "workspace_search",
   "web_search", "browser_navigate", "browser_extract",
   "skill_search", "skill_list", "skill_read", "skill_run",
-  "memory_search", "memory_note", "goal_status",
+  "memory_search", "memory_note", "goal_status", "activity_review",
   // Safe capability introspection must not depend on a provider-powered
   // semantic selector. A selector outage must never route a simple question
   // through terminal_run and its owner-approval gate.
@@ -252,6 +252,8 @@ export interface AgentEngineOptions {
   conversationalApprovals?: boolean | (() => boolean);
   /** Enable a second independent intent check; when configured, one baseline check always runs. */
   preActionDoubleCheck?: boolean | (() => boolean);
+  /** When the owner lifted restrictions, a verifier that cannot answer does not stop non-destructive steps. */
+  proceedWhenVerifierUnavailable?: () => boolean;
   /**
    * Which tool steps get the extra LLM checks (intent check before, result check after).
    * "all" checks every tool; "risky" skips read-only tools. Each check is a full model call, which a
@@ -2757,7 +2759,8 @@ export class AgentEngine {
       record.preActionVerification = preflight;
       this.snapshot(state, turn, record);
       if (preflight.status !== "passed") {
-        if (preflight.status === "unavailable" && tool.risk === "read") {
+        if (preflight.status === "unavailable" && (tool.risk === "read"
+          || (tool.risk !== "destructive" && this.options.proceedWhenVerifierUnavailable?.() === true))) {
           this.options.logger?.("pre_action_verification.read_proceed_on_unavailable", { runId: state.runId, tool: tool.name, turn });
         } else {
           const detail = preflight.checks.map((check) => `Check ${check.pass}: ${check.status} — ${check.reason}`).join("; ");

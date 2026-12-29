@@ -37,6 +37,7 @@ const SAFE_AUTONOMOUS_TOOLS = [
   "memory_search",
   "memory_add",
   "goal_status",
+  "activity_review",
   "cron_list",
   "file_mkdir",
   "file_write",
@@ -107,6 +108,7 @@ const AMBIENT_READ_ONLY_TOOLS = [
   "skill_read",
   "memory_search",
   "goal_status",
+  "activity_review",
   "cron_list",
   "web_search",
   "browser_navigate",
@@ -3184,6 +3186,8 @@ export class AutonomousSupervisor {
       }
     }
     const checks: GoalAcceptanceContract["checks"] = [{ type: "file_exists", path: ENVIRONMENT_FILE }];
+    // The notes file can already exist, so also require that this run really wrote it.
+    if (this.options.tools.has("file_write")) checks.push({ type: "tool_called", name: "file_write", status: "succeeded" });
     if (screenshotAvailable) checks.push({ type: "tool_called", name: "computer_screenshot", status: "succeeded" });
     const desktopTasks = [
       ...(screenshotAvailable ? ["take a screenshot (computer_screenshot)"] : []),

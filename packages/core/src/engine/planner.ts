@@ -19,6 +19,7 @@ const READ_ONLY_PARALLEL_TOOLS = new Set([
   "skill_read",
   "memory_search",
   "goal_status",
+  "activity_review",
   "cron_list",
   "web_search",
 ]);

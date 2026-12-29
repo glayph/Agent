@@ -57,6 +57,7 @@ import type { SkillRegistryClient, SkillStore } from "@miki/core/skills"
 import { searchWeb } from "@miki/core/web-search-service"
 import { BrowserTool, ComputerAgent } from "@miki/core/plugins"
 import { createGoalTools, GoalStore } from "@miki/core/api/goals"
+import { createActivityReviewTool } from "./activity-review.js"
 import { planAdaptiveOutput, type AdaptiveMessagingConfig } from "@miki/core"
 import { buildModelFallbacks, resolveModelRouterConfig, resolveModelRouteForModel, resolveRoleModelRoute } from "@miki/core/plugins/providers/model-router"
 import { getLifecycleBus } from "@miki/core/hooks"
@@ -1147,6 +1148,7 @@ export function createAgentRuntime(deps: AgentRuntimeDeps) {
         }
       },
     },
+    createActivityReviewTool(db),
     ...createGoalTools(new GoalStore(db), {
       requireAcceptanceContract: () => {
         const autonomy = ((deps.getAppConfig() as LooseConfig)?.autonomy ?? {}) as Record<string, unknown>
@@ -2292,6 +2294,7 @@ export function createAgentRuntime(deps: AgentRuntimeDeps) {
       },
     },
     verifyActions: () => (deps.getAppConfig() as LooseConfig)?.agent?.verify_actions === true,
+    proceedWhenVerifierUnavailable: () => (deps.getAppConfig() as LooseConfig)?.agent?.security?.restricted === false,
     preActionDoubleCheck: () => {
       const cfg = (deps.getAppConfig() as LooseConfig)?.agent;
       if (cfg?.pre_action_double_check === true) return true;
