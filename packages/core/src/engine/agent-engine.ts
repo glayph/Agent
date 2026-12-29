@@ -380,6 +380,9 @@ function requestApprovalPolicy(
   return request.approvalPolicy?.decide(tool, input);
 }
 
+const SCREEN_OBSERVATION_TOOLS = new Set(["computer_observe"]);
+const PRUNED_OBSERVATION = "[Earlier screen observation pruned: the screen has changed since. Observe again if you need it.]";
+
 export class NoModelConfiguredError extends Error {
   constructor(model?: string, detail?: string) {
     super(
@@ -2398,6 +2401,13 @@ export class AgentEngine {
     // directly, so it goes ahead of screenshot evidence added for an earlier call.
     let at = state.messages.length;
     while (at > 0 && isVisualEvidence(state.messages[at - 1])) at -= 1;
+    // An old UI tree describes a screen that no longer exists, yet is re-sent on every later turn.
+    // Keep the previous one for comparison and drop the rest.
+    if (SCREEN_OBSERVATION_TOOLS.has(call.function.name)) {
+      const older = state.messages.filter((msg) => msg.role === "tool" && msg.name === call.function.name
+        && typeof msg.content === "string" && msg.content !== PRUNED_OBSERVATION);
+      for (const msg of older.slice(0, -1)) msg.content = PRUNED_OBSERVATION;
+    }
     state.messages.splice(at, 0, {
       role: "tool",
       tool_call_id: call.id,
