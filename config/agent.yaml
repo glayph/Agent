@@ -273,7 +273,7 @@ session:
   dm_scope: per-channel-peer
 evolution:
   enabled: true
-  mode: observe
+  mode: apply
   min_task_count: 2
   min_success_ratio: 0.7
   cold_path_trigger: after_turn

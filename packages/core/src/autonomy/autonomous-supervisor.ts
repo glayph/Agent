@@ -3493,6 +3493,7 @@ export class AutonomousSupervisor {
       .filter(Boolean)
       .join("\n\n");
     const driveBlock = this.driveBrief();
+    const goalLessons = this.pastGoalLessons();
     const recentDiscoveries = (db.prepare("SELECT title FROM autonomy_discoveries ORDER BY id DESC LIMIT 10").all() as Array<{ title: string }>).map((row) => row.title);
     const recentAmbientRuns = db.prepare(
       "SELECT trigger_source,status,result,created_at FROM autonomy_ambient_runs ORDER BY created_at DESC LIMIT 6",
@@ -3508,6 +3509,7 @@ ${pending.map((task) => `- #${task.task_id} ${task.title} [${task.status}] due=$
       driveBlock,
       recentDiscoveries.length ? `DISCOVERIES YOU ALREADY MADE (do not repeat these):\n${recentDiscoveries.map((t) => `- ${t}`).join("\n")}` : "",
       recentAmbientRuns.length ? `RECENT AUTONOMOUS OUTCOMES (continue from these; do not repeat completed work):\n${recentAmbientRuns.reverse().map((row) => `- [${row.created_at}] ${row.trigger_source}/${row.status}: ${truncate(row.result || "no textual result", 700)}`).join("\n")}` : "RECENT AUTONOMOUS OUTCOMES: none",
+      goalLessons.length ? `LESSONS FROM PAST GOALS (build on what worked; never retry a failed approach unchanged, change the method or fix the cause first):\n${goalLessons.join("\n")}` : "",
       checklist ? `HEARTBEAT CHECKLIST:
 ${checklist.slice(0, 6000)}` : "HEARTBEAT CHECKLIST: unavailable",
       memoryRows.length ? `RECENT LONG-TERM MEMORY:
@@ -3799,6 +3801,24 @@ ${recentChat.map((row) => `${row.role}: ${truncate(row.content, 800)}`).join("\n
       ).run(RUNTIME_STATE_KEY, JSON.stringify(payload), this.now());
     } catch (error) {
       this.options.log(`Could not persist autonomy runtime state (ignored): ${errorText(error)}`);
+    }
+  }
+
+  /** What earlier goals achieved or failed at, so a new decision builds on experience. */
+  private pastGoalLessons(): string[] {
+    try {
+      const rows = this.options.db.prepare(
+        "SELECT g.title AS title, g.status AS status, g.status_reason AS reason, "
+        + "(SELECT r.error FROM autonomy_goal_runs r WHERE r.goal_id = g.id AND r.error IS NOT NULL ORDER BY r.started_at DESC LIMIT 1) AS error "
+        + "FROM pursue_goals g WHERE g.status NOT IN ('active','pending') ORDER BY g.updated_at DESC LIMIT 8",
+      ).all() as Array<{ title: string; status: string; reason?: string | null; error?: string | null }>;
+      return rows.map((row) => {
+        const why = row.status === "completed" ? "" : truncate(String(row.error || row.reason || ""), 240);
+        return `- [${row.status}] ${truncate(row.title, 120)}${why ? ` | why: ${why}` : ""}`;
+      });
+    } catch (error) {
+      this.options.log(`Could not read past goal outcomes (ignored): ${errorText(error)}`);
+      return [];
     }
   }
 
