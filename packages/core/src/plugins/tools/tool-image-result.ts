@@ -42,6 +42,21 @@ export function toPngToolResult(content: string, bytes: Buffer): EngineToolResul
   }
 }
 
+export const MAX_SAVED_COMPUTER_SCREENSHOTS = 100
+
+/** One capture is saved per computer action, so without a cap the folder grows for as long as the agent runs. */
+function pruneComputerScreenshots(dir: string): void {
+  try {
+    const files = fs.readdirSync(dir)
+      .filter((name) => /^computer_[0-9a-f]{8}\.png$/.test(name))
+      .map((name) => ({ file: path.join(dir, name), at: fs.statSync(path.join(dir, name)).mtimeMs }))
+      .sort((a, b) => b.at - a.at)
+    for (const { file } of files.slice(MAX_SAVED_COMPUTER_SCREENSHOTS)) fs.rmSync(file, { force: true })
+  } catch {
+    // Cleanup never fails a capture.
+  }
+}
+
 /** Convert the ComputerAgent JSON screenshot into a bounded image attachment without leaking base64 into tool text. */
 export function computerScreenshotToolResult(raw: string, screenshotDir?: string): EngineToolResult | string {
   let parsed: unknown
@@ -79,6 +94,7 @@ export function computerScreenshotToolResult(raw: string, screenshotDir?: string
       fs.mkdirSync(screenshotDir, { recursive: true })
       savedPath = path.join(screenshotDir, `computer_${crypto.randomUUID().slice(0, 8)}.png`)
       fs.writeFileSync(savedPath, bytes, { mode: 0o600 })
+      pruneComputerScreenshots(screenshotDir)
     } catch {
       savedPath = undefined
     }
