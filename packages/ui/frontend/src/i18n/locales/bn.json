@@ -503,7 +503,8 @@
       "autoStart": "স্বয়ংক্রিয়ভাবে চালু করুন"
     },
     "defaultChangeNextRun": "নতুন রানগুলোতে নির্বাচিত মডেল ব্যবহার হবে।",
-    "defaultChangeNextRunDescription": "{{count}}টি চলমান রান বর্তমান মডেল দিয়েই সম্পন্ন হবে।"
+    "defaultChangeNextRunDescription": "{{count}}টি চলমান রান বর্তমান মডেল দিয়েই সম্পন্ন হবে।",
+    "emptyState": "এখনো কোনো মডেল নেই। চ্যাট শুরু করতে একটি যোগ করুন।"
   },
   "channels": {
     "loadError": "চ্যানেল লোড করা যায়নি",
@@ -874,7 +875,8 @@
       "historyLoading": "History sync হচ্ছে…",
       "loadOlder": "পুরোনো ইতিহাস দেখুন",
       "historyLoadingOlder": "লোড হচ্ছে…",
-      "historyOlderFailed": "পুরোনো ইতিহাস লোড করা যায়নি। আবার চেষ্টা করুন।"
+      "historyOlderFailed": "পুরোনো ইতিহাস লোড করা যায়নি। আবার চেষ্টা করুন।",
+      "emptyCanvas": "এখনো দেখানোর কিছু নেই। রান ও টুল কল এখানে দেখা যাবে।"
     },
     "plugins": {
       "catalog": "ক্যাটালগ",

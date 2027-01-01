@@ -859,7 +859,7 @@ export function PluginsPage() {
             aria-label={t("pages.plugins.sectionNavigation", {
               defaultValue: "Plugin sections",
             })}
-            className="flex max-w-full flex-wrap items-center gap-1 rounded-2xl sm:inline-flex sm:rounded-full border border-[var(--topbar-border)] bg-[var(--topbar-control-bg)] p-1"
+            className="grid w-full grid-cols-2 items-center gap-1 rounded-2xl sm:w-auto sm:inline-flex sm:rounded-full border border-[var(--topbar-border)] bg-[var(--topbar-control-bg)] p-1"
           >
             {NAVIGATION.map((item) => {
               const NavIcon = item.icon

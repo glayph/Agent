@@ -747,20 +747,6 @@ export function ActivityView() {
               <span className={cn("size-2 rounded-full", systemOnline ? "bg-emerald-500" : "bg-amber-500")} aria-hidden="true" />
               {status?.paused ? "Paused" : systemOnline ? "Live" : "Stopped"}
             </span>
-            <button
-              type="button"
-              onClick={() => void handleToggleAutonomy()}
-              disabled={autonomyBusy}
-              title={status?.paused ? t("pages.activity.resume", { defaultValue: "Resume" }) : t("pages.activity.pause", { defaultValue: "Pause" })}
-              className="border-border bg-background/70 inline-flex items-center gap-1.5 rounded-md border px-2.5 py-1.5 text-xs shadow-sm transition-colors hover:bg-background disabled:opacity-50"
-            >
-              {status?.paused ? <IconPlayerPlay className="size-3.5" /> : <IconPlayerPause className={cn("size-3.5", autonomyBusy && "animate-pulse")} />}
-              {status?.paused ? t("pages.activity.resume", { defaultValue: "Resume" }) : t("pages.activity.pause", { defaultValue: "Pause" })}
-            </button>
-            <button type="button" onClick={() => void refreshAll()} disabled={refreshBusy} className="border-border bg-background/70 inline-flex items-center gap-1.5 rounded-md border px-2.5 py-1.5 text-xs shadow-sm transition-colors hover:bg-background disabled:opacity-50">
-              <IconRefresh className={cn("size-3.5", refreshBusy && "animate-spin")} />
-              {refreshBusy ? "Refreshing…" : "Refresh"}
-            </button>
           </div>
         </div>
         <div className="relative mt-5 grid grid-cols-2 gap-2 border-t border-border/50 pt-4 text-xs sm:grid-cols-4">
@@ -778,7 +764,7 @@ export function ActivityView() {
       </div>
       {statusError && <p role="alert" className="text-destructive break-words text-sm">{statusError}</p>}
 
-      <div className="inline-flex flex-wrap items-center gap-1 rounded-full border border-[var(--topbar-border)] bg-[var(--topbar-control-bg)] p-1" role="tablist" aria-label={t("pages.activity.sectionTabs", { defaultValue: "Activity sections" })}>
+      <div className="grid w-full shrink-0 grid-cols-2 items-center gap-1 rounded-2xl sm:flex sm:w-fit sm:flex-wrap sm:rounded-full border border-[var(--topbar-border)] bg-[var(--topbar-control-bg)] p-1" role="tablist" aria-label={t("pages.activity.sectionTabs", { defaultValue: "Activity sections" })}>
         {(
           [
             { id: "all", label: t("pages.activity.tabs.all", { defaultValue: "All" }) },
@@ -794,7 +780,7 @@ export function ActivityView() {
             aria-selected={activeSection === tab.id}
             onClick={() => setActiveSection(tab.id)}
             className={cn(
-              "inline-flex h-8 items-center rounded-full px-3.5 text-xs font-medium transition-all duration-200 ease-out active:scale-95",
+              "inline-flex h-8 items-center justify-center rounded-full px-3.5 text-xs font-medium transition-all duration-200 ease-out active:scale-95",
               activeSection === tab.id
                 ? "bg-[var(--topbar-active-bg)] text-[var(--topbar-active-text)] shadow-xs"
                 : "text-[var(--topbar-icon)] hover:text-[var(--topbar-icon-hover-text)]",

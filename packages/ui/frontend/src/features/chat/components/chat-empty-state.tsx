@@ -51,8 +51,8 @@ export function ChatEmptyState({
   }
 
   return (
-    <div className="flex min-h-[6rem] flex-col justify-center gap-3 py-4 sm:min-h-[7rem] sm:flex-row sm:items-center sm:justify-between">
-      <div className="flex min-w-0 items-start gap-3">
+    <div className="flex min-h-[6rem] flex-col items-center justify-center gap-3 py-4 text-center sm:min-h-[7rem]">
+      <div className="flex min-w-0 items-center gap-2">
         <div className="text-primary/80 flex size-8 shrink-0 items-center justify-center rounded-md">
           {icon}
         </div>
@@ -62,7 +62,7 @@ export function ChatEmptyState({
           </h3>
         </div>
       </div>
-      {action && <div className="pl-11 sm:pl-0">{action}</div>}
+      {action && <div>{action}</div>}
     </div>
   )
 }

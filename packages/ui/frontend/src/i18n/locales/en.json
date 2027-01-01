@@ -635,7 +635,8 @@
       "autoStart": "Auto-start"
     },
     "defaultChangeNextRun": "New runs will use the selected model.",
-    "defaultChangeNextRunDescription": "{{count}} active run(s) will continue with their current model."
+    "defaultChangeNextRunDescription": "{{count}} active run(s) will continue with their current model.",
+    "emptyState": "No models yet. Add one to start chatting."
   },
   "channels": {
     "loadError": "Failed to load channels",
@@ -1765,7 +1766,8 @@
       "historyLoading": "Syncing history…",
       "loadOlder": "Load older history",
       "historyLoadingOlder": "Loading…",
-      "historyOlderFailed": "Could not load older history. Try again."
+      "historyOlderFailed": "Could not load older history. Try again.",
+      "emptyCanvas": "Nothing to show yet. Runs and tool calls appear here."
     },
     "plugins": {
       "catalog": "Catalog",

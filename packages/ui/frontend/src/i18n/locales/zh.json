@@ -630,7 +630,8 @@
       "autoStart": "自动启动"
     },
     "defaultChangeNextRun": "新的运行将使用所选模型。",
-    "defaultChangeNextRunDescription": "{{count}} 个进行中的运行将继续使用其当前模型。"
+    "defaultChangeNextRunDescription": "{{count}} 个进行中的运行将继续使用其当前模型。",
+    "emptyState": "还没有模型。添加一个即可开始聊天。"
   },
   "channels": {
     "loadError": "加载频道列表失败",
@@ -1740,7 +1741,8 @@
       "historyLoading": "正在同步历史记录…",
       "loadOlder": "加载更早的历史记录",
       "historyLoadingOlder": "正在加载…",
-      "historyOlderFailed": "无法加载更早的历史记录，请重试。"
+      "historyOlderFailed": "无法加载更早的历史记录，请重试。",
+      "emptyCanvas": "暂无内容。运行和工具调用会显示在这里。"
     },
     "plugins": {
       "catalog": "目录",

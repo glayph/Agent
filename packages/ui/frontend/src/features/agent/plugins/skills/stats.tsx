@@ -7,7 +7,7 @@ import type { SkillStatItem } from "./types"
 
 export function Stats({ stats }: { stats: SkillStatItem[] }) {
   return (
-    <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
+    <div className="grid grid-cols-2 gap-3 sm:gap-4 xl:grid-cols-4">
       {stats.map((stat) => (
         <Card
           key={stat.key}

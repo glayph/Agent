@@ -431,7 +431,7 @@ export function MemoryPage() {
                     />
             </div>
 
-            <div className="flex w-full flex-wrap items-center gap-1 rounded-2xl sm:inline-flex sm:w-auto sm:rounded-full border border-[var(--topbar-border)] bg-[var(--topbar-control-bg)] p-1" role="tablist" aria-label={t("pages.memory.sectionsLabel", { defaultValue: "Memory sections" })}>
+            <div className="grid w-full grid-cols-2 items-center gap-1 rounded-2xl sm:inline-flex sm:w-auto sm:rounded-full border border-[var(--topbar-border)] bg-[var(--topbar-control-bg)] p-1" role="tablist" aria-label={t("pages.memory.sectionsLabel", { defaultValue: "Memory sections" })}>
               <button
                 type="button"
                 role="tab"

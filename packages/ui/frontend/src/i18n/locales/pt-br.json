@@ -630,7 +630,8 @@
       "autoStart": "Iniciar automaticamente"
     },
     "defaultChangeNextRun": "As novas execuções usarão o modelo selecionado.",
-    "defaultChangeNextRunDescription": "{{count}} execução(ões) ativa(s) continuará(ão) com o modelo atual."
+    "defaultChangeNextRunDescription": "{{count}} execução(ões) ativa(s) continuará(ão) com o modelo atual.",
+    "emptyState": "Nenhum modelo ainda. Adicione um para começar a conversar."
   },
   "channels": {
     "loadError": "Falha ao carregar canais",
@@ -1740,7 +1741,8 @@
       "historyLoading": "Sincronizando histórico…",
       "loadOlder": "Carregar histórico anterior",
       "historyLoadingOlder": "Carregando…",
-      "historyOlderFailed": "Não foi possível carregar o histórico anterior. Tente novamente."
+      "historyOlderFailed": "Não foi possível carregar o histórico anterior. Tente novamente.",
+      "emptyCanvas": "Nada para mostrar ainda. Execuções e chamadas de ferramentas aparecem aqui."
     },
     "plugins": {
       "catalog": "Catálogo",

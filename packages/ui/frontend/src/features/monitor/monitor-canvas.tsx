@@ -322,6 +322,11 @@ function MonitorWorkspace() {
         <ReactFlowProvider>
           <CanvasInner />
         </ReactFlowProvider>
+        {filteredNodes.length === 0 && (
+          <div className="text-muted-foreground pointer-events-none absolute inset-0 flex items-center justify-center p-6 text-center text-sm">
+            {t("pages.monitor.emptyCanvas", { defaultValue: "Nothing to show yet. Runs and tool calls appear here." })}
+          </div>
+        )}
       </div>
       {showNodeList && (
         <div className="border-border/70 bg-card/60 max-h-[40svh] min-h-24 sm:max-h-56 overflow-x-auto overflow-y-auto border-t">
