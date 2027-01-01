@@ -30,7 +30,8 @@
     "about": "পরিচিতি",
     "workspace_group": "কর্মক্ষেত্র",
     "manage_group": "ব্যবস্থাপনা",
-    "system_group": "সিস্টেম"
+    "system_group": "সিস্টেম",
+    "goals": "লক্ষ্য"
   },
   "launcherLogin": {
     "title": "সাইন ইন",
@@ -1067,7 +1068,7 @@
       "system": "সিস্টেম",
       "light": "লাইট",
       "dark": "ডার্ক",
-      "current": "বর্তমান থিম"
+      "current": "বর্তমান থিম: {{theme}}"
     },
     "menu": {
       "open": "অ্যাকাউন্ট ও গেটওয়ে মেনু"

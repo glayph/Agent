@@ -62,6 +62,7 @@ export function ChatEmptyState({
           </h3>
         </div>
       </div>
+      <p className="text-muted-foreground max-w-md text-sm text-balance">{description}</p>
       {action && <div>{action}</div>}
     </div>
   )

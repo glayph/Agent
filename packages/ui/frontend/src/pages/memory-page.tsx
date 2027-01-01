@@ -183,10 +183,10 @@ export function MemoryPage() {
     setBusy(`preference:${record.id}`)
     try {
       await confirmMemoryPreference(record)
-      notify.success("Preference confirmed; other conflicting candidates were superseded.")
+      notify.success("Preference confirmed; other conflicting candidates were superseded.", { id: "memory-page:success-1" })
       await loadGovernance()
     } catch (err) {
-      notify.error(err instanceof Error ? err.message : "Could not confirm this preference.")
+      notify.error(err instanceof Error ? err.message : "Could not confirm this preference.", { id: "memory-page:error-2" })
     } finally {
       setBusy(null)
     }
@@ -196,10 +196,10 @@ export function MemoryPage() {
     setBusy(`procedure:${record.id}`)
     try {
       await approveMemoryProcedure(record.id)
-      notify.success("Procedure approved and saved for future reference.")
+      notify.success("Procedure approved and saved for future reference.", { id: "memory-page:success-3" })
       await loadGovernance()
     } catch (err) {
-      notify.error(err instanceof Error ? err.message : "Could not approve this procedure.")
+      notify.error(err instanceof Error ? err.message : "Could not approve this procedure.", { id: "memory-page:error-4" })
     } finally {
       setBusy(null)
     }
@@ -210,10 +210,10 @@ export function MemoryPage() {
     setBusy(`forget-record:${record.id}`)
     try {
       await forgetGovernedMemory(record.id)
-      notify.success("Governed memory record forgotten.")
+      notify.success("Governed memory record forgotten.", { id: "memory-page:success-5" })
       await loadGovernance()
     } catch (err) {
-      notify.error(err instanceof Error ? err.message : "Could not forget this memory.")
+      notify.error(err instanceof Error ? err.message : "Could not forget this memory.", { id: "memory-page:error-6" })
     } finally {
       setBusy(null)
     }
@@ -431,7 +431,7 @@ export function MemoryPage() {
                     />
             </div>
 
-            <div className="grid w-full grid-cols-2 items-center gap-1 rounded-2xl sm:inline-flex sm:w-auto sm:rounded-full border border-[var(--topbar-border)] bg-[var(--topbar-control-bg)] p-1" role="tablist" aria-label={t("pages.memory.sectionsLabel", { defaultValue: "Memory sections" })}>
+            <div className="grid w-full grid-cols-2 [&>button]:justify-center [&>button:last-child:nth-child(odd)]:col-span-2 items-center gap-1 rounded-2xl sm:inline-flex sm:w-auto sm:rounded-full border border-[var(--topbar-border)] bg-[var(--topbar-control-bg)] p-1" role="tablist" aria-label={t("pages.memory.sectionsLabel", { defaultValue: "Memory sections" })}>
               <button
                 type="button"
                 role="tab"

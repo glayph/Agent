@@ -126,7 +126,7 @@ export function FloatingTopBar({
 
   const handleInstall = async () => {
     if (!installPrompt) {
-      notify.info("To install Miki, use your browser menu and choose Install app or Add to home screen.")
+      notify.info("To install Miki, use your browser menu and choose Install app or Add to home screen.", { id: "floating-top-bar:info-1" })
       return
     }
     await installPrompt.prompt()

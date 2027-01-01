@@ -20,7 +20,7 @@ import {
   IconTool,
 } from "@tabler/icons-react"
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
-import { Link, useSearch } from "@tanstack/react-router"
+import { Link, useSearch, type LinkProps } from "@tanstack/react-router"
 import { useMemo, useState } from "react"
 import { useTranslation } from "react-i18next"
 
@@ -422,7 +422,7 @@ function CatalogPage() {
                 icon={pluginIconFor(manifest.id)}
                 action={
                   <Button asChild size="sm" variant="outline">
-                    <Link to={target as any}>
+                    <Link to={target as LinkProps["to"]}>
                       {t("pages.plugins.open", { defaultValue: "Open" })} <IconChevronRight className="size-3.5" />
                     </Link>
                   </Button>
@@ -689,7 +689,7 @@ function CorePage() {
               icon={pluginIconFor(manifest.id)}
               action={
                 <Button asChild size="sm" variant="outline">
-                  <Link to={pluginManagementRoute(manifest) as any}>
+                  <Link to={pluginManagementRoute(manifest) as LinkProps["to"]}>
                     {t("pages.plugins.open", { defaultValue: "Open" })} <IconChevronRight className="size-3.5" />
                   </Link>
                 </Button>

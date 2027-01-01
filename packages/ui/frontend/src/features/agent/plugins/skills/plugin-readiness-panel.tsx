@@ -366,7 +366,8 @@ export function PluginReadinessPanel({
         ) : null}
       </div>
 
-      <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 xl:grid-cols-5">
+      {(readiness?.total ?? 0) > 0 && (
+      <div className="grid grid-cols-2 gap-3 max-sm:[&>*:last-child]:col-span-2 sm:grid-cols-3 xl:grid-cols-5">
         <SummaryTile
           label={t("pages.agent.skills.plugin_readiness.candidates", {
             defaultValue: "Candidates",
@@ -408,6 +409,7 @@ export function PluginReadinessPanel({
           icon={<IconShieldCheck className="size-5" />}
         />
       </div>
+      )}
 
       {reports.length ? (
         <div className="grid gap-4 lg:grid-cols-2">

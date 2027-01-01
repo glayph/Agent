@@ -48,14 +48,14 @@ export function PendingApprovalsPanel() {
     try {
       if (decision === "approve") {
         await approveApprovalRequest(request.id)
-        notify.success(t("pages.agent.tools.approvalApproved", "Approval granted."))
+        notify.success(t("pages.agent.tools.approvalApproved", "Approval granted."), { id: "pending-approvals-panel:success-1" })
       } else {
         await denyApprovalRequest(request.id)
-        notify.success(t("pages.agent.tools.approvalDenied", "Request denied."))
+        notify.success(t("pages.agent.tools.approvalDenied", "Request denied."), { id: "pending-approvals-panel:success-2" })
       }
       await refresh()
     } catch (error) {
-      notify.error(error instanceof Error ? error.message : "Could not update the approval request.")
+      notify.error(error instanceof Error ? error.message : "Could not update the approval request.", { id: "pending-approvals-panel:error-3" })
     } finally {
       setBusyId(null)
     }

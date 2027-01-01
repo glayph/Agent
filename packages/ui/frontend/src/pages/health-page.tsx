@@ -125,8 +125,8 @@ function StatCard({
   return (
     <Card size="sm">
       <CardHeader>
-        <CardTitle className="flex items-center justify-between gap-2">
-          <span className="truncate">{label}</span>
+        <CardTitle className="flex flex-wrap items-center justify-between gap-2">
+          <span>{label}</span>
           <Badge variant={statusVariant(status)}>{status}</Badge>
         </CardTitle>
       </CardHeader>
@@ -330,14 +330,14 @@ export function HealthPage() {
           </div>
         )}
         {loading && !report ? (
-          <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-4">
+          <div className="grid grid-cols-2 gap-3 sm:gap-4 xl:grid-cols-4">
             {Array.from({ length: 8 }).map((_, index) => (
               <Skeleton key={index} className="h-28 rounded-lg" />
             ))}
           </div>
         ) : report ? (
           <div className="flex flex-col gap-5">
-            <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-4">
+            <div className="grid grid-cols-2 gap-3 sm:gap-4 xl:grid-cols-4">
               <StatCard
                 label={t("pages.health.stats.doctor")}
                 value={report.doctor.status}

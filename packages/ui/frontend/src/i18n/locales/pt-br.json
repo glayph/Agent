@@ -30,7 +30,8 @@
     "about": "Sobre",
     "workspace_group": "Área de trabalho",
     "manage_group": "Gerenciar",
-    "system_group": "Sistema"
+    "system_group": "Sistema",
+    "goals": "Objetivos"
   },
   "launcherLogin": {
     "title": "Entrar",
@@ -71,7 +72,12 @@
         "internal": "Não foi possível concluir a solicitação. Tente novamente; se o problema continuar, confira os logs do gateway.",
         "run_timeout": "A execução atingiu o limite de tempo e foi interrompida. Sua mensagem foi salva; tente novamente ou peça ao Miki para continuar.",
         "run_stalled": "A execução foi interrompida após um longo período sem atividade. Sua mensagem foi salva; confira o status mais recente e tente novamente.",
-        "queue_timeout": "Uma execução anterior desta conversa não terminou a tempo, então esta mensagem não pôde começar. Sua mensagem foi salva; interrompa a execução anterior ou tente novamente."
+        "queue_timeout": "Uma execução anterior desta conversa não terminou a tempo, então esta mensagem não pôde começar. Sua mensagem foi salva; interrompa a execução anterior ou tente novamente.",
+        "provider_authorization": "O provedor rejeitou a autorização deste modelo. Verifique as permissões na página Modelos.",
+        "provider_entitlement": "Este provedor exige cobrança, créditos ou assinatura ativa. Configure o provedor ou um modelo alternativo na página Modelos.",
+        "provider_rate_limit": "O provedor está limitando as solicitações. Aguarde um pouco ou verifique a cota.",
+        "model_not_found": "O provedor não encontrou o modelo configurado. Verifique o identificador na página Modelos.",
+        "provider_bad_request": "O provedor rejeitou o formato ou os parâmetros da solicitação. Verifique a compatibilidade do modelo."
       }
     },
     "placeholder": "Inicie uma nova mensagem…",
@@ -279,7 +285,9 @@
       "agentReady": "Miki pronto",
       "activeGoals_one": "{{count}} meta ativa",
       "activeGoals_other": "{{count}} metas ativas"
-    }
+    },
+    "modelLabel": "Modelo",
+    "placeholderCompact": "Pergunte qualquer coisa…"
   },
   "header": {
     "logout": {
@@ -1712,7 +1720,27 @@
       "noBackgroundJobs": "Nenhuma tarefa em segundo plano ainda.",
       "attempt": "Tentativa",
       "progress": "Progresso",
-      "needsReconciliation": "Uma ação externa precisa de verificação manual antes de esta tarefa poder ser repetida."
+      "needsReconciliation": "Uma ação externa precisa de verificação manual antes de esta tarefa poder ser repetida.",
+      "idleMode": "Modo ocioso sempre ativo",
+      "idleLoading": "Verificando o runtime…",
+      "idleStopped": "Supervisor parado",
+      "idlePaused": "Pausado pelo proprietário",
+      "idleRecovering": "Recuperando o loop do supervisor",
+      "idleGoalOnly": "Somente execução de objetivos",
+      "idleBackingOff": "Aguardando a recuperação do provedor",
+      "idleDeciding": "Observando e decidindo",
+      "idleWaking": "Próxima decisão despertando",
+      "idleActive": "Sempre ativo",
+      "observer": "Observador do computador",
+      "quietInterval": "Intervalo em ambiente silencioso",
+      "nextDecision": "Próxima decisão",
+      "inProgress": "Em andamento",
+      "providerFailures": "Falhas consecutivas do provedor",
+      "lastObservation": "Última observação",
+      "lastDecision": "Última decisão",
+      "never": "Ainda não",
+      "restartAttempt": "Tentativa de reinício {{count}}",
+      "idleModeInfo": "Eventos relevantes e objetivos concluídos despertam o Miki imediatamente. O intervalo silencioso só é usado quando não há eventos novos."
     },
     "monitor": {
       "inspector": "Inspetor de atividade ao vivo",

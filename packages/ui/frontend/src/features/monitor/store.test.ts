@@ -125,7 +125,7 @@ describe("sanitized local monitor history", () => {
     expect(restoreMonitorHistory("invalid json").nodes).toEqual({})
   })
 
-  it("writes updates to browser storage and removes them on reset", () => {
+  it("leaves history to the server and clears any stored copy on reset", () => {
     const values = new Map<string, string>()
     const localStorageMock = {
       getItem: (key: string) => values.get(key) ?? null,
@@ -135,7 +135,8 @@ describe("sanitized local monitor history", () => {
     vi.stubGlobal("window", { localStorage: localStorageMock })
     try {
       updateMonitorStore({ runs: { "run-1": { id: "run-1", status: "running", startedAt: 10 } } })
-      expect(localStorageMock.getItem("miki.monitor.history.v1")).toContain("run-1")
+      expect(localStorageMock.getItem("miki.monitor.history.v1")).toBeNull()
+      values.set("miki.monitor.history.v1", "old")
       resetMonitorStore()
       expect(localStorageMock.getItem("miki.monitor.history.v1")).toBeNull()
     } finally {

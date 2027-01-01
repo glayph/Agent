@@ -30,7 +30,8 @@
     "about": "关于",
     "workspace_group": "工作区",
     "manage_group": "管理",
-    "system_group": "系统"
+    "system_group": "系统",
+    "goals": "目标"
   },
   "launcherLogin": {
     "title": "登录",
@@ -71,7 +72,12 @@
         "internal": "无法完成此请求。请重试；如果问题持续，请检查网关日志。",
         "run_timeout": "运行已达到时间上限并被停止。您的消息已保存；请重试或让 Miki 继续。",
         "run_stalled": "运行因长时间没有活动而被停止。您的消息已保存；请查看最新状态后重试。",
-        "queue_timeout": "此对话中较早的运行未能按时结束，因此这条消息无法开始。您的消息已保存；请停止较早的运行或重试。"
+        "queue_timeout": "此对话中较早的运行未能按时结束，因此这条消息无法开始。您的消息已保存；请停止较早的运行或重试。",
+        "provider_authorization": "提供商拒绝了该模型的授权。请在“模型”页面检查其权限。",
+        "provider_entitlement": "该提供商需要计费、额度或有效订阅。请在“模型”页面配置提供商或备用模型。",
+        "provider_rate_limit": "提供商正在限制请求频率。请稍候或检查配额。",
+        "model_not_found": "提供商找不到所配置的模型。请在“模型”页面检查模型标识符。",
+        "provider_bad_request": "提供商拒绝了请求格式或参数。请检查模型兼容性和支持的请求选项。"
       }
     },
     "placeholder": "输入新消息…",
@@ -279,7 +285,9 @@
       "agentReady": "Miki 已就绪",
       "activeGoals_one": "{{count}} 个活动目标",
       "activeGoals_other": "{{count}} 个活动目标"
-    }
+    },
+    "modelLabel": "模型",
+    "placeholderCompact": "随便问点什么…"
   },
   "header": {
     "logout": {
@@ -1712,7 +1720,27 @@
       "noBackgroundJobs": "暂无后台任务。",
       "attempt": "尝试次数",
       "progress": "进度",
-      "needsReconciliation": "此任务重试之前，需要人工核实一项外部操作。"
+      "needsReconciliation": "此任务重试之前，需要人工核实一项外部操作。",
+      "idleMode": "常驻空闲模式",
+      "idleLoading": "正在检查运行时…",
+      "idleStopped": "监督进程已停止",
+      "idlePaused": "已由所有者暂停",
+      "idleRecovering": "正在恢复监督循环",
+      "idleGoalOnly": "仅执行目标",
+      "idleBackingOff": "正在等待提供商恢复",
+      "idleDeciding": "正在观察和决策",
+      "idleWaking": "即将进行下一次决策",
+      "idleActive": "始终活跃",
+      "observer": "电脑观察器",
+      "quietInterval": "安静环境间隔",
+      "nextDecision": "下一次决策",
+      "inProgress": "进行中",
+      "providerFailures": "提供商连续失败次数",
+      "lastObservation": "上次观察",
+      "lastDecision": "上次决策",
+      "never": "尚无",
+      "restartAttempt": "第 {{count}} 次重启尝试",
+      "idleModeInfo": "有意义的事件和已完成的目标会立即唤醒 Miki。仅当环境没有新事件时才使用安静间隔。"
     },
     "monitor": {
       "inspector": "实时活动检查器",

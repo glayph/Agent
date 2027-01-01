@@ -32,7 +32,7 @@ export const primaryNavigation: AppNavigationItem[] = [
   },
   {
     id: "goals",
-    titleKey: "Goals",
+    titleKey: "navigation.goals",
     url: "/goals",
     description: "Create and monitor persistent autonomous goals.",
     icon: IconTarget,
@@ -126,6 +126,7 @@ export const secondaryNavigation: AppNavigationItem[] = [
 
 export const sidebarNavigationOrder: string[] = [
   "chat",
+  "goals",
   "drive",
   "memory",
   "monitor",

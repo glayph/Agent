@@ -106,6 +106,7 @@ function scheduleTypeOf(task: ScheduledTask): "once" | "interval" | "cron" {
 export function ActivityView() {
   const { t, i18n } = useTranslation()
   const localStatus = (value?: unknown) => {
+    // eslint-disable-next-line no-control-regex -- rejecting control characters is the point
     if (typeof value !== "string" || !value.trim() || value.length > 80 || /[\u0000-\u001f]/.test(value))
       return t("pages.activity.statuses.unknown", { defaultValue: "Unknown" })
     const normalized = value.trim().replace(/([a-z])([A-Z])/g, "$1_$2").replace(/[\s-]+/g, "_")
@@ -114,7 +115,7 @@ export function ActivityView() {
     return t(`pages.activity.statuses.${key}`, { defaultValue: fallback })
   }
   const safeJsonPreview = (value: unknown, maxChars = 12_000) => {
-    let serialized = ""
+    let serialized: string
     try {
       serialized = typeof value === "string" ? value : JSON.stringify(value, null, 2) ?? String(value ?? "")
     } catch {

@@ -1,6 +1,7 @@
 {
   "routes": [
     { "path": "/", "title": "Chat" },
+    { "path": "/goals", "title": "Goals" },
     { "path": "/drive", "title": "Drive" },
     { "path": "/models", "title": "Models" },
     { "path": "/config", "title": "Configuration" },

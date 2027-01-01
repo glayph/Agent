@@ -156,7 +156,7 @@ export function ToolLibraryTab({
                   {t(`pages.agent.tools.categories.${category}`, category)}
                 </h3>
               </div>
-              <div className="grid gap-5 lg:grid-cols-2">
+              <div className="grid gap-5 lg:grid-cols-2 lg:[&>*:only-child]:col-span-2">
                 {items.map((tool) => (
                   <ToolCard
                     key={tool.name}
@@ -309,7 +309,7 @@ function LibraryLoadingState() {
       {[1, 2].map((groupIndex) => (
         <div key={groupIndex} className="space-y-6">
           <Skeleton className="h-6 w-32 rounded-md" />
-          <div className="grid gap-5 lg:grid-cols-2">
+          <div className="grid gap-5 lg:grid-cols-2 lg:[&>*:only-child]:col-span-2">
             {[1, 2].map((itemIndex) => (
               <Skeleton key={itemIndex} className="h-36 rounded-2xl" />
             ))}

@@ -30,7 +30,8 @@
     "about": "About",
     "workspace_group": "Workspace",
     "manage_group": "Manage",
-    "system_group": "System"
+    "system_group": "System",
+    "goals": "Goals"
   },
   "launcherLogin": {
     "title": "Sign in",
@@ -284,7 +285,9 @@
       "agentReady": "Miki ready",
       "activeGoals_one": "{{count}} active goal",
       "activeGoals_other": "{{count}} active goals"
-    }
+    },
+    "modelLabel": "Model",
+    "placeholderCompact": "Ask anything…"
   },
   "header": {
     "logout": {
