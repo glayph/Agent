@@ -7,16 +7,15 @@ export interface AmbientMemoryCandidate {
   updated_at: string;
 }
 
-const STOP_WORDS = new Set([
-  "a", "an", "and", "are", "as", "at", "be", "by", "for", "from", "in", "into", "is", "it", "of", "on", "or", "the", "to", "was", "with",
-  "আমার", "এবং", "এই", "একটি", "করে", "করা", "জন্য", "থেকে", "এটা", "যে", "কি", "কী", "হয়", "হবে",
-]);
-
+/** Words and character trigrams in any script. No stopword list: IDF discounts what is common. */
 function tokenize(text: string): Set<string> {
-  return new Set(
-    text.toLocaleLowerCase().normalize("NFKC")
-      .match(/[\p{L}\p{N}]{2,}/gu)?.filter((token) => !STOP_WORDS.has(token)) ?? [],
-  );
+  const out = new Set<string>();
+  for (const word of text.normalize("NFKC").toLocaleLowerCase().match(/[\p{L}\p{M}\p{N}]+/gu) ?? []) {
+    out.add(word);
+    const chars = Array.from(`^${word}$`);
+    for (let i = 0; i + 3 <= chars.length; i++) out.add(`#${chars.slice(i, i + 3).join("")}`);
+  }
+  return out;
 }
 
 function recencyScore(updatedAt: string, nowMs: number): number {
@@ -37,21 +36,29 @@ export function rankAmbientMemory<T extends AmbientMemoryCandidate>(
   if (safeLimit === 0 || candidates.length === 0) return [];
   const queryTokens = tokenize(currentContext);
 
+  const indexed = candidates.map((candidate) => ({
+    summary: tokenize(candidate.summary),
+    content: tokenize(candidate.content.slice(0, 4_000)),
+    region: tokenize(candidate.region),
+  }));
+  const weights = [...queryTokens].map((token) => {
+    const df = indexed.filter((doc) => doc.summary.has(token) || doc.content.has(token)).length;
+    return { token, idf: Math.log(1 + (indexed.length - df + 0.5) / (df + 0.5)) };
+  });
+  const totalWeight = weights.reduce((sum, item) => sum + item.idf, 0) || 1;
+
   const ranked = candidates.map((candidate, index) => {
-    const summaryTokens = tokenize(candidate.summary);
-    const contentTokens = tokenize(candidate.content.slice(0, 4_000));
-    const regionTokens = tokenize(candidate.region);
+    const doc = indexed[index]!;
     let summaryHits = 0;
     let contentHits = 0;
     let regionHits = 0;
-    for (const token of queryTokens) {
-      if (summaryTokens.has(token)) summaryHits += 1;
-      if (contentTokens.has(token)) contentHits += 1;
-      if (regionTokens.has(token)) regionHits += 1;
+    for (const { token, idf } of weights) {
+      if (doc.summary.has(token)) summaryHits += idf;
+      if (doc.content.has(token)) contentHits += idf;
+      if (doc.region.has(token)) regionHits += idf;
     }
     const normalizedImportance = Math.max(0, Math.min(1, Number(candidate.importance) || 0));
-    const relevance = queryTokens.size === 0 ? 0 :
-      (summaryHits * 2.5 + contentHits + regionHits * 0.25) / queryTokens.size;
+    const relevance = (summaryHits * 2.5 + contentHits + regionHits * 0.25) / totalWeight;
     const score = relevance + normalizedImportance * 0.18 + recencyScore(candidate.updated_at, nowMs);
     return { candidate, index, score, relevance };
   });

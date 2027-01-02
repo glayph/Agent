@@ -27,3 +27,20 @@ describe("rankAmbientMemory", () => {
     expect(ranked).toHaveLength(8);
   });
 });
+
+describe("rankAmbientMemory across languages", () => {
+  const memory = (id: string, summary: string) => ({ id, region: "daily", summary, content: summary, importance: 0.5, updated_at: "2026-01-01T00:00:00.000Z" });
+  const memories = [
+    memory("bn", "সার্ভারের ব্যাকআপ শুক্রবার রাতে হয়"),
+    memory("en", "The team meeting moved to Tuesday"),
+    memory("mix", "Dashboard এর design নতুন হবে"),
+  ];
+
+  it.each([
+    ["সার্ভার ব্যাকআপ কখন", "bn"],
+    ["when is the team meeting", "en"],
+    ["dashboard design কেমন", "mix"],
+  ])("puts the related memory first: %s", (context, id) => {
+    expect(rankAmbientMemory(memories, context, 3)[0]?.id).toBe(id);
+  });
+});

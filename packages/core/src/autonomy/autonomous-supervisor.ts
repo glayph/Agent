@@ -18,7 +18,7 @@ import { UnifiedTaskCoordinator } from "../tasks/task-coordinator.js";
 import { classifyTaskError } from "../tasks/task-errors.js";
 import { similarFailure, classifyFailure, fromEngineKind, type FailureKind } from "./failure-classifier.js";
 export { similarFailure, classifyFailure, type FailureKind };
-import { areGoalTitlesNearDuplicates } from "./goal-dedupe.js";
+import { findDuplicateGoal, type GoalJudge } from "./goal-dedupe.js";
 import { rankAmbientMemory } from "./ambient-memory-ranking.js";
 import { reviewOrphanCommands, type CommandWatchEntry, type OwnedCommand } from "./command-reaper.js";
 import { nextCronOccurrence, normalizeMisfirePolicy, parseCronExpression, validateTimezone, type MisfirePolicy } from "./cron-schedule.js";
@@ -277,6 +277,8 @@ export interface AutonomousSupervisorOptions {
   isRunActive?: (runId: string) => boolean;
   getConfig(): JsonRecord;
   log(message: string): void;
+  /** Model used to confirm that a proposed goal duplicates an existing one. Without it only exact titles match. */
+  judgeText?: GoalJudge;
   onEngineEvent?: (event: EngineEvent, meta: { source: "ambient" | "goal"; goalId?: number; title?: string; runId: string }) => void;
   workspaceRoot?: string;
   /** Model name for background (heartbeat-lane) runs; undefined keeps the default model. */
@@ -3073,7 +3075,7 @@ export class AutonomousSupervisor {
           },
         },
       },
-      execute: (input) => {
+      execute: async (input) => {
         const title = typeof input.title === "string" ? input.title.trim() : "";
         const description = typeof input.description === "string" ? input.description.trim() : "";
         if (title.length < 3) throw new Error("title must be at least 3 characters.");
@@ -3110,8 +3112,8 @@ export class AutonomousSupervisor {
         }
         const since = new Date(Date.parse(this.now()) - 24 * 3600 * 1000).toISOString();
         const db = this.options.db;
-        const duplicate = (db.prepare("SELECT id,status,title FROM pursue_goals WHERE status IN ('pending','active') OR created_at >= ? ORDER BY created_at DESC LIMIT 500").all(since) as Array<{ id: number; status: string; title: string }>)
-          .find((g) => areGoalTitlesNearDuplicates(g.title, title));
+        const recentGoals = db.prepare("SELECT id,status,title FROM pursue_goals WHERE status IN ('pending','active') OR created_at >= ? ORDER BY created_at DESC LIMIT 500").all(since) as Array<{ id: number; status: string; title: string }>;
+        const duplicate = await findDuplicateGoal(title, recentGoals, this.options.judgeText);
         if (duplicate) return { created: false, reason: `A same or near-duplicate goal already exists in the active/recent queue (#${duplicate.id}, ${duplicate.status}). Reuse or update it instead of creating another.` };
         // Curiosity goals share the same durable execution model; the source is retained for learning/analytics.
         const isCuriosity = input.curiosity === true;

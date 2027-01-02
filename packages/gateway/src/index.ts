@@ -1773,6 +1773,12 @@ const autonomy = new AutonomousSupervisor({
   isRunActive: agent.isRunActive,
   getConfig: getAppConfig,
   log: appendGatewayLog,
+  judgeText: async (messages) => {
+    const llm = agent.llmFor()
+    if (!llm) throw new Error("No model is ready.")
+    const response = await llm.complete(messages as Parameters<typeof llm.complete>[0], { json: true, temperature: 0, maxCompletionTokens: 60, signal: AbortSignal.timeout(20_000) })
+    return String(response.choices?.[0]?.message?.content ?? "")
+  },
   workspaceRoot,
   notify: broadcastProactive,
   onEngineEvent: forwardAutonomyMonitorEvent,
