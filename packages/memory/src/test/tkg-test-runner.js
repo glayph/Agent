@@ -109,7 +109,7 @@ async function runTests() {
     assert(result1.eventId.length > 0);
     assert(result1.isSpecial === false);
 
-    const result2 = tkg.writeEvent({ content: 'URGENT: System security breach detected', source: 'system', event_type: 'alert' });
+    const result2 = tkg.writeEvent({ content: 'URGENT: System security breach detected', source: 'system', event_type: 'alert', importance: 0.9 });
     assert(result2.isSpecial === true, 'Urgent event should be flagged as special');
     assert(result2.specialEventName.startsWith('HighlightSpecialEvent_'), 'Should generate special event name');
 
@@ -256,9 +256,9 @@ async function runTests() {
     await tkg.initialize();
 
     tkg.writeEvent({ content: 'Normal conversation about the weather', source: 'user', event_type: 'message' });
-    tkg.writeEvent({ content: 'URGENT: Critical production issue needs immediate attention', source: 'user', event_type: 'message' });
+    tkg.writeEvent({ content: 'URGENT: Critical production issue needs immediate attention', source: 'user', event_type: 'message', importance: 0.9 });
     tkg.writeEvent({ content: 'The team is excited about the breakthrough in quantum optimization', source: 'user', event_type: 'message' });
-    tkg.writeEvent({ content: 'Approved the new architecture proposal for Q3', source: 'agent', event_type: 'decision' });
+    tkg.writeEvent({ content: 'Approved the new architecture proposal for Q3', source: 'agent', event_type: 'decision', importance: 0.75 });
 
     const specials = tkg.getSpecialEvents(10, false);
     const unresolved = tkg.getSpecialEvents(10, true);
@@ -488,13 +488,13 @@ async function runTests() {
     const highlighter = new SpecialEventHighlighter(tkg);
 
     const criticalResult = highlighter.classify('URGENT: Security breach in production', 'system', 'alert');
-    assert(criticalResult.importance >= 0.8, `Expected >=0.8 importance, got ${criticalResult.importance}`);
-    assert(criticalResult.isSpecial === true);
+    assert(criticalResult.importance === 0.5, `Words alone must not raise importance, got ${criticalResult.importance}`);
+    assert(criticalResult.isSpecial === false);
 
     const normalResult = highlighter.classify('The weather is nice today', 'user', 'message');
     assert(normalResult.importance < 0.7, `Expected <0.7 importance, got ${normalResult.importance}`);
 
-    const decisionResult = highlighter.classify('The committee approved the new budget allocation', 'agent', 'decision');
+    const decisionResult = highlighter.classify('The committee approved the new budget allocation', 'agent', 'decision', { importance: 0.75 });
     assert(decisionResult.importance >= 0.7, `Decision events should be >=0.7, got ${decisionResult.importance}`);
 
     tkg.close();
@@ -565,7 +565,7 @@ async function runTests() {
     await tkg.initialize();
 
     tkg.writeEvent({ content: 'Test event 1', source: 'user', event_type: 'message' });
-    tkg.writeEvent({ content: 'URGENT: Critical alert!', source: 'system', event_type: 'alert' });
+    tkg.writeEvent({ content: 'URGENT: Critical alert!', source: 'system', event_type: 'alert', importance: 0.9 });
     tkg._ensureEntity({ name: 'TestEntity', type: 'concept' });
 
     const stats = tkg.getStats();
@@ -596,7 +596,7 @@ async function runTests() {
     const tkg = new TemporalKnowledgeGraph(TEST_DB);
     await tkg.initialize();
 
-    const result = tkg.writeEvent({ content: 'My name is Rahim and I work at Anthropic', source: 'user', event_type: 'message' });
+    const result = tkg.writeEvent({ content: 'My name is Rahim and I work at Anthropic', source: 'user', event_type: 'fact' });
     assert.strictEqual(result.memoryCategory, 'long_term', `Expected 'long_term', got '${result.memoryCategory}'`);
 
     tkg.close();
@@ -619,7 +619,9 @@ async function runTests() {
     await tkg.initialize();
 
     const result = tkg.writeEvent({ content: 'Rule: never delete files without asking first, please always confirm', source: 'user', event_type: 'message' });
-    assert.strictEqual(result.memoryCategory, 'rule_emotion', `Expected 'rule_emotion', got '${result.memoryCategory}'`);
+    assert.strictEqual(result.memoryCategory, 'daily', 'words alone must not pick a region');
+    tkg.applyJudgement(result.eventId, { importance: 0.8, region: 'rule_emotion', reason: 'standing rule' });
+    assert.strictEqual(tkg.getEventsByCategory('rule_emotion', 5)[0].id, result.eventId);
 
     tkg.close();
   });
@@ -640,9 +642,9 @@ async function runTests() {
     const tkg = new TemporalKnowledgeGraph(TEST_DB);
     await tkg.initialize();
 
-    tkg.writeEvent({ content: 'My name is Karim, I live in Dhaka', source: 'user', event_type: 'message' });
+    tkg.writeEvent({ content: 'My name is Karim, I live in Dhaka', source: 'user', event_type: 'fact' });
     tkg.writeEvent({ content: 'Reminder: submit the report today', source: 'user', event_type: 'message' });
-    tkg.writeEvent({ content: 'Rule: always be polite, never raise your voice', source: 'user', event_type: 'message' });
+    tkg.writeEvent({ content: 'Rule: always be polite, never raise your voice', source: 'user', event_type: 'message', metadata: { memory_category: 'rule_emotion' } });
 
     const longTerm = tkg.getEventsByCategory('long_term', 10);
     const daily = tkg.getEventsByCategory('daily', 10);
@@ -684,7 +686,7 @@ async function runTests() {
     const tkg = new TemporalKnowledgeGraph(TEST_DB);
     await tkg.initialize();
 
-    const result = tkg.writeEvent({ content: 'My name is Salma and I work at a hospital', source: 'user', event_type: 'message' });
+    const result = tkg.writeEvent({ content: 'My name is Salma and I work at a hospital', source: 'user', event_type: 'fact' });
     assert.strictEqual(result.memoryCategory, 'long_term');
 
     // Simulate the fact being older than the 24h recent-events window, so
@@ -756,33 +758,16 @@ async function runTests() {
     tkg.close();
   });
 
-  await test('TKG: writeEvent importance scoring is delegated to SpecialEventHighlighter (context-boost applies)', async () => {
+  await test('TKG: writeEvent stays neutral on wording and honours a given importance', async () => {
     await cleanTestDb();
     const tkg = new TemporalKnowledgeGraph(TEST_DB);
     await tkg.initialize();
 
-    // Same content, same base pattern score (0.65, from the "completed"
-    // milestone pattern) either way. The highlighter applies an extra
-    // boost specifically for tool_result events whose content matches an
-    // error indicator ("exception" here) — the old plain-substring
-    // _classifyImportance had no equivalent context-aware boost. This is
-    // a regression check that writeEvent is actually calling the
-    // highlighter (with source/event_type passed through), not just base
-    // keyword scoring: the tool_result case should cross the 0.7 special
-    // threshold, the otherwise-identical non-tool case should not.
-    const toolResult = tkg.writeEvent({
-      content: 'Task completed with an exception noted',
-      source: 'tool',
-      event_type: 'tool_result',
-    });
-    assert(toolResult.isSpecial === true, 'tool_result content with an error indicator should be boosted to special');
+    const worded = tkg.writeEvent({ content: 'Task completed with an exception noted', source: 'tool', event_type: 'tool_result' });
+    assert(worded.isSpecial === false, 'wording alone must not make an event special');
 
-    const nonToolSame = tkg.writeEvent({
-      content: 'Task completed with an exception noted',
-      source: 'agent',
-      event_type: 'note',
-    });
-    assert(nonToolSame.isSpecial === false, 'identical content from a non-tool source should NOT get the tool-error boost');
+    const given = tkg.writeEvent({ content: 'Task completed', source: 'agent', event_type: 'note', importance: 0.9 });
+    assert(given.isSpecial === true, 'a supplied importance is used as is');
 
     tkg.close();
   });

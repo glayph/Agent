@@ -81,7 +81,7 @@ try {
     assert.ok(result.items.length >= 1);
     assert.ok(result.items[0].text.includes('memory indexing workflow'));
     assert.strictEqual(result.trace.maxDepth, 2);
-    assert.ok(result.stats.tokensUsed <= 40);
+    assert.ok(result.stats.tokensUsed <= 64); // the engine's minimum budget
     const event = db.prepare('SELECT selected_count, tokens_used, trace FROM memory_retrieval_events ORDER BY created_at DESC LIMIT 1').get();
     assert.strictEqual(event.selected_count, result.items.length);
     assert.ok(JSON.parse(event.trace).candidateCount >= 1);

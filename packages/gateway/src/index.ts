@@ -49,6 +49,7 @@ import { resolveToolGroupKey } from "@miki/core/plugins/tools"
 import { resolveContextWindowTokens } from "./runtime/runtime-settings.js"
 import { FileMemoryService, retrieveRelevantTurns } from "@miki/memory/file-memory"
 import { createLearnedBehavior } from "./agent/learned-behavior.js"
+import { createMemoryJudge, type MemoryJudgeStore } from "./memory/memory-judge.js"
 import { consumeFeedbackRateLimit, feedbackLearningInput, feedbackNoteFor, findAnswerForFeedback, followUpClassifierMessages, mayBeFollowUpFeedback, parseFollowUpClassification, previousAnswerFor, requestContextHash, type AnswerFeedbackTarget, type AnswerRating, type StoredFeedback } from "./agent/answer-feedback.js"
 import { SqliteMemoryIndex } from "./memory/memory-index.js"
 import { MemoryGovernanceStore } from "./memory/memory-governance.js"
@@ -2885,6 +2886,26 @@ const monitorRetentionTimer = setInterval(() => {
   catch (error) { appendGatewayLog(`Monitor history retention sweep failed: ${error instanceof Error ? error.message : String(error)}`) }
 }, 6 * 60 * 60 * 1000)
 monitorRetentionTimer.unref()
+// Memory importance and region are judged by the model in batches, off the reply path.
+const judgeMemories = createMemoryJudge({
+  store: () => initMemory(dataRoot).tkg as unknown as MemoryJudgeStore,
+  complete: () => {
+    const llm = agent.llmFor()
+    if (!llm) return undefined
+    return async (messages) => {
+      const response = await llm.complete(messages as Parameters<typeof llm.complete>[0], { json: true, temperature: 0, maxCompletionTokens: 900 })
+      return String(response.choices?.[0]?.message?.content ?? "")
+    }
+  },
+  onError: (message) => appendGatewayLog(`Memory judging deferred: ${message}`),
+})
+if (process.env.MIKI_MEMORY_JUDGE !== "false") {
+  const memoryJudgeTimer = setInterval(() => {
+    void judgeMemories().catch((error) => appendGatewayLog(`Memory judging failed: ${error instanceof Error ? error.message : String(error)}`))
+  }, 30_000)
+  memoryJudgeTimer.unref?.()
+  shutdownHandlers.push(() => clearInterval(memoryJudgeTimer))
+}
 const streamHub = new StreamHub({ onEvent: (event) => persistMonitorEvent(db, event) })
 const learningScope = () => ({ agentId: process.env.MIKI_AGENT_ID || "miki", ownerId: process.env.MIKI_OWNER_ID || "default-owner", workspaceId: process.env.MIKI_WORKSPACE_ID || "default-workspace" })
 const memoryRetentionSweep = () => {

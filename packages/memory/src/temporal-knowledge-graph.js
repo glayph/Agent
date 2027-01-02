@@ -160,6 +160,11 @@ class TemporalKnowledgeGraph {
       CREATE INDEX IF NOT EXISTS idx_events_is_special ON events(is_special);
       CREATE INDEX IF NOT EXISTS idx_events_created_at ON events(created_at);
 
+      CREATE TABLE IF NOT EXISTS memory_judgements (
+        event_id TEXT PRIMARY KEY,
+        attempts INTEGER NOT NULL DEFAULT 0
+      );
+
       CREATE TABLE IF NOT EXISTS entities (
         id TEXT PRIMARY KEY,
         name TEXT NOT NULL,
@@ -553,6 +558,17 @@ class TemporalKnowledgeGraph {
       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `).run(eventId, scope.scopeKey, scope.agentId, scope.ownerId, scope.workspaceId, chunk.id, eventData.event_type || 'general', eventData.content || '', eventData.source || 'system', importance, isSpecial, specialEventName, JSON.stringify(eventData.metadata || {}), memoryCategory, now);
 
+    // Conversation messages without a caller-supplied judgement are queued for the model.
+    const needsJudgement = typeof eventData.importance !== 'number'
+      && eventData.metadata?.importance == null
+      && !eventData.metadata?.memory_category
+      && ['user', 'agent', 'assistant'].includes(eventData.source);
+    if (needsJudgement) {
+      this.db.prepare('INSERT OR IGNORE INTO memory_judgements (event_id) VALUES (?)').run(eventId);
+      // Bounded backlog: with no model available the oldest entries just stay neutral.
+      this.db.prepare('DELETE FROM memory_judgements WHERE rowid <= (SELECT MAX(rowid) FROM memory_judgements) - 500').run();
+    }
+
     // Keep FTS index in sync with the base table (unicode61 tokenizer).
     this.db.prepare(`
       INSERT INTO events_fts(event_id, content) VALUES (?, ?)
@@ -763,33 +779,47 @@ class TemporalKnowledgeGraph {
       return 'skill';
     }
 
-    const scores = {
-      long_term: 0,
-      daily: 0,
-      static: 0,
-      skill: 0,
-      rule_emotion: 0,
-      temporary: 0,
-    };
+    // No word lists: only the caller's structured event type decides here. Anything else
+    // stays neutral until the model judges it.
+    if (eventType === 'decision' || eventType === 'fact') return 'long_term';
+    if (eventType === 'config' || eventType === 'setting') return 'static';
+    return 'daily';
+  }
 
-    const longTermKeywords = ['my name is', 'i am a', 'i work at', 'i live in', 'prefer', 'always use', 'never use', 'remember that', 'fact:', 'definition', 'architecture', 'repo', 'repository', 'project name'];
-    const dailyKeywords = ['todo', 'task', 'reminder', 'meeting', 'schedule', 'deadline', 'deploy', 'commit', 'push', 'pr ', 'pull request', 'status', 'progress', 'today', 'tomorrow', 'this week', 'fix', 'bug'];
-    const staticKeywords = ['core config', 'system setting', 'immutable', 'constant', 'base url', 'default model', 'protected file', 'never change', 'static data'];
-    const skillKeywords = ['how to', 'how do i', 'use the tool', 'run the command', 'install', 'configure', 'setup', 'step by step', 'procedure', 'workflow'];
-    const ruleEmotionKeywords = ['must', 'never', 'always', 'do not', "don't", 'rule:', 'guideline', 'policy', 'angry', 'frustrated', 'excited', 'thrilled', 'devastated', 'grateful', 'furious', 'anxious', 'happy', 'sad', 'sorry', 'apologize', 'please be', 'i feel', 'i want you to'];
+  /** Events still waiting for a model judgement, oldest first. Content was redacted when stored. */
+  pendingJudgements(limit = 10) {
+    return this.db.prepare(`SELECT e.id AS eventId, e.content AS content, e.source AS source, e.event_type AS eventType
+      FROM memory_judgements j JOIN events e ON e.id = j.event_id ORDER BY j.rowid ASC LIMIT ?`).all(Math.max(1, Math.min(50, limit)));
+  }
 
-    for (const kw of longTermKeywords) if (content.includes(kw)) scores.long_term++;
-    for (const kw of dailyKeywords) if (content.includes(kw)) scores.daily++;
-    for (const kw of staticKeywords) if (content.includes(kw)) scores.static++;
-    for (const kw of skillKeywords) if (content.includes(kw)) scores.skill++;
-    for (const kw of ruleEmotionKeywords) if (content.includes(kw)) scores.rule_emotion++;
+  /** Count a failed attempt; after maxAttempts the event simply keeps its neutral values. */
+  failJudgements(eventIds, maxAttempts = 3) {
+    const bump = this.db.prepare('UPDATE memory_judgements SET attempts = attempts + 1 WHERE event_id = ?');
+    const drop = this.db.prepare('DELETE FROM memory_judgements WHERE event_id = ? AND attempts >= ?');
+    this.db.transaction(() => { for (const id of eventIds) { bump.run(id); drop.run(id, maxAttempts); } })();
+  }
 
-    if (eventType === 'decision' || eventType === 'fact') scores.long_term += 2;
-    if (eventType === 'alert' || eventType === 'system') scores.daily += 1;
-    if (eventType === 'config' || eventType === 'setting') scores.static += 2;
-
-    const best = Object.entries(scores).sort((a, b) => b[1] - a[1])[0];
-    return best[1] > 0 ? best[0] : 'daily';
+  /** Apply a model judgement to the event and its derived indexes. */
+  applyJudgement(eventId, { importance, region, reason } = {}) {
+    const row = this.db.prepare('SELECT * FROM events WHERE id = ?').get(eventId);
+    this.db.prepare('DELETE FROM memory_judgements WHERE event_id = ?').run(eventId);
+    if (!row) return false;
+    const value = Number.isFinite(importance) ? Math.max(0, Math.min(1, importance)) : row.importance;
+    const category = this.MEMORY_CATEGORIES.includes(region) ? region : row.memory_category;
+    const isSpecial = value >= 0.7 ? 1 : 0;
+    const name = isSpecial ? (row.special_event_name || this._generateSpecialEventName({ content: row.content })) : null;
+    const metadata = { ...JSON.parse(row.metadata || '{}'), judgement_reason: this._redactSecrets(String(reason || '')).slice(0, 300) };
+    this.db.transaction(() => {
+      this.db.prepare('UPDATE events SET importance = ?, is_special = ?, special_event_name = ?, memory_category = ?, metadata = ? WHERE id = ?')
+        .run(value, isSpecial, name, category, JSON.stringify(metadata), eventId);
+      if (isSpecial) {
+        this.db.prepare(`INSERT INTO special_events_index (id, scope_key, agent_id, owner_id, workspace_id, event_name, chunk_id, importance, summary, entities_involved, created_at)
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, '[]', ?)`)
+          .run(this._uuid(), row.scope_key, row.agent_id, row.owner_id, row.workspace_id, name, row.chunk_id, value, String(row.content || '').slice(0, 500), row.created_at);
+      }
+    })();
+    if (this.selectiveMemory) this.selectiveMemory.reclassify(eventId, { region: category, importance: value });
+    return true;
   }
 
   /**

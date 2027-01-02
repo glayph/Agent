@@ -250,24 +250,29 @@ class SelectiveMemoryEngine {
     return tokenize(text, { stopWords: STOP_WORDS, max: 96 });
   }
 
-  inferRegions(query) {
-    const text = String(query || '').normalize('NFKC').toLowerCase();
-    const regions = new Set();
-    // Region inference is deliberately additive: a task can need both a stable
-    // preference and the current project/task context. Bengali and English
-    // variants are handled together so translated requests do not silently fall
-    // back to an unrelated default region.
-    if (/(schedule|calendar|task|todo|deadline|tomorrow|today|next step|পরিকল্পনা|সময়|সময়|কাজ|শিডিউল|পরবর্তী কাজ|পরের ধাপ|আজ|আগামীকাল)/iu.test(text)) regions.add('day_to_day');
-    if (/(skill|tool|ability|workflow|how to|কীভাবে|কিভাবে|দক্ষতা|টুল|ক্ষমতা|প্রক্রিয়া|প্রক্রিয়া)/iu.test(text)) regions.add('skill');
-    if (/(rule|always|never|prefer|preference|behavior|behaviour|emotion|guideline|নিয়ম|নিয়ম|পছন্দ|আচরণ|নির্দেশনা|সবসময়|কখনোই)/iu.test(text)) regions.add('rule_emotion');
-    if (/(config|core|static|identity|stable|version|কনফিগ|স্থায়ী|স্থায়ী|পরিচয়|পরিচয়)/iu.test(text)) regions.add('static');
-    if (/(project|workspace|ongoing|current work|in progress|continue|resume|চলমান|প্রজেক্ট|প্রকল্প|বর্তমান কাজ|চালিয়ে|চালিয়ে|অব্যাহত)/iu.test(text)) regions.add('temporary');
-    if (/(remember|memory|আগে বলেছি|মনে রাখ|স্মৃতি|মেমোরি|মেমরি|তথ্য|সিদ্ধান্ত|ঘটনা)/iu.test(text)) regions.add('long_term');
-    if (regions.size === 0) return new Set([...CANONICAL_REGIONS, 'temporary']);
-    // Durable facts/preferences are frequently needed to interpret an otherwise
-    // procedural request, but do not force all unrelated regions into every query.
-    regions.add('long_term');
-    return regions;
+  /**
+   * Which regions a query may draw from. Words in the query never narrow this: every region is
+   * searched and relevance ranking picks, so no language is left out. Callers can pass options.regions.
+   */
+  inferRegions() {
+    return new Set([...CANONICAL_REGIONS, 'temporary']);
+  }
+
+  /** Move an event's chunks to the region and importance a model judged. */
+  reclassify(eventId, { region, importance } = {}) {
+    const rows = this.db.prepare("SELECT id, content, region FROM memory_chunk_index WHERE json_extract(metadata, '$.eventId') = ?").all(eventId);
+    for (const row of rows) {
+      const next = canonicalRegion(region, row.region);
+      const value = clamp(importance, 0, 1);
+      try {
+        this.db.prepare('UPDATE memory_chunk_index SET region = ?, content_hash = ?, importance = ? WHERE id = ?')
+          .run(next, this._hash(`${next}|${row.content}`), value, row.id);
+      } catch (_) {
+        // The same text already lives in that region; only the importance changes.
+        this.db.prepare('UPDATE memory_chunk_index SET importance = ? WHERE id = ?').run(value, row.id);
+      }
+    }
+    return rows.length;
   }
 
   _hash(content) {
