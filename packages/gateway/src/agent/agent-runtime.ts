@@ -54,7 +54,8 @@ import {
   type TaskTreeNode,
 } from "@miki/core/engine"
 import type { SkillRegistryClient, SkillStore } from "@miki/core/skills"
-import { searchWeb } from "@miki/core/web-search-service"
+import { searchWeb } from "@miki/core/web-search-service";
+import { obscuraFetch } from "@miki/core/obscura-tool"
 import { BrowserTool, ComputerAgent } from "@miki/core/plugins"
 import { createGoalTools, GoalStore } from "@miki/core/api/goals"
 import { createActivityReviewTool } from "./activity-review.js"
@@ -157,6 +158,7 @@ const TOOL_GROUPS: Record<string, { label: string; defaultEnabled: boolean; name
   models: { label: "Model management", defaultEnabled: true, names: (n) => n.startsWith("model_") },
   goals: { label: "Persistent goals", defaultEnabled: true, names: (n) => n.startsWith("goal_") },
   web_search: { label: "Web search", defaultEnabled: true, names: (n) => n === "web_search" },
+  obscura: { label: "Obscura headless browser", defaultEnabled: true, names: (n) => n === "obscura_fetch" },
   browser: { label: "Browser automation", defaultEnabled: true, names: (n) => n.startsWith("browser_") },
   terminal: { label: "Terminal", defaultEnabled: true, names: (n) => n.startsWith("terminal_") },
   computer: { label: "Computer use", defaultEnabled: false, names: (n) => n.startsWith("computer_") },
@@ -1615,6 +1617,23 @@ export function createAgentRuntime(deps: AgentRuntimeDeps) {
           sensitive: input.sensitive,
         })
       },
+    },
+    {
+      name: "obscura_fetch",
+      description: "Open a web page in the built-in Obscura headless browser (runs JavaScript) and return its content. Use it to read pages found by web_search.",
+      risk: "read",
+      parameters: {
+        type: "object",
+        properties: {
+          url: { type: "string", description: "http(s) URL to open." },
+          format: { type: "string", enum: ["markdown", "text", "html", "links"] },
+          selector: { type: "string", description: "CSS selector to wait for." },
+          eval: { type: "string", description: "JavaScript expression to evaluate in the page." },
+        },
+        required: ["url"],
+        additionalProperties: false,
+      },
+      async execute(input, context) { return obscuraFetch(input, context.signal) },
     },
     {
       name: "computer_capabilities",

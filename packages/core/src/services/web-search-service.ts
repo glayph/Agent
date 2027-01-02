@@ -56,6 +56,8 @@ export interface WebSearchResponse {
   citations: Array<{ id: number; title: string; url: string }>;
 }
 
+// Search engines answer bot-like user agents with a challenge page that has no results.
+const BROWSER_USER_AGENT = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0 Safari/537.36";
 const LOCAL_PROVIDERS = new Set(["native", "duckduckgo"]);
 const API_PROVIDERS = new Set(["brave", "tavily", "serpapi", "serper", "bing"]);
 const API_ENV_KEYS: Record<string, string> = {
@@ -244,7 +246,7 @@ async function searchDuckDuckGo(
 ): Promise<WebSearchResult[]> {
   const endpoint = `https://html.duckduckgo.com/html/?q=${encodeURIComponent(query)}`;
   const response = await fetch(endpoint, {
-    headers: { "user-agent": "Agent-Miki/1.0 (+native-web-search)" },
+    headers: { "user-agent": BROWSER_USER_AGENT },
     signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
   });
   if (!response.ok)
@@ -289,7 +291,7 @@ async function searchBingHtml(
 ): Promise<WebSearchResult[]> {
   const endpoint = `https://www.bing.com/search?q=${encodeURIComponent(query)}`;
   const response = await fetch(endpoint, {
-    headers: { "user-agent": "Agent-Miki/1.0 (+native-web-search)" },
+    headers: { "user-agent": BROWSER_USER_AGENT },
     signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
   });
   if (!response.ok)
@@ -366,10 +368,10 @@ async function searchLocal(
     } catch {
       // The native path below keeps Local mode usable when DuckDuckGo is unreachable.
     }
-    return {
-      provider: "bing-html",
-      results: await searchBingHtml(query, maxResults, snippetChars),
-    };
+    const results = await searchBingHtml(query, maxResults, snippetChars);
+    // An empty page is usually a bot challenge, not "nothing exists": say so, so the model changes route.
+    if (!results.length) throw new Error("Local web search returned no results (possibly blocked). Use obscura_fetch on a search page, or configure a search API key.");
+    return { provider: "bing-html", results };
   }
   return {
     provider: "bing-html",

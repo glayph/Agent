@@ -46,6 +46,10 @@
       "import": "./dist/plugins/skills/index.js",
       "types": "./dist/plugins/skills/index.d.ts"
     },
+    "./obscura-tool": {
+      "import": "./dist/plugins/tools/obscura-tool.js",
+      "types": "./dist/plugins/tools/obscura-tool.d.ts"
+    },
     "./web-search-service": {
       "import": "./dist/services/web-search-service.js",
       "types": "./dist/services/web-search-service.d.ts"

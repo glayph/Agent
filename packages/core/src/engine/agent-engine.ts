@@ -87,7 +87,7 @@ const TOOL_DISCOVERY_NAME = "miki_find_tools";
 const CORE_TOOL_NAMES: readonly string[] = [
   "terminal_run", "terminal_status", "terminal_kill",
   "file_read", "file_write", "workspace_list", "workspace_search",
-  "web_search", "browser_navigate", "browser_extract",
+  "web_search", "obscura_fetch", "browser_navigate", "browser_extract",
   "skill_search", "skill_list", "skill_read", "skill_run",
   "memory_search", "memory_note", "goal_status", "activity_review",
   // Safe capability introspection must not depend on a provider-powered
@@ -1441,6 +1441,7 @@ export class AgentEngine {
     // do not immediately fall back onto a known-rate-limited primary and burn recovery budget.
     const routeCooldownUntil = new Map<string, number>();
 
+    let planNudged = false;
     turnLoop: for (let turn = turns + 1; ; turn += 1) {
       if (maxTotalTokens !== undefined && usage.totalTokens >= maxTotalTokens) {
         return finish("limit_reached", "", `Total-token budget of ${maxTotalTokens} reached.`);
@@ -2105,6 +2106,22 @@ export class AgentEngine {
           // The user already read this streamed text, so it stays as a message of its own.
           emit({ type: "thought", runId, turn, content: finalText, interim: true });
           state.messages.push({ role: "assistant", content: finalText });
+          await persistCheckpoint(turn);
+          continue;
+        }
+
+        // Do not stop while the run's own plan still has untouched steps. Asked once per run.
+        const unfinished = runToolsEnabled && !planNudged && state.records.length > 0
+          ? state.plan?.steps.filter((step) => step.status === "pending" || step.status === "running") ?? []
+          : [];
+        if (unfinished.length) {
+          planNudged = true;
+          emit({ type: "thought", runId, turn, content: finalText });
+          state.messages.push({ role: "assistant", content: finalText });
+          state.messages.push({
+            role: "user",
+            content: `[Runtime check, not from the user] These plan steps are still open:\n${unfinished.map((step) => `- ${step.title}`).join("\n")}\nFinish them with tools now, or, if they are already done or impossible, give the final answer and say which.`,
+          });
           await persistCheckpoint(turn);
           continue;
         }

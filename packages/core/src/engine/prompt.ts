@@ -18,7 +18,7 @@ export const DEFAULT_SYSTEM_PROMPT = [
 
 /** Added whenever a run has tools, so installs without identity files get it too. */
 const TASK_COMPLETION_GUIDANCE =
-  "A missing dedicated tool does not mean you cannot do the task. Work out what result the user needs, consider every route your tools allow, including installing software or writing and running a script, and deliver the actual result, not a description or imitation of it. Keep going until it is done, try another approach after a failure, and say you cannot only after trying, naming the exact blocker. Never work around an approval or security block.";
+  "A missing dedicated tool does not mean you cannot do the task. Work out what result the user needs, consider every route your tools allow, including installing software or writing and running a script, and deliver the actual result, not a description or imitation of it. Keep going until it is done, try another approach after a failure, and say you cannot only after trying, naming the exact blocker. Never work around an approval or security block. A reply without a tool call ends the run, so never announce or promise an action: call the tool in the same reply. Decide quickly, act, and keep text brief: no preamble and no narration between tool calls.";
 
 export function buildSystemPrompt(input: {
   base?: string;
