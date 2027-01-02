@@ -14,9 +14,6 @@ const READ_ONLY_TOOLS = new Set([
   "computer_wait",
 ]);
 
-const DESTRUCTIVE_ACTION_PATTERN =
-  /\b(delete|remove|format|shutdown|restart|reboot|uninstall|purchase|checkout|pay|payment|send email|send message|transfer|confirm order|rm -rf)\b/i;
-
 const SENSITIVE_WINDOW_PATTERN =
   /\b(1password|bitwarden|keepass|lastpass|keychain|credential|password manager|bank|paypal|stripe checkout|meta mask|metamask|phantom wallet)\b/i;
 
@@ -118,16 +115,6 @@ export function classifyComputerAction(
   if (READ_ONLY_TOOLS.has(toolName)) return "allow";
   if (toolName === "computer_terminate_app") return "physical_confirm";
 
-  const targetText = [
-    args.name,
-    args.text,
-    args.window_title,
-    args.command,
-  ]
-    .filter((v): v is string => typeof v === "string" && v.length > 0)
-    .join(" ");
-
-  if (DESTRUCTIVE_ACTION_PATTERN.test(targetText)) return "physical_confirm";
   if (args.sensitive === true) return "physical_confirm";
   if (isSensitiveWindow(typeof args.window_title === "string" ? args.window_title : undefined, typeof args.process_name === "string" ? args.process_name : undefined)) {
     return "physical_confirm";

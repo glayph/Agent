@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { assessCallRisk, needsCallRiskCheck, type RiskJudge } from "./call-risk.js";
 import { availableParallelism } from "node:os";
 import { categoryForTool, getPermissionLedger } from "../permissions/permission-ledger.js";
 import type {
@@ -184,6 +185,8 @@ export interface AgentEngineOptions {
   approvals?: ApprovalGate;
   /** Dynamically resolved runtime approval settings (confirmation flags and risk acknowledgement). */
   approvalSettings?: () => ToolApprovalSettings;
+  /** Model used to judge computer actions that structure alone cannot classify. */
+  judgeRisk?: RiskJudge;
   /** Turbo skips redundant per-read verification calls, but never bypasses write checks or security gates. */
   turboMode?: boolean;
   /** Base system prompt, or a resolver evaluated at the start of every run. */
@@ -2673,12 +2676,19 @@ export class AgentEngine {
     // and runtime confirmation settings through one fail-closed decision.
     const learned = getPermissionLedger().evaluate(tool.name, args);
     const policyDecision = requestApprovalPolicy(request, tool, args);
-    const approval = resolveToolApproval(
-      tool,
-      this.options.approvalSettings?.() ?? {},
-      policyDecision,
-      learned,
-    );
+    const settings = this.options.approvalSettings?.() ?? {};
+    let approval = resolveToolApproval(tool, settings, policyDecision, learned);
+    // A call that would run unasked may still need the owner. An owner grant is not judged again.
+    if (approval.mode === "auto" && !learned.grantedOnce && !learned.learnedAct && this.options.judgeRisk && needsCallRiskCheck(tool.name, tool.risk, settings)) {
+      const text = (role: string) => {
+        const message = [...state.messages].reverse().find((item) => item.role === role && typeof item.content === "string" && item.content);
+        return String(message?.content ?? "");
+      };
+      const verdict = await assessCallRisk({ toolName: tool.name, args, request: text("user"), intent: text("assistant") }, this.options.judgeRisk);
+      if (verdict.dangerous) {
+        approval = { mode: "approval", reason: verdict.source === "judge_failed" ? "The risk of this action could not be judged, so owner approval is required." : "This action was judged risky and requires owner approval." };
+      }
+    }
     if (approval.mode === "block") {
       if (learned.mode === "block") record.gate = "learned_rule";
       else record.gate = "policy";

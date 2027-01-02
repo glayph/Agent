@@ -2285,6 +2285,12 @@ export function createAgentRuntime(deps: AgentRuntimeDeps) {
     tools: registry,
     approvals,
     approvalSettings,
+    judgeRisk: async (messages) => {
+      const llm = llmFor()
+      if (!llm) throw new Error("No model is ready.")
+      const response = await llm.complete(messages as Parameters<typeof llm.complete>[0], { json: true, temperature: 0, maxCompletionTokens: 40, signal: AbortSignal.timeout(15_000) })
+      return String(response.choices?.[0]?.message?.content ?? "")
+    },
     conversationalApprovals: true,
     eventObserver: (event, goal) => artifacts.record(event, goal),
     steerPersistence: {
