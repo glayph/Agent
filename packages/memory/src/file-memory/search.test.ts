@@ -13,8 +13,8 @@ describe("tokenize", () => {
   it("tokenizes both Latin and Bengali text", () => {
     expect(tokenize("Hello World")).toEqual(["hello", "world"]);
     expect(tokenize("আমার নাম মিকি")).toEqual(["আমার", "নাম", "মিকি"]);
-    expect(tokenize("পছন্দের নিয়ম")).toEqual(tokenize("পছন্দ নিয়ম"));
-    expect(tokenize("মেমোরির অবস্থা")).toEqual(tokenize("মেমোরি অবস্থা"));
+    expect(tokenize("মেমোরির অবস্থা")).toEqual(["মেমোরির", "অবস্থা"]);
+    expect(tokenize("Kal meeting আছে")).toEqual(["kal", "meeting", "আছে"]);
   });
 });
 

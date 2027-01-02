@@ -4,20 +4,9 @@
  * SQLite rows and locally-computed vectors without coupling this module to IO.
  */
 
+import { cachedFeatureDoc, normalizeText, rankFeatures, words } from "./ngram-bm25.js";
+
 const WORD_RE = /[\p{L}\p{M}\p{N}]+/gu;
-const ENGLISH_STOP_WORDS = new Set((
-  "a an the and or but if then so of to in on at by for with from as into about is are was were be been being am " +
-  "do does did doing have has had will would can could should may might must it its this that these those " +
-  "there here than too very just also please tell give show let"
-).split(" "));
-// Conservative Bengali function words only. Possessives, pronouns, demonstratives,
-// question words, negation (না/নেই), and quantifiers stay searchable.
-const BENGALI_STOP_WORDS = new Set([
-  "এবং", "বা", "কিন্তু", "যে", "যদি", "তাহলে", "জন্য", "থেকে", "মধ্যে", "সাথে", "সঙ্গে",
-  "করো", "করুন", "করা", "করে", "করি", "করবো", "করতে", "হবে", "হয়", "হয়ে", "হচ্ছে", "আছে",
-  "এর", "ওর", "তার", "তাদের", "তাকে",
-]);
-const BENGALI_SUFFIXES = ["গুলোকে", "গুলিকে", "গুলোর", "গুলির", "দেরকে", "গুলো", "গুলি", "টিকে", "টির", "টার", "দের", "েরা", "য়ের", "ের", "কে", "তে", "রা", "টা", "টি"].sort((a, b) => b.length - a.length);
 const DEFAULT_TARGET_TOKENS = 400;
 const DEFAULT_OVERLAP_TOKENS = 80;
 const DEFAULT_RECENCY_HALF_LIFE_DAYS = 30;
@@ -42,28 +31,8 @@ interface LocatedToken {
   end: number;
 }
 
-/** Unicode-property tokenization keeps combining marks and Bengali words intact. */
-export function normalizeSearchText(text: string): string {
-  return text.normalize("NFKC").replace(/[\u200c\u200d\ufeff]/g, "")
-    .replace(/\u09df/g, "\u09af\u09bc").replace(/\u09dc/g, "\u09a1\u09bc")
-    .replace(/\u09dd/g, "\u09a2\u09bc").toLocaleLowerCase();
-}
-
-export function tokenizeSearchText(text: string): string[] {
-  const tokens = [...normalizeSearchText(text).matchAll(WORD_RE)].map((match) => {
-    let token = match[0];
-    if (/[\u0980-\u09ff]/u.test(token)) {
-      const suffix = BENGALI_SUFFIXES.find((ending) => token.length - ending.length >= 3 && token.endsWith(ending));
-      if (suffix) token = token.slice(0, -suffix.length);
-    }
-    if (token === "কী" || token === "কি") return "কি";
-    if (token === "কীভাবে" || token === "কিভাবে") return "কিভাবে";
-    if (token === "মেমরি") return "মেমোরি";
-    if (token === "ইন্সটল") return "ইনস্টল";
-    return token;
-  });
-  return tokens.filter((token) => token.length > 1 && !ENGLISH_STOP_WORDS.has(token) && !BENGALI_STOP_WORDS.has(token));
-}
+export const normalizeSearchText = normalizeText;
+export const tokenizeSearchText = words;
 
 /**
  * Split Markdown into token windows (400 tokens by default), with a shared
@@ -165,46 +134,17 @@ function termCounts(tokens: readonly string[]): Map<string, number> {
   return counts;
 }
 
-/** Return per-document BM25 scores (k1=1.2, b=0.75), stably sorted by score/path. */
+/** Per-document word + trigram BM25 scores, stably sorted by score/path. */
 export function scoreBm25(
   query: string,
   documents: readonly SearchDocument[],
+  minCoverage?: number,
 ): PathScore[] {
-  const queryTerms = [...new Set(tokenizeSearchText(query))];
-  if (queryTerms.length === 0 || documents.length === 0) return [];
-  const indexed = documents.map((document) => {
-    const counts = termCounts(tokenizeSearchText(document.text));
-    return {
-      document,
-      counts,
-      length: [...counts.values()].reduce((sum, count) => sum + count, 0),
-    };
-  });
-  const avgLength =
-    indexed.reduce((sum, item) => sum + item.length, 0) / indexed.length || 1;
-  const documentFrequency = new Map<string, number>();
-  for (const term of queryTerms) {
-    documentFrequency.set(
-      term,
-      indexed.reduce((sum, item) => sum + (item.counts.has(term) ? 1 : 0), 0),
-    );
-  }
-  const k1 = 1.2;
-  const b = 0.75;
-  const scores = indexed.map(({ document, counts, length }) => {
-    let score = 0;
-    for (const term of queryTerms) {
-      const tf = counts.get(term) ?? 0;
-      if (!tf) continue;
-      const df = documentFrequency.get(term) ?? 0;
-      const idf = Math.log(1 + (indexed.length - df + 0.5) / (df + 0.5));
-      score +=
-        idf *
-        ((tf * (k1 + 1)) / (tf + k1 * (1 - b + (b * length) / avgLength)));
-    }
-    return { path: documentKey(document), score: finite(score) };
-  });
-  return scores.filter((item) => item.score > 0).sort(comparePathScores);
+  const scores = rankFeatures(query, documents.map((document) => cachedFeatureDoc(document.text)), minCoverage);
+  return documents
+    .map((document, index) => ({ path: documentKey(document), score: finite(scores[index]!) }))
+    .filter((item) => item.score > 0)
+    .sort(comparePathScores);
 }
 
 /** Retrieve matching historical user/assistant turns after their raw context is compacted. */
@@ -213,14 +153,6 @@ export function retrieveRelevantTurns<T extends { role: string; content: string 
   turns: readonly T[],
   limit = 3,
 ): T[] {
-  const stopwords = new Set([
-    "a", "an", "and", "are", "as", "at", "be", "but", "by", "for",
-    "from", "how", "i", "in", "is", "it", "me", "my", "of", "on",
-    "or", "our", "the", "this", "to", "was", "we", "what", "when",
-    "where", "which", "who", "with", "you", "your",
-  ]);
-  const queryTerms = tokenizeSearchText(query).filter((term) => !stopwords.has(term));
-  if (queryTerms.length === 0) return [];
   const documents = turns.flatMap((turn, index) =>
     (turn.role === "user" || turn.role === "assistant") && turn.content.trim()
       ? [{ path: String(index), text: turn.content }]
@@ -229,7 +161,8 @@ export function retrieveRelevantTurns<T extends { role: string; content: string 
   const byIndex = new Map(
     turns.map((turn, index) => [String(index), turn] as const),
   );
-  return scoreBm25(queryTerms.join(" "), documents)
+  // Earlier turns of one conversation: missing a related turn costs more than including a weak one.
+  return scoreBm25(query, documents, 0.1)
     .slice(0, Math.max(0, Math.floor(limit)))
     .flatMap(({ path }) => {
       const turn = byIndex.get(path);

@@ -53,9 +53,9 @@ describe("hybrid memory search primitives", () => {
     ).toBeGreaterThan(1);
   });
 
-  it("keeps meaningful Bengali question and negation words while filtering function words", () => {
+  it("drops no word by list and still ranks inflected Bengali first", () => {
     const query = "প্রজেক্টের কোডনেম কী এবং কেন মেমোরিতে নেই?";
-    expect(tokenizeSearchText(query)).toEqual(["প্রজেক্ট", "কোডনেম", "কি", "কেন", "মেমোরি", "নেই"]);
+    expect(tokenizeSearchText(query)).toEqual(["প্রজেক্টের", "কোডনেম", "কী", "এবং", "কেন", "মেমোরিতে", "নেই"]);
     const docs: SearchDocument[] = [
       { path: "relevant.md", text: "প্রজেক্টের কোডনেম মেমোরিতে নেই।" },
       { path: "noise.md", text: "আজ আবহাওয়া ভালো এবং রোদ আছে।" },
