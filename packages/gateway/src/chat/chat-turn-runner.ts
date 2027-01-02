@@ -20,7 +20,6 @@ import type { FileMemoryService, retrieveRelevantTurns } from "@miki/memory/file
 import { ProviderRequestError } from "../providers/provider-error.js"
 import { charsPerToken, TokenBudgetManager } from "@miki/core/token-budget-manager"
 import { imageDataUrlFromMediaUrl, workspaceRelativePathFromMediaUrl } from "./chat-attachments.js"
-import { verifyOutboundAttachments } from "./outbound-verifier.js"
 import { DEFAULT_CHAT_QUEUE_WAIT_MS, resolveChatInactivityTimeoutMs, resolveChatQueueWaitMs, resolveMaxWallTimeMs, resolveToolFeedbackMaxArgsLength, type resolveContextWindowTokens } from "../runtime/runtime-settings.js"
 import { createKeyedLane, LaneWaitAbortedError, LaneWaitTimeoutError, type KeyedLane } from "../channels/session-lane.js"
 import type { RunStream, StreamHub, StreamStatus } from "./stream-hub.js"
@@ -290,13 +289,6 @@ export interface ChatTurnRunner {
   isContextActive(contextId: string): boolean
 }
 
-function isTrivialChatTurn(content: string, attachments: unknown[]): boolean {
-  if (Array.isArray(attachments) && attachments.length > 0) return false;
-  const trimmed = content.trim();
-  if (!trimmed || trimmed.length > 60) return false;
-  return /^(hi|hello|hey|yo|ok|okay|thanks|thank you|thx|good morning|good afternoon|good evening|good night|bye|হ্যালো|হাই|সালাম|কেমন আছো|কেমন আছেন|ধন্যবাদ)[!.?\s]*$/i.test(trimmed);
-}
-
 const toolNameOf = (call: unknown): string => {
   if (!call || typeof call !== "object") return "a tool"
   const record = call as { name?: unknown; function?: { name?: unknown } }
@@ -315,13 +307,6 @@ export interface SteerClassification {
   addSteps: string[];
 }
 
-function isCasualFastPathMessage(text: string, hasAttachments: boolean): boolean {
-  if (hasAttachments) return false
-  const trimmed = text.trim()
-  if (!trimmed || trimmed.length > 32) return false
-  return /^(hi|hello|hey|yo|sup|hola|good\s+(?:morning|afternoon|evening|night)|thanks|thank\s+you|ok|okay|হাই|হ্যালো|নমস্কার|আসসালামু\s*আলাইকুম|সালাম|কেমন\s+আছো|ধন্যবাদ|ঠিক\s+আছে)[!.,?\s]*$/i.test(trimmed)
-}
-
 export async function classifySteerMessage(
   llm: { complete?(messages: unknown[], options?: unknown): Promise<{ choices?: Array<{ message?: { content?: unknown } }> }> } | null | undefined,
   message: string,
@@ -330,12 +315,9 @@ export async function classifySteerMessage(
   const none: SteerClassification = { stop: false, addSteps: [] };
   const text = message.trim();
   if (!text) return none;
-  if (/^(?:please\s+)?(stop|cancel|abort|halt|stop\s+(?:now|it|this|everything)|cancel\s+(?:it|this|now)|থেমে যাও|থামো(?:\s+এখন)?|বন্ধ করো|বন্ধ করে দাও|বাতিল করো)[!.\s]*$/i.test(text)) {
-    return { stop: true, addSteps: [] };
-  }
   if (!llm?.complete) return none;
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 800);
+  const timer = setTimeout(() => controller.abort(), 5_000);
   try {
     const response = await llm.complete([
       {
@@ -850,7 +832,7 @@ export function createChatTurnRunner(deps: ChatTurnRunnerDeps): ChatTurnRunner {
           ownMessageId = persistedUserMessageId
           reply?.("message.accepted", { message_id: persistedUserMessageId, client_message_id: clientMessageId || undefined, status: "queued", queue_position: lane.pending(contextId) })
           // A message that arrives while a run is working is an instruction for that work, not a verdict on the previous answer.
-          if (content && !activeRunByContext.has(contextId) && !isTrivialChatTurn(content, incomingAttachments)) {
+          if (content && !activeRunByContext.has(contextId)) {
             const followUpMessageId = persistedUserMessageId
             void Promise.resolve()
               .then(() => deps.detectFollowUpFeedback?.({ sessionId, contextId, userMessageId: followUpMessageId, followUp: content }))
@@ -1151,8 +1133,7 @@ export function createChatTurnRunner(deps: ChatTurnRunnerDeps): ChatTurnRunner {
         const requestedModelIndex = Number.isSafeInteger(trigger.requestedModelIndex) && Number(trigger.requestedModelIndex) > 0
           ? Number(trigger.requestedModelIndex)
           : undefined
-        const fastPathCasual = isCasualFastPathMessage(content, incomingAttachments.length > 0)
-        if (!requested && requestedModelIndex === undefined && !fastPathCasual) {
+        if (!requested && requestedModelIndex === undefined) {
           try { requested = deps.chooseLearnedModel?.(content) || undefined } catch (error) { appendGatewayLog(`Learned model choice skipped for ${runId}: ${error instanceof Error ? error.message : String(error)}`) }
         }
         activeRunByContext.set(contextId, runId)
@@ -1232,8 +1213,7 @@ export function createChatTurnRunner(deps: ChatTurnRunnerDeps): ChatTurnRunner {
         const promptBudgetTokens = Math.max(2_048, contextBudgetTokens - outputReserveTokens - Math.min(8_192, Math.floor(contextBudgetTokens * 0.12)))
         // Memory search is independent of history compaction. Start it now so both
         // operations can progress concurrently instead of adding their latencies.
-        const trivialChat = isTrivialChatTurn(content, incomingAttachments) && !slashGoalNote
-        const relevantMemoryPromise: Promise<string | undefined> = deps.recallRelevantMemory && !trivialChat
+        const relevantMemoryPromise: Promise<string | undefined> = deps.recallRelevantMemory
           ? withDeadline(
               Promise.resolve().then(() => deps.recallRelevantMemory!(content)),
               800,
@@ -1303,7 +1283,7 @@ export function createChatTurnRunner(deps: ChatTurnRunnerDeps): ChatTurnRunner {
         // Decisions read learned feedback: an answer to a request the user rated or corrected starts from that memory.
         // Recall is best effort; a failing lookup must never block the turn.
         let feedbackNote: string | undefined
-        if (!fastPathCasual) {
+        {
           try { feedbackNote = deps.recallLearningFeedback?.(content) } catch (error) { appendGatewayLog(`Learning recall skipped for ${runId}: ${error instanceof Error ? error.message : String(error)}`) }
         }
         if (feedbackNote) {
@@ -1311,7 +1291,7 @@ export function createChatTurnRunner(deps: ChatTurnRunnerDeps): ChatTurnRunner {
           history.splice(firstConversationMessage < 0 ? history.length : firstConversationMessage, 0, { role: "system", content: feedbackNote })
         }
         let guidanceNote: string | undefined
-        if (!fastPathCasual) {
+        {
           try { guidanceNote = deps.recallLearnedGuidance?.() } catch (error) { appendGatewayLog(`Learned guidance skipped for ${runId}: ${error instanceof Error ? error.message : String(error)}`) }
         }
         if (guidanceNote) {
@@ -1417,20 +1397,8 @@ export function createChatTurnRunner(deps: ChatTurnRunnerDeps): ChatTurnRunner {
             const id = finalIds[i] || item.id
             const createdAt = new Date(Date.now() + i).toISOString()
             const isLastChunk = i === chunks.length - 1
-            const verifiedProof = isLastChunk
-              ? verifyOutboundAttachments({
-                  userPrompt: content,
-                  text: item.content,
-                  attachments: mapper.attachments(),
-                  source: "auto_proof",
-                  attachmentContext: { workspaceRoot, dataRoot },
-                })
-              : null
-            if (verifiedProof && verifiedProof.rejected.length > 0) {
-              appendGatewayLog(`[outbound-verifier] run=${runId} blocked ${verifiedProof.rejected.length} attachment(s): ${verifiedProof.rejected.map((r) => `${r.attachment.filename}(${r.reason})`).join(", ")}`)
-            }
-            const proof = verifiedProof?.allowed ?? []
-            db.prepare("INSERT INTO chat_messages(id,session_id,role,content,created_at,kind,model_name,context_id,attachments_json,reply_to_message_id,tool_trace_json) VALUES(?,?,?,?,?,?,?,?,?,?,?)").run(id, sessionId, "assistant", item.content, createdAt, messageKind, modelName || null, contextId, proof.length > 0 ? JSON.stringify(proof) : null, persistedUserMessageId ?? null, isLastChunk ? toolTraceJson : null)
+            // Files a tool merely touched are working material. Only chat_send_file delivers to the user.
+            db.prepare("INSERT INTO chat_messages(id,session_id,role,content,created_at,kind,model_name,context_id,attachments_json,reply_to_message_id,tool_trace_json) VALUES(?,?,?,?,?,?,?,?,?,?,?)").run(id, sessionId, "assistant", item.content, createdAt, messageKind, modelName || null, contextId, null, persistedUserMessageId ?? null, isLastChunk ? toolTraceJson : null)
           }
           db.prepare("UPDATE chat_sessions SET updated_at=? WHERE id=?").run(now(), sessionId)
           getLifecycleBus().emit("message:sent", {
@@ -1578,8 +1546,7 @@ export function createChatTurnRunner(deps: ChatTurnRunnerDeps): ChatTurnRunner {
           model: requested,
           ...(requestedModelIndex !== undefined ? { modelIndex: requestedModelIndex } : {}),
           allowCloudFallbackForRun: trigger.allowCloudFallbackForRun === true,
-          allowTools: trivialChat ? false : turnPolicy.allowTools,
-          ...(trivialChat ? { plan: false as const } : {}),
+          allowTools: turnPolicy.allowTools,
           // One extra model call per tool step; the owner can switch it off for a local model.
           // Progress preambles are optional; default off avoids an extra full-context LLM call.
           preActionUpdates: ((getAppConfig() as LooseConfig)?.agent as Record<string, unknown> | undefined)?.pre_action_updates === true,

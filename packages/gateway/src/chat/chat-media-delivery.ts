@@ -12,6 +12,7 @@ interface SocketLike {
 }
 
 export interface ChatMediaDeliveryDeps {
+  confirmScreenshotRequest?: (userPrompt: string) => Promise<boolean>
   db: Database.Database
   now: () => string
   /** Live stream of a chat run, if the run is still streaming to a conversation. */
@@ -38,6 +39,9 @@ export function createChatMediaDelivery(deps: ChatMediaDeliveryDeps): (delivery:
   return async (delivery) => {
     const stream = deps.getStream(delivery.runId)
     const userPrompt = delivery.userPrompt ?? deps.getUserPrompt?.(delivery.runId)
+    // Asked only when the model wants to send an internal screenshot. Any doubt or failure means no.
+    const allowScreenshot = delivery.allowScreenshot === true && Boolean(userPrompt)
+      && Boolean(await deps.confirmScreenshotRequest?.(userPrompt!).catch(() => false))
     const verified = deps.getAttachmentContext
       ? verifyOutboundAttachments({
           userPrompt,
@@ -45,7 +49,7 @@ export function createChatMediaDelivery(deps: ChatMediaDeliveryDeps): (delivery:
           attachments: delivery.attachments,
           source: stream && !stream.done ? "chat_send_file" : "proactive",
           attachmentContext: deps.getAttachmentContext(),
-          modelAllowScreenshot: delivery.allowScreenshot,
+          modelAllowScreenshot: allowScreenshot,
         })
       : { allowed: delivery.attachments, rejected: [], userRequestedScreenshot: false, warnings: [] }
     if (verified.rejected.length > 0 || verified.warnings.length > 0) {

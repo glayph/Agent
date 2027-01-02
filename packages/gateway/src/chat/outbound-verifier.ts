@@ -52,20 +52,6 @@ export interface OutboundVerificationResult {
 const INTERNAL_SCREENSHOT_NAME_RE =
   /^(?:computer|browser|screenshot)_[A-Za-z0-9_.-]+\.(?:png|jpe?g|webp|bmp|gif)$/i
 
-/**
- * Matches explicit user intent asking to see/receive a screenshot (English + Bengali).
- * Excludes generic words like "check", "verify", or "fix the UI" so internal
- * observation captures stay blocked unless the user actually asked for one.
- */
-const EXPLICIT_SCREENSHOT_REQUEST_RE =
-  /\b(?:send|show|share|attach|give|take|capture|post|upload|forward|include|get)\b[^.!?\n]{0,40}\b(?:screen\s?shot|screencap|screen\s?capture|screen\s?grab|image\s+of\s+(?:the\s+)?(?:screen|page|window|desktop|browser|app)|snapshot\s+of\s+(?:the\s+)?(?:screen|page|window|desktop))\b|\b(?:screen\s?shot|screencap|screen\s?capture|screen\s?grab)\s+(?:please|it|that|this|the)\b|(?:স্ক্রিনশট|স্ক্রিন\s*শট|স্ক্রিনের\s*ছবি)/i
-
-export function userAskedForScreenshot(userPrompt?: string): boolean {
-  const text = (userPrompt ?? "").trim()
-  if (!text) return false
-  return EXPLICIT_SCREENSHOT_REQUEST_RE.test(text)
-}
-
 function realOrResolved(target: string): string {
   try {
     return fs.realpathSync(target)
@@ -112,18 +98,14 @@ export function isInternalScreenshotPath(
 export function verifyOutboundAttachments(
   input: OutboundVerificationInput,
 ): OutboundVerificationResult {
-  const userRequestedScreenshot = userAskedForScreenshot(input.userPrompt)
-  const allowInternalScreenshots =
-    userRequestedScreenshot && (input.source !== "auto_proof" || Boolean(input.modelAllowScreenshot))
+  // Decided by meaning before this point; this function never reads the words of a message.
+  const userRequestedScreenshot = input.modelAllowScreenshot === true
+  const allowInternalScreenshots = userRequestedScreenshot
 
   const seenRealPaths = new Set<string>(input.alreadyDeliveredPaths ?? [])
   const allowed: ChatAttachmentPayload[] = []
   const rejected: RejectedAttachment[] = []
   const warnings: string[] = []
-
-  if (input.modelAllowScreenshot && !userRequestedScreenshot) {
-    warnings.push("model set allow_screenshot=true without explicit screenshot intent in user prompt")
-  }
 
   for (const attachment of input.attachments) {
     const rawPath = rawPathFromAttachmentUrl(attachment.url)

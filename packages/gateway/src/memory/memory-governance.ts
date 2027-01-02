@@ -135,7 +135,6 @@ function terms(text: string): string[] {
 /** A stable, deliberately conservative key for obvious same-topic preference conflicts. */
 export function preferenceConflictKey(text: string): string | undefined {
   const cleaned = text.normalize("NFKC").toLocaleLowerCase()
-    .replace(/please remember|my preference is|from now on|i prefer|i always want|always use|never use|don't ever|do not ever|do not use|don't use|do not|don't|মনে রাখবে/g, " ")
   const words = terms(cleaned).sort()
   if (words.length === 0) return undefined
   return `preference:${createHash("sha256").update(words.join(" ")).digest("hex").slice(0, 24)}`

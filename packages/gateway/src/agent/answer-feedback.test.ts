@@ -2,7 +2,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import Database from "@miki/sqlite";
-import { consumeFeedbackRateLimit, feedbackLearningInput, feedbackNoteFor, findAnswerForFeedback, mayBeFollowUpFeedback, parseFollowUpClassification, preferenceNote, previousAnswerFor, requestContextHash, isDurablePreferenceFeedback } from "./answer-feedback.js";
+import { consumeFeedbackRateLimit, feedbackLearningInput, feedbackNoteFor, findAnswerForFeedback, mayBeFollowUpFeedback, parseFollowUpClassification, preferenceNote, previousAnswerFor, requestContextHash } from "./answer-feedback.js";
 
 function chatDb() {
   const db = new Database(":memory:");
@@ -149,16 +149,9 @@ describe("feedback rate limit (shared database)", () => {
 });
 
 
-describe("durable preference feedback detection", () => {
-  it("recognizes explicit durable preferences in English and Bengali", () => {
-    for (const text of ["Please remember to answer in Bengali", "From now on, always use tables", "মনে রাখবে সবসময় বাংলায় উত্তর দেবে", "আমার পছন্দের ভাষা বাংলা", "ভবিষ্যতে এভাবে উত্তর দেবে"]) {
-      expect(isDurablePreferenceFeedback(text)).toBe(true)
-    }
-  })
-
-  it("does not treat ordinary corrections or new requests as durable preferences", () => {
-    for (const text of ["This answer is wrong", "Make this paragraph shorter", "ঢাকার আবহাওয়া বলো", "I want to visit Dhaka"]) {
-      expect(isDurablePreferenceFeedback(text)).toBe(false)
-    }
-  })
-})
+describe("durable preference feedback", () => {
+  it("takes the classifier's judgement, not the wording", () => {
+    expect(parseFollowUpClassification('{"feedback":"correction","correction":"x","durable":true}').durable).toBe(true);
+    expect(parseFollowUpClassification('{"feedback":"correction","correction":"from now on x"}').durable).toBeUndefined();
+  });
+});

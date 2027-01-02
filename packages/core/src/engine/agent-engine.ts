@@ -1442,6 +1442,8 @@ export class AgentEngine {
     const routeCooldownUntil = new Map<string, number>();
 
     let planNudged = false;
+    let carried = "";
+    let continuations = 0;
     turnLoop: for (let turn = turns + 1; ; turn += 1) {
       if (maxTotalTokens !== undefined && usage.totalTokens >= maxTotalTokens) {
         return finish("limit_reached", "", `Total-token budget of ${maxTotalTokens} reached.`);
@@ -2080,6 +2082,22 @@ export class AgentEngine {
       }
 
 
+      // A reply cut off by the output limit is not an answer: keep the part and ask for the rest.
+      const cutOff = ["length", "max_tokens"].includes(String(response.choices?.[0]?.finish_reason));
+      if (calls.length === 0 && cutOff && text.trim() && continuations < 5) {
+        continuations += 1;
+        carried += text;
+        state.messages.push({ role: "assistant", content: text });
+        state.messages.push({ role: "user", content: "[Runtime check, not from the user] Your reply was cut off by the output limit. Continue exactly where it stopped, without repeating. If work remains, call the tool now." });
+        await persistCheckpoint(turn);
+        continue;
+      }
+      if (calls.length > 0) {
+        // Tool progress starts a new answer and earns a new empty-reply retry.
+        carried = "";
+        nudged = false;
+      }
+
       if (calls.length === 0) {
         if (!text.trim()) {
           // Providers occasionally return an empty completion. Ask once, in the
@@ -2098,7 +2116,7 @@ export class AgentEngine {
           }
           return finish("failed", "", "The model returned an empty response.");
         }
-        const finalText = text.trim();
+        const finalText = (carried + text).trim();
 
         // A message that arrived while this answer was being written must not be dropped,
         // and must skip self-check on the soon-to-be-retracted draft.
