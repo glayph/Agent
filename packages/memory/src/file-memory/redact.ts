@@ -12,7 +12,8 @@ const PATTERNS: Array<[RegExp, string]> = [
   [/\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\b/g, "[REDACTED:jwt]"],
   [/\bBearer\s+[A-Za-z0-9._~+/=-]{16,}/gi, "Bearer [REDACTED]"],
   [
-    /\b(password|passwd|pwd|secret|api[_-]?key|access[_-]?token|auth[_-]?token|পাসওয়ার্ড)\b(\s*(?:[:=]|is|হলো|হল)\s*)(["']?)(?!\[REDACTED)[^\s"',;]{4,}\3/gi,
+    // \b only knows ASCII letters, so edges are spelled out to let Bengali key names match.
+    /(?<![\p{L}\p{M}\p{N}_])(password|passwd|pwd|secret|api[_-]?key|access[_-]?token|auth[_-]?token|পাসও(?:\u09DF|\u09AF\u09BC)ার্ড)(?![\p{L}\p{M}\p{N}_])(\s*(?:[:=]|is|হলো|হল)\s*)(["']?)(?!\[REDACTED)[^\s"',;]{4,}\3/giu,
     "$1$2[REDACTED]",
   ],
 ];

@@ -722,6 +722,12 @@ class TemporalKnowledgeGraph {
       '$1[REDACTED]'
     );
 
+    // The same assignment with the Bengali word for password (either spelling of য়).
+    redacted = redacted.replace(
+      /((?<![\p{L}\p{M}\p{N}_])পাসও(?:\u09DF|\u09AF\u09BC)ার্ড\s*(?:[:=]|হলো|হল)\s*)["']?(?!\[REDACTED)[^\s"'`,;]{8,}["']?/gu,
+      '$1[REDACTED]'
+    );
+
     // GitHub personal access tokens / installation tokens — runs after the
     // generic pass so a bare token with no key= prefix (e.g. pasted alone,
     // or inside a "Token : ..." label the generic pass already redacted
