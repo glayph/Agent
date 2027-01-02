@@ -394,7 +394,7 @@ const AgentBlockSchema = z
     self_check: z
       .object({
         enabled: z.boolean().optional(),
-        max_revisions: z.number().int().min(0).max(2).optional(),
+        max_revisions: z.number().int().min(0).max(3).optional(),
         min_tool_calls: z.number().int().min(1).max(50).optional(),
       })
       .passthrough()
